@@ -64,6 +64,23 @@ class ClassicNavigationTests(unittest.TestCase):
         self.assertIn("'350cc'", calls[-1][0])
         self.assertEqual(calls[-1][1], [RIDER, RIDER])
 
+    def test_championship_retains_exact_historical_class_after_availability_check(self):
+        calls = []
+        def query(sql, params):
+            calls.append((sql, params))
+            return [{"season_year": 1969}]
+        link = parse_link({"view": "championship", "season": "1969",
+                           "category": "350cc", "class": "350cc"})
+        filters = resolve_link(link, query)[2]
+        self.assertEqual(filters["_championship_class"], "350cc")
+        self.assertEqual(filters["sel_year"], 1969)
+        self.assertIn("s.category)), N'™', N'')=N'350cc'", calls[-1][0])
+        self.assertIn("cs.category)), N'™', N'')=N'350cc'", calls[-1][0])
+        family_filters = resolve_link(
+            parse_link({"view": "championship", "season": "1969", "category": "intermediate"}), query
+        )[2]
+        self.assertIsNone(family_filters["_championship_class"])
+
     def test_exact_circuit_class_language_and_session_relationships(self):
         key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
         def query(sql, params):

@@ -416,6 +416,9 @@ This describes the stored standings snapshot, not whether the season has ended;
 neither calendar years nor legacy `is_final` flags establish this label. Championship
 finality does not establish complete race or timing archives. Reviewed import
 confirmation updates these localized labels without yearly frontend edits.
+Championship links with an actual class retain that class in both race-point
+inputs and official standings, including historical class names. Links without
+an actual class retain the existing family-wide view.
 
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right

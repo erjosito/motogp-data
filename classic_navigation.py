@@ -178,5 +178,5 @@ def resolve_link(link, query):
         """, [link["season"], link["season"]]):
             raise ValueError("Requested season/category has no stored records")
         filters.update(sel_year=link["season"], selected_category=link["category"],
-                       _category_scope=link["category"])
+                       _category_scope=link["category"], _championship_class=link.get("class"))
     return (*REPORTS[link["view"]], filters)
