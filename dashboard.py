@@ -7,6 +7,7 @@ Run locally:  streamlit run dashboard.py
 
 import warnings
 from pathlib import Path
+from urllib.parse import urlencode
 
 import numpy as np
 import plotly.express as px
@@ -161,7 +162,9 @@ def reset_category_selection(state, family):
     """Discard selections that belong to a different category, not navigation."""
     if state.get("_category_scope") != family:
         for key in (*DEPENDENT_WIDGETS, "sel_year", "sel_event_id", "sel_session_label",
-                    "sb_year", "sb_gp", "sb_sess", "_event_scope", "_session_scope", "_analysis_scope"):
+                    "sb_year", "sb_gp", "sb_sess", "_event_scope", "_session_scope", "_analysis_scope",
+                    "_circuit_class", "_requested_session_id", "_requested_event_id",
+                    "_requested_rider_ids", "_requested_highlight", "_linked_session_scope"):
             state.pop(key, None)
         state["_category_scope"] = family
 
@@ -219,10 +222,12 @@ VIEW_FILTER_KEYS = (
     "scope_categories", "selected_scope_categories", "profile_rider", "profile_categories",
     "profile_rival", "_profile_rider", "circuit_selection",
     "_circuit_year", "_circuit_class",
+    "_requested_circuit_key",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination",
     "profile_race_destination",
+    "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
     "_linked_session_scope",
 )
@@ -302,11 +307,13 @@ def open_rider_report(rider_id, year, category):
     })
 
 
-def open_circuit_report(name, place, family):
+def open_circuit_report(name, place, family, year=None, actual_class=None):
     navigate_report(st.session_state, "nav_history", "viz_circuits", {
         "circuit_selection": circuit_key(name, place), "selected_category": family,
         "selected_scope_categories": [family], "scope_categories": [family],
         "_category_scope": family,
+        "_circuit_year": year, "_circuit_class": actual_class,
+        "_requested_circuit_key": circuit_key(name, place),
     })
 
 
@@ -372,8 +379,37 @@ def render_session_actions(records, key, chart_record=None):
         return
     record = choices[identity]
     st.dataframe(record.to_frame().T, hide_index=True, width="stretch")
+    navigable = record.get("session_status") == "FINISHED"
     st.button(t("open_race_report"), key=f"{key}_open",
-              on_click=open_session_report, args=(record.to_dict(),))
+              on_click=open_session_report, args=(record.to_dict(),), disabled=not navigable)
+    if not navigable:
+        st.caption(t("source_session_not_navigable"))
+    actual_class = canonical_category(record["category"])
+    family = next(family for family, classes in CATEGORY_FAMILIES.items() if actual_class in classes)
+    if (pd.notna(record.get("circuit_name")) and pd.notna(record.get("circuit_place"))):
+        st.button(t("open_circuit_report"), key=f"{key}_circuit",
+                  on_click=open_circuit_report,
+                  args=(record["circuit_name"], record["circuit_place"], family,
+                        int(record["season_year"]), actual_class))
+    query = urlencode({
+        "view": "results", "season": int(record["season_year"]), "category": family,
+        "class": actual_class, "event": str(record["event_id"]), "session": str(record["session_id"]),
+        "highlight": str(record["rider_id"]), "lang": lang,
+    })
+    st.link_button(t("open_race_paddock"), f"https://motogp-data.com/paddock/?{query}", disabled=not navigable)
+
+
+def profile_contributors(career, metric):
+    masks = {
+        "classic_gp_appearances": career["session_type"].eq("RAC"),
+        "classic_gp_wins": career["session_type"].eq("RAC") & career["position"].eq(1),
+        "classic_gp_podiums": career["session_type"].eq("RAC") & career["position"].isin([1, 2, 3]),
+        "classic_sprint_appearances": career["session_type"].eq("SPR"),
+        "classic_sprint_wins": career["session_type"].eq("SPR") & career["position"].eq(1),
+    }
+    if metric not in masks:
+        raise ValueError("Unsupported Classic profile contributor metric")
+    return career[masks[metric]].copy()
 
 
 def category_label(family):
@@ -2737,6 +2773,10 @@ elif viz == "🏟 Circuits":
     circuit_labels = {r.circuit_key: f"{r.circuit_name}, {r.circuit_place}"
                       for _, r in circuits.iterrows()}
     circuit_list = list(circuit_labels.keys())
+    requested_circuit = st.session_state.pop("_requested_circuit_key", None)
+    if requested_circuit is not None and requested_circuit not in circuit_list:
+        st.error(t("navigation_error", reason="Requested physical circuit is unavailable in this source scope"))
+        st.stop()
 
     if st.session_state.get("circuit_selection") not in circuit_list:
         st.session_state["circuit_selection"] = circuit_list[0]
@@ -2764,6 +2804,10 @@ elif viz == "🏟 Circuits":
 
     st.subheader(f"📍 {circuit_info.circuit_name}")
     st.caption(str(circuit_info.circuit_place))
+    if st.session_state.get("_circuit_year") is not None:
+        st.caption(f"{t('season')}: {st.session_state['_circuit_year']}")
+    if st.session_state.get("_circuit_class"):
+        st.caption(f"{t('category')}: {st.session_state['_circuit_class']}")
     if not cd.empty:
         st.caption(t("seasons_in_db", seasons=", ".join(
             str(int(y)) for y in sorted(cd["season_year"].unique())
@@ -3182,9 +3226,9 @@ elif viz == "👤 Pilot Profile":
         SELECT e.season_year, e.short_name, e.date_end, s.session_type, s.session_label,
             s.session_id, s.category, c.rider_id, e.event_id, s.session_number,
             s.status AS session_status,
-            c.position, c.points, c.best_lap_time, c.top_speed, c.status,
+            c.position, c.points, c.best_lap_time, c.top_speed, c.status, c.source_kind,
             COALESCE(ta.canonical_name, t.team_name) AS team_name,
-            COALESCE(c.constructor_name, t.constructor) AS constructor, e.circuit_name
+            COALESCE(c.constructor_name, t.constructor) AS constructor, e.circuit_name, e.circuit_place
         FROM classifications c
         JOIN sessions s ON c.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
@@ -3221,6 +3265,11 @@ elif viz == "👤 Pilot Profile":
     if filter_year is not None:
         career = career[career["season_year"] == filter_year]
         career_finals = career_finals[career_finals["season_year"] == filter_year]
+    career["circuit_key"] = [
+        circuit_key(row.circuit_name, row.circuit_place)
+        if pd.notna(row.circuit_name) and pd.notna(row.circuit_place) else None
+        for row in career.itertuples()
+    ]
 
     races = career[career["session_type"] == "RAC"]
     sprints = career[career["session_type"] == "SPR"]
@@ -3287,6 +3336,32 @@ elif viz == "👤 Pilot Profile":
         seasons=', '.join(str(y) for y in seasons),
         teams=', '.join(career['team_name'].dropna().unique()),
         constructors=', '.join(career['constructor'].dropna().unique())))
+
+    with st.expander(t("contributing_records")):
+        evidence_labels = {
+            "classic_gp_wins": t("race_wins_label"),
+            "classic_gp_podiums": t("podiums"),
+            "classic_gp_appearances": t("race_starts"),
+            "classic_sprint_wins": t("sprint_wins_label"),
+            "classic_sprint_appearances": t("sprint_starts"),
+        }
+        metric = st.selectbox(t("metric"), list(evidence_labels), key="profile_evidence_metric",
+                              format_func=evidence_labels.get)
+        evidence = profile_contributors(career, metric)
+        st.caption(t("contributing_record_count", count=len(evidence)))
+        st.caption(t("classic_profile_evidence_method"))
+        evidence_columns = [
+            "season_year", "category", "short_name", "session_label", "position", "points", "status",
+            "event_id", "session_id", "rider_id", "circuit_key", "source_kind",
+        ]
+        st.dataframe(evidence[evidence_columns], hide_index=True, width="stretch", column_config={
+            "season_year": t("year"), "category": t("category"), "position": t("position"),
+            "points": t("points"), "source_kind": t("classification_source"),
+            "event_id": t("source_event_id"), "session_id": t("source_session_id"),
+            "rider_id": t("source_rider_id"), "circuit_key": t("source_circuit_key"),
+        })
+        if not evidence.empty:
+            render_session_actions(evidence, "profile_evidence_destination")
 
     st.divider()
 

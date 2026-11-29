@@ -65,7 +65,8 @@ def sample_query(sql, conn=None, params=None):
                  category=category, rider_id="sample-rider", event_id=f"{year}-qat",
                  session_number=None, session_status="FINISHED", position=position, points=points, best_lap_time=None,
                  top_speed=None, status="INSTND", team_name="Sample Team",
-                 constructor="Sample Bike", circuit_name="Sample Circuit")
+                 constructor="Sample Bike", circuit_name="Sample Circuit", circuit_place="Sample City",
+                 source_kind="official-api")
             for year, category, position, points in [
                 (2025, "Moto3", 1, 25), (2026, "Moto2", 2, 20), (2026, "MotoGP", 3, 16)
             ]
@@ -162,6 +163,59 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "profile_contributors")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        contributors = namespace["profile_contributors"]
+        career = pd.DataFrame([
+            dict(session_type="RAC", position=1, points=None, session_id="historic", source_kind="external",
+                 category="500cc", season_year=1989, status="OUTSTND", session_status="CANCELLED"),
+            dict(session_type="RAC", position=3, points=0, session_id="modern", source_kind="official-api",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+            dict(session_type="SPR", position=1, points=12, session_id="sprint", source_kind="official-api+external",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+            dict(session_type="Q", position=1, points=None, session_id="qualifying", source_kind="official-api",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+        ])
+        expected = {
+            "classic_gp_wins": ["historic"], "classic_gp_podiums": ["historic", "modern"],
+            "classic_gp_appearances": ["historic", "modern"], "classic_sprint_wins": ["sprint"],
+            "classic_sprint_appearances": ["sprint"],
+        }
+        for metric, sessions in expected.items():
+            with self.subTest(metric=metric):
+                records = contributors(career, metric)
+                self.assertEqual(records["session_id"].tolist(), sessions)
+        self.assertTrue(pd.isna(contributors(career, "classic_gp_wins").iloc[0]["points"]))
+        self.assertEqual(contributors(career, "classic_gp_wins").iloc[0]["source_kind"], "external")
+        scoped = career[career["category"].eq("MotoGP") & career["season_year"].eq(2026)]
+        self.assertEqual(contributors(scoped, "classic_gp_podiums")["session_id"].tolist(), ["modern"])
+
+    def test_profile_contributor_table_follows_year_class_and_exact_record_scope(self):
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.multiselect(key="profile_categories").set_value(["MotoGP"]).run()
+        app.selectbox(key="pp_yr").set_value(2026)
+        app.selectbox(key="profile_evidence_metric").set_value("classic_gp_podiums").run()
+        self.assertFalse(app.exception)
+        evidence = [table.value for table in app.dataframe
+                    if set(["session_id", "circuit_key", "source_kind"]).issubset(table.value.columns)]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["session_id"].tolist(), ["2026-MotoGP"])
+        self.assertEqual(evidence[0]["category"].tolist(), ["MotoGP"])
+        self.assertEqual(evidence[0]["points"].tolist(), [16])
+        self.assertEqual(evidence[0]["source_kind"].tolist(), ["official-api"])
+        self.assertEqual(app.metric[3].value, "1")
+        app.selectbox(key="profile_evidence_destination").set_value(("2026-MotoGP", "sample-rider")).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.button(key="profile_evidence_destination_open"))
+        links = [link.value for link in app.get("link_button")
+                 if "view=results" in getattr(link.proto, "url", "")]
+        self.assertTrue(links)
+
     def test_profile_chart_selection_resolves_exact_scoped_source_not_gp_label(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
