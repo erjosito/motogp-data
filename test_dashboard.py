@@ -1988,7 +1988,7 @@ class DashboardTests(unittest.TestCase):
         app.selectbox(key="sb_category").set_value("intermediate").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Points"].tolist(), [200.5, 190])
-        self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+        self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
         self.assertEqual(app.metric[0].value, "200.5")
         app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
@@ -2100,7 +2100,8 @@ class DashboardTests(unittest.TestCase):
                 patch.object(lifecycle, "_standing_rows", return_value=current_rows):
             app = self.start_app()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
+            self.assertIn("Season ended", [c.value for c in app.caption])
             before = app.dataframe[0].value.copy()
             installed.return_value = True
             app.run()
@@ -2115,11 +2116,11 @@ class DashboardTests(unittest.TestCase):
             supplied.loc[0, "source_json"] = current_rows[0][6]
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
             connection.execute.return_value.fetchone.return_value = confirmation()
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
             pd.testing.assert_frame_equal(before, app.dataframe[0].value)
 
             st.cache_data.clear()
@@ -2130,7 +2131,8 @@ class DashboardTests(unittest.TestCase):
             connection.execute.return_value.fetchone.return_value = (*confirmation()[:8], datetime(2026, 12, 2))
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
+            self.assertIn("Season ended", [c.value for c in app.caption])
 
     def test_standings_only_historical_category_and_missing_final_do_not_infer_points(self):
         def historical_query(sql, conn=None, params=None):
