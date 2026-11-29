@@ -540,6 +540,13 @@ remain separately name-grouped across nationalities, using the parent's
 Both classification and title inputs use bounded pages; ranking, group, source
 mode, page and exact record survive classification/circuit/championship return.
 
+Grid and Reliability show an explicit touch-screen source-control fallback.
+Native testing of the deployed Plotly renderer found missing/stale touch
+selections; an experimental `dragmode="select"` did not correct them. Manual
+group/threshold/outcome and exact-record controls remain the evidence path on
+touch screens. This is not a chart-tap fix; #47 remains open for a renderer
+correction and genuine first/distinct-second touch verification.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

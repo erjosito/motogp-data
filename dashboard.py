@@ -3234,6 +3234,7 @@ elif viz == "🔧 Reliability":
             trace.customdata = [[f"{trace.name}:{row[0]}"] for row in trace.customdata]
     selection = st.plotly_chart(fig, width="stretch", key=f"reliability_outcomes_{source_scope}",
                                 on_select="rerun", selection_mode="points")
+    st.caption(t("touch_source_controls", controls=t("contributing_records")))
     try:
         selected_group = selected_chart_group(selection["selection"]["points"], list(source_groups))
     except ValueError as exc:
@@ -3777,6 +3778,7 @@ elif viz == "🏁 Grid Advantage":
         )
     selection = st.plotly_chart(fig, width="stretch", key=f"grid_conversion_{source_scope}",
                                 on_select="rerun", selection_mode="points")
+    st.caption(t("touch_source_controls", controls=t("contributing_records")))
     source_groups = {f"top:{value}": value for value in range(1, max_y + 1)}
     try:
         selected_group = selected_chart_group(selection["selection"]["points"], list(source_groups))
