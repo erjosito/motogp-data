@@ -570,6 +570,15 @@ RAC input to the existing maximum/average, including pit laps and missing
 times. Optional rider/classification metadata does not narrow that population.
 Both use bounded raw lap identity tables and point/keyboard source selectors.
 
+Home's title-race progression uses the same complete GP-prefix source renderer
+as Championship, without reinterpreting stored official standings as lap/race
+inputs. Archive availability cells have keyboard exact-row sources for standings,
+finished RAC classifications, all finished-session laps and four-sector rows.
+These populations retain the original count predicates: standings have no
+`is_final` gate, sectors require all four fields (not the separate T1 diagnostic),
+and no scoring, pit or clean-time filter is added. Tables and exact-record
+controls remain bounded to 50 rows per page.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

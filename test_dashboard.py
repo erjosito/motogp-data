@@ -204,6 +204,46 @@ def sample_circuit_timing_query(sql, conn=None, params=None):
     return sample_query(sql, conn, params)
 
 
+def sample_archive_source_query(sql, conn=None, params=None):
+    if "SELECT cs.season_year, cs.category, COUNT(*) AS standings" in sql:
+        return pd.DataFrame([
+            dict(season_year=2024, category="MotoGP", standings=0, classifications=0, laps=0, sectors=0),
+            dict(season_year=2026, category="MotoGP", standings=52, classifications=2, laps=54, sectors=2),
+        ])
+    if "ORDER BY cs.category, cs.rider_id" in sql:
+        rows = pd.DataFrame([
+            dict(season_year=2026, category="MotoGP", rider_id=f"stored-{index:03d}", rider=f"Stored {index}",
+                 position=index + 1, points=None if index == 51 else 25,
+                 is_final=index != 51, source_url="https://example.org/standings", source_json="{}",
+                 constructor_id=None, constructor_name=None)
+            for index in range(52)
+        ])
+        return rows if params[0] == 2026 else rows.iloc[:0]
+    if "FROM dbo.vw_effective_classifications c" in sql and "c.position, c.points, c.status" in sql:
+        rows = pd.DataFrame([
+            dict(event_id="por", season_year=2026, category="MotoGP", session_id="por-race",
+                 session_type="RAC", session_label="Race", session_status="FINISHED",
+                 rider_id=f"sample-rider-{index}", rider=f"Sample Rider {index}",
+                 position=1 if index == 1 else None, points=25 if index == 1 else None,
+                 status="INSTND" if index == 1 else "OUTSTND", source_kind="official-api",
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City")
+            for index in [1, 2]
+        ])
+        return rows if params[0] == 2026 else rows.iloc[:0]
+    if "FROM laps l JOIN sessions" in sql and "WHERE e.season_year = ?" in sql:
+        rows = sample_circuit_timing_query("AS source_max_speed")
+        rows.loc[0, ["lap_time", "speed_kmh", "is_pit", "t1"]] = ["bad", 0.0, True, "0.000"]
+        for column in ["t1", "t2", "t3", "t4"]:
+            rows.loc[rows["maximum_input"].eq(1), column] = "0.000"
+        if "l.t1 IS NOT NULL AND l.t2 IS NOT NULL" in sql:
+            rows = rows[rows[["t1", "t2", "t3", "t4"]].notna().all(axis=1)]
+        return rows if params[0] == 2026 else rows.iloc[:0]
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = [f"sample-rider-{index}" for index in range(1, len(rows) + 1)]
+    return rows
+
+
 def sample_grid_query(sql, conn=None, params=None):
     if "s.category, s.session_number" in sql:
         return pd.DataFrame([
@@ -1086,6 +1126,111 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.selectbox(key="top_source_group").value, group)
         self.assertEqual(app.selectbox(key="top_source_destination").value, ("por-race", "a"))
         self.assertEqual(len(next(table.value for table in app.dataframe if "session_id" in table.value)), 2)
+
+    def test_home_title_point_uses_complete_prefix_and_retains_exact_return(self):
+        self.read_sql.side_effect = sample_championship_query
+        native_plotly = st.plotly_chart
+
+        def select_home_point(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("home_championship_progress_"):
+                return {"selection": {"points": [{"customdata": [
+                    json.dumps(["Shared Name", json.dumps("USA")]),
+                ]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_home_point):
+            app = self.start_app()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="home_championship_source_rider").value, "Shared Name")
+            records = next(table.value for table in app.dataframe if "championship_input_group_id" in table.value)
+            self.assertEqual(len(records), 5)
+            self.assertEqual(set(records["rider_id"]), {"a", "b"})
+            self.assertIn(0, records["points"].tolist())
+            app.selectbox(key="home_championship_source_gp").set_value(json.dumps("POR")).run()
+            self.assertEqual(app.selectbox(key="home_championship_source_gp").value, json.dumps("POR"))
+            app.selectbox(key="home_championship_source_gp").set_value(json.dumps("USA")).run()
+            record = ("usa-race-2", "a")
+            app.selectbox(key="home_championship_source_destination").set_value(record).run()
+            app.button(key="home_championship_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value["points"].tolist(), [1])
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.radio(key="home_view").value, "home_championship")
+            self.assertEqual(app.selectbox(key="home_championship_source_gp").value, json.dumps("USA"))
+            self.assertEqual(app.selectbox(key="home_championship_source_destination").value, record)
+
+    def test_archive_standing_sources_keep_nonfinal_nulls_and_page_two_season_return(self):
+        self.read_sql.side_effect = sample_archive_source_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.selectbox(key="archive_source_class").set_value("MotoGP").run()
+        app.selectbox(key="archive_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "source_json" in table.value)
+        self.assertEqual(len(records), 50)
+        app.number_input(key="archive_source_destination_page").set_value(2).run()
+        records = next(table.value for table in app.dataframe if "source_json" in table.value)
+        self.assertEqual(len(records), 2)
+        self.assertFalse(records.iloc[-1]["is_final"])
+        self.assertTrue(pd.isna(records.iloc[-1]["points"]))
+        identity = (2026, "MotoGP", "stored-051")
+        app.selectbox(key="archive_source_destination").set_value(identity).run()
+        app.button(key="archive_source_open_season").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_season").value, "viz_championship")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="home_view").value, "home_coverage")
+        self.assertEqual(app.number_input(key="archive_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="archive_source_destination").value, identity)
+
+    def test_archive_lap_and_sector_cells_preserve_raw_filters_and_empty_year(self):
+        self.read_sql.side_effect = sample_archive_source_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.selectbox(key="archive_source_class").set_value("MotoGP").run()
+        app.selectbox(key="archive_source_year").set_value(2026).run()
+        app.radio(key="archive_availability_metric").set_value("laps").run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        rows = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(len(rows), 50)
+        self.assertIn("bad", rows["lap_time"].tolist())
+        self.assertIn(0.0, rows["speed_kmh"].tolist())
+        app.radio(key="archive_availability_metric").set_value("sectors").run()
+        rows = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(rows["is_pit"].all())
+        self.assertTrue(rows[["t1", "t2", "t3", "t4"]].notna().all(axis=None))
+        self.assertEqual(rows["lap_time"].isna().sum(), 1)
+        app.selectbox(key="archive_source_year").set_value(2025).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertTrue(next(table.value for table in app.dataframe if "lap_number" in table.value).empty)
+
+    def test_archive_classification_sources_open_exact_missing_point_row(self):
+        self.read_sql.side_effect = sample_archive_source_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.radio(key="archive_availability_metric").set_value("classifications").run()
+        app.selectbox(key="archive_source_class").set_value("MotoGP").run()
+        app.selectbox(key="archive_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        record = ("por-race", "sample-rider-2")
+        app.selectbox(key="archive_source_destination").set_value(record).run()
+        app.button(key="archive_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["sample-rider-2"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="archive_source_destination").value, record)
+        self.assertEqual(app.radio(key="archive_availability_metric").value, "classifications")
 
     def test_championship_sources_preserve_prefix_rider_ids_restarted_sessions_and_top_n_return(self):
         self.read_sql.side_effect = sample_championship_query
