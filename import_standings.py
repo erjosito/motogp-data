@@ -331,7 +331,12 @@ def persist_historical_standings(conn, data):
                for item in aliases):
             raise ValueError("Alternative source category label needs review")
         rows = season_lifecycle._standing_rows(conn, year, category, lock=True)
-        season_lifecycle.validate_imported_standings(old, rows, "historical")
+        # Older archive snapshots predate the availability marker. The validator
+        # still requires a nonempty classification and an exact match to all rows.
+        old_for_validation = dict(old)
+        if "standings_available" not in old_for_validation:
+            old_for_validation["standings_available"] = bool(old["standings"]["classification"])
+        season_lifecycle.validate_imported_standings(old_for_validation, rows, "historical")
         previous_refresh = old.get("standings_refresh") or {}
         previous_snapshot = previous_refresh.get("snapshot") or {}
         if ({key: value for key, value in previous_snapshot.items() if key != "fetched_at"}
@@ -342,13 +347,15 @@ def persist_historical_standings(conn, data):
         expected_ids = {entry["rider"]["id"] for entry in data["standings"]["classification"]}
         if any(row[0] not in expected_ids for row in rows):
             raise ValueError("Existing standings riders absent from source; review required")
+        previous = {
+            "standings": old["standings"], "standings_url": old["standings_url"],
+            "refresh": old.get("standings_refresh"),
+        }
+        if "standings_available" in old:
+            previous["standings_available"] = old["standings_available"]
         old["standings_refresh"] = {
             "snapshot": data,
-            "previous": {
-                "standings": old["standings"], "standings_url": old["standings_url"],
-                "standings_available": old["standings_available"],
-                "refresh": old.get("standings_refresh"),
-            },
+            "previous": previous,
         }
         old["standings"] = data["standings"]
         old["standings_url"] = data["source_url"]

@@ -122,7 +122,7 @@ class StandingsImportTests(unittest.TestCase):
             "year": 2026, "category": "Moto2", "season_id": "season",
             "events": [{"race": "unchanged"}], "skipped_events": [],
             "standings": deepcopy(data["standings"]), "standings_url": data["source_url"],
-            "standings_available": True, "fetched_at": "old",
+            "fetched_at": "old",
         }
         old["standings"]["classification"][0]["points"] = 300
         original = deepcopy(old)
@@ -152,6 +152,7 @@ class StandingsImportTests(unittest.TestCase):
         stored = json.loads(update.args[3])
         self.assertEqual(stored["events"], original["events"])
         self.assertEqual(stored["standings_refresh"]["previous"]["standings"], original["standings"])
+        self.assertNotIn("standings_available", stored["standings_refresh"]["previous"])
         self.assertEqual(stored["standings_refresh"]["snapshot"], data)
         self.assertEqual(stored["standings"], data["standings"])
         self.assertNotIn("event_count", update.args[0])
@@ -172,6 +173,32 @@ class StandingsImportTests(unittest.TestCase):
                 rejected = MagicMock()
                 rejected.execute.side_effect = rejected_execute
                 with self.assertRaises(ValueError):
+                    standings.persist_historical_standings(rejected, data)
+                rejected.cursor.assert_not_called()
+
+        for error in ("explicit source gap", "different stored row"):
+            with self.subTest(error=error):
+                changed = deepcopy(old)
+                if error == "explicit source gap":
+                    changed["standings_available"] = False
+
+                def changed_execute(query, *args):
+                    cursor = execute(query, *args)
+                    if query.startswith("SELECT source_payload"):
+                        fingerprint = hashlib.sha256(json.dumps(
+                            {key: value for key, value in changed.items() if key != "fetched_at"},
+                            ensure_ascii=True, sort_keys=True,
+                        ).encode("utf-8")).hexdigest()
+                        cursor.fetchone.return_value = (json.dumps(changed), fingerprint)
+                    return cursor
+
+                rejected = MagicMock()
+                rejected.execute.side_effect = changed_execute
+                stored_rows = rows(old)
+                if error == "different stored row":
+                    stored_rows[0] = (*stored_rows[0][:2], Decimal("999"), *stored_rows[0][3:])
+                with patch.object(standings.season_lifecycle, "_standing_rows", return_value=stored_rows), \
+                        self.assertRaises(ValueError):
                     standings.persist_historical_standings(rejected, data)
                 rejected.cursor.assert_not_called()
 
