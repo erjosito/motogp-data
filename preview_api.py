@@ -43,6 +43,17 @@ def event_circuit_key(name, place):
     return circuit_key(name, place or "") if name else None
 
 
+def validate_actual_class(actual_class, category):
+    if actual_class is not None:
+        try:
+            if canonical_category(actual_class) != actual_class:
+                raise ValueError("Class must be canonical")
+        except ValueError:
+            raise HTTPException(422, "Unsupported canonical class.")
+        if category is not None and rider_category(actual_class) != category:
+            raise HTTPException(422, "Class does not belong to category family.")
+
+
 def selected_class(category: str, column: str = "s.category") -> str:
     if category not in CATEGORY_FAMILIES:
         raise HTTPException(422, "Unsupported category family.")
@@ -600,14 +611,7 @@ def rider_race_evidence(
         raise HTTPException(422, "Unsupported rider race metric.")
     if category is not None:
         selected_class(category)
-    if actual_class is not None:
-        try:
-            if canonical_category(actual_class) != actual_class:
-                raise ValueError("Class must be canonical")
-        except ValueError:
-            raise HTTPException(422, "Unsupported canonical class.")
-        if category is not None and rider_category(actual_class) != category:
-            raise HTTPException(422, "Class does not belong to category family.")
+    validate_actual_class(actual_class, category)
     if not query("SELECT rider_id FROM riders WHERE rider_id = ?", (rider_id,)):
         raise HTTPException(404, "Rider not found.")
 
@@ -673,6 +677,179 @@ def rider_race_evidence(
         record["category"] = rider_category(record["class"])
         record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
     return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
+
+
+@api.get("/api/evidence/classifications")
+def classification_evidence(
+    metric: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
+    actual_class: str | None = Query(default=None, alias="class"),
+    rider: str | None = None, event: str | None = None, session: str | None = None,
+    team: str | None = None, constructor: str | None = None, outcome: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    metrics = {
+        "reliability": "s.session_type = 'RAC'",
+        "team_points": "s.session_type IN ('RAC','SPR') AND c.points > 0",
+        "constructor_points": "s.session_type IN ('RAC','SPR') AND COALESCE(c.constructor_name,t.constructor) IS NOT NULL",
+        "constructor_wins": "s.session_type = 'RAC' AND s.status = 'FINISHED' AND c.position = 1",
+        "coverage_classifications": "s.session_type = 'RAC' AND s.status = 'FINISHED'",
+        "qualifying_input": "s.session_type = 'Q' AND s.status = 'FINISHED' AND s.session_number IN (1,2)",
+        "grid_race_input": "s.session_type IN ('RAC','SPR') AND s.status = 'FINISHED'",
+        "classic_career_sessions": "1 = 1",
+        "classic_gp_appearances": "s.session_type = 'RAC'",
+        "classic_gp_wins": "s.session_type = 'RAC' AND c.position = 1",
+        "classic_gp_podiums": "s.session_type = 'RAC' AND c.position BETWEEN 1 AND 3",
+        "classic_sprint_appearances": "s.session_type = 'SPR'",
+        "classic_sprint_wins": "s.session_type = 'SPR' AND c.position = 1",
+    }
+    if metric not in metrics:
+        raise HTTPException(422, "Unsupported classification evidence metric.")
+    outcomes = {
+        "finished": "c.status = 'INSTND'", "dnf": "c.status = 'OUTSTND'",
+        "dnf_lap_1": "c.status = 'NOTFINISHFIRST'", "dns": "c.status = 'NOTSTARTED'",
+        "other": "(c.status IS NULL OR c.status NOT IN ('INSTND','OUTSTND','NOTFINISHFIRST','NOTSTARTED'))",
+    }
+    if outcome is not None and (metric != "reliability" or outcome not in outcomes):
+        raise HTTPException(422, "Unsupported reliability outcome.")
+    scope = selected_class(category)
+    validate_actual_class(actual_class, category)
+    predicate = metrics[metric]
+    filters = ["e.season_year = ?", scope, predicate]
+    if outcome is not None:
+        filters.append(outcomes[outcome])
+    params = [season]
+    if actual_class is not None:
+        filters.append("LOWER(REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')) = ?")
+        params.append(normalize_category(actual_class))
+    for value, column in ((rider, "c.rider_id"), (event, "e.event_id"),
+                          (session, "s.session_id"), (team, "c.team_id"),
+                          (constructor, "c.constructor_id")):
+        if value is not None:
+            filters.append(f"{column} = ?")
+            params.append(value)
+    source = f"""
+        FROM dbo.vw_effective_classifications c JOIN sessions s ON s.session_id = c.session_id
+        JOIN events e ON e.event_id = s.event_id JOIN riders r ON r.rider_id = c.rider_id
+        LEFT JOIN teams t ON t.team_id = c.team_id AND t.season_year = e.season_year
+        LEFT JOIN dbo.external_classifications external_result
+            ON external_result.session_id = c.session_id AND external_result.rider_id = c.rider_id
+        LEFT JOIN dbo.external_candidates candidate ON candidate.candidate_id = external_result.candidate_id
+        WHERE {' AND '.join(f'({item})' for item in filters)}
+    """
+    total = query(f"SELECT COUNT(*) AS total {source}", tuple(params))[0]["total"]
+    records = query(f"""
+        SELECT * FROM (
+            SELECT e.season_year AS season, s.category, e.event_id, e.event_name, e.short_name,
+                   e.date_end, e.circuit_name, e.circuit_place, s.session_id, s.session_type,
+                   s.session_label, s.session_number, s.session_date, s.status AS session_status,
+                   c.rider_id, r.full_name AS rider, c.position, c.points, c.status, c.team_id,
+                   t.team_name, c.constructor_id, c.constructor_name,
+                   COALESCE(c.constructor_name,t.constructor) AS aggregate_constructor,
+                   c.rider_number, c.best_lap_time, c.top_speed, c.source_kind,
+                   CASE WHEN c.source_kind IN ('external', 'official-api+external')
+                        THEN candidate.evidence_url ELSE NULL END AS source_url,
+                   ROW_NUMBER() OVER (ORDER BY e.date_end, e.event_id, s.session_date,
+                                      s.session_id, c.rider_id) AS evidence_row
+            {source}
+        ) evidence WHERE evidence_row > ? AND evidence_row <= ?
+        ORDER BY evidence_row
+    """, tuple([*params, offset, offset + limit]))
+    for record in records:
+        record.pop("evidence_row")
+        record["class"] = canonical_category(record.pop("category"))
+        record["category"] = category
+        record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
+    return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
+
+
+@api.get("/api/evidence/laps")
+def lap_evidence(
+    metric: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
+    actual_class: str | None = Query(default=None, alias="class"),
+    rider: str | None = None, event: str | None = None, session: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    metrics = {
+        "timing_laps": "1 = 1",
+        "coverage_laps": "s.status = 'FINISHED'",
+        "coverage_sectors": "s.status = 'FINISHED' AND l.t1 IS NOT NULL AND l.t2 IS NOT NULL AND l.t3 IS NOT NULL AND l.t4 IS NOT NULL",
+    }
+    if metric not in metrics:
+        raise HTTPException(422, "Unsupported lap evidence metric.")
+    scope = selected_class(category)
+    validate_actual_class(actual_class, category)
+    filters = ["e.season_year = ?", scope, metrics[metric]]
+    params = [season]
+    if actual_class is not None:
+        filters.append("LOWER(REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')) = ?")
+        params.append(normalize_category(actual_class))
+    for value, column in ((rider, "l.rider_id"), (event, "e.event_id"), (session, "s.session_id")):
+        if value is not None:
+            filters.append(f"{column} = ?")
+            params.append(value)
+    source = f"""
+        FROM laps l JOIN sessions s ON s.session_id = l.session_id
+        JOIN events e ON e.event_id = s.event_id JOIN riders r ON r.rider_id = l.rider_id
+        WHERE {' AND '.join(f'({item})' for item in filters)}
+    """
+    total = query(f"SELECT COUNT(*) AS total {source}", tuple(params))[0]["total"]
+    records = query(f"""
+        SELECT * FROM (
+            SELECT e.season_year AS season, s.category, e.event_id, e.event_name, e.short_name,
+                   e.date_end, e.circuit_name, e.circuit_place, s.session_id, s.session_type,
+                   s.session_label, s.session_number, s.session_date, s.status AS session_status,
+                   l.rider_id, r.full_name AS rider, l.lap_number, l.lap_time, l.t1, l.t2, l.t3, l.t4,
+                   l.speed_kmh, l.is_pit, l.run_number, l.front_tyre, l.rear_tyre,
+                   ROW_NUMBER() OVER (ORDER BY e.date_end, e.event_id, s.session_date,
+                                      s.session_id, l.rider_id, l.lap_number) AS evidence_row
+            {source}
+        ) evidence WHERE evidence_row > ? AND evidence_row <= ?
+        ORDER BY evidence_row
+    """, tuple([*params, offset, offset + limit]))
+    for record in records:
+        record.pop("evidence_row")
+        record["class"] = canonical_category(record.pop("category"))
+        record["category"] = category
+        record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
+    return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
+
+
+@api.get("/api/evidence/standings")
+def standings_evidence(
+    season: int = Query(ge=1949, le=3000), category: str = "premier",
+    actual_class: str | None = Query(default=None, alias="class"), rider: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    scope = selected_class(category, "cs.category")
+    validate_actual_class(actual_class, category)
+    filters = ["cs.season_year = ?", scope]
+    params = [season]
+    if actual_class is not None:
+        filters.append("LOWER(REPLACE(LTRIM(RTRIM(cs.category)), N'™', N'')) = ?")
+        params.append(normalize_category(actual_class))
+    if rider is not None:
+        filters.append("cs.rider_id = ?")
+        params.append(rider)
+    source = f"""
+        FROM championship_standings cs JOIN riders r ON r.rider_id = cs.rider_id
+        WHERE {' AND '.join(f'({item})' for item in filters)}
+    """
+    total = query(f"SELECT COUNT(*) AS total {source}", tuple(params))[0]["total"]
+    records = query(f"""
+        SELECT * FROM (
+            SELECT cs.season_year AS season, cs.category, cs.rider_id, r.full_name AS rider,
+                   cs.position, cs.points, cs.is_final, cs.source_url,
+                   cs.constructor_id AS constructor_id, cs.constructor_name AS constructor_name,
+                   ROW_NUMBER() OVER (ORDER BY cs.category, cs.position, cs.rider_id) AS evidence_row
+            {source}
+        ) evidence WHERE evidence_row > ? AND evidence_row <= ?
+        ORDER BY evidence_row
+    """, tuple([*params, offset, offset + limit]))
+    for record in records:
+        record.pop("evidence_row")
+        record["class"] = canonical_category(record.pop("category"))
+        record["category"] = category
+    return {"metric": "coverage_standings", "total": total, "limit": limit, "offset": offset, "records": records}
 
 
 @api.get("/api/riders/{rider_id}/enrichment")
