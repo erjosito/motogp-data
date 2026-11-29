@@ -529,6 +529,17 @@ thirds. Existing GP/name grouping, strict 1.10 median cutoff, ordering, rounding
 and averages are unchanged. Derived advantage/heatmap values are not raw lap
 identities; recorded pace trends do not prove actual tyre age or condition.
 
+Pilot Rankings bars and the keyboard selector expose the existing SQL
+name/nationality groups, including full all-session membership and raw aliases.
+Points exclude Q/practice scores; rate inputs retain every RAC denominator,
+and pole inputs retain all era-eligible Q2 entries. Efficiency preserves the
+existing first-year/recorded-entry maximum, with full first-year eligibility
+inputs rather than silently switching to per-season maxima. Stored title rows
+remain separately name-grouped across nationalities, using the parent's
+`is_final=1, position=1` filter without treating it as reviewed-finality evidence.
+Both classification and title inputs use bounded pages; ranking, group, source
+mode, page and exact record survive classification/circuit/championship return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

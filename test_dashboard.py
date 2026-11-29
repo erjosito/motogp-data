@@ -402,6 +402,67 @@ def sample_top_rider_query(sql, conn=None, params=None):
     return sample_efficiency_query(sql, conn, params)
 
 
+def sample_pilot_ranking_query(sql, conn=None, params=None, *, padded=False, title_count=1):
+    if "AS race_starts" in sql:
+        return pd.DataFrame([
+            dict(rider="Alice", nationality="ES", source_count=55 if padded else 8,
+                 point_count=52 if padded else 5, race_starts=51 if padded else 4, sprint_starts=1,
+                 race_wins=1, sprint_wins=1, race_podiums=2, sprint_podiums=1, poles=1,
+                 qualifying_entries=2, race_finishes=1, dnfs=1, total_pts=67,
+                 seasons=3, first_year=2024, last_year=2026),
+            dict(rider="Alice", nationality="IT", source_count=1, point_count=1, race_starts=1,
+                 sprint_starts=0, race_wins=1, sprint_wins=0, race_podiums=1, sprint_podiums=0,
+                 poles=0, qualifying_entries=0, race_finishes=1, dnfs=0, total_pts=25,
+                 seasons=1, first_year=2026, last_year=2026),
+            dict(rider="Alice", nationality=None, source_count=1, point_count=1, race_starts=1,
+                 sprint_starts=0, race_wins=1, sprint_wins=0, race_podiums=1, sprint_podiums=0,
+                 poles=0, qualifying_entries=0, race_finishes=1, dnfs=0, total_pts=25,
+                 seasons=1, first_year=2026, last_year=2026),
+        ])
+    if "COUNT(*) AS championships" in sql:
+        return pd.DataFrame([dict(rider="Alice", championships=title_count)])
+    if "g.rider_group_id" in sql and "FROM championship_standings cs" in sql:
+        return pd.DataFrame([
+            dict(rider_group_id=params[0], season_year=year,
+                 category="500cc" if year < 2002 else "MotoGP", rider_id="title-only",
+                 rider="ALICE", nationality="IT", position=1, points=300,
+                 constructor="Sample Bike", is_final=True, source_url="https://example.org/standings")
+            for year in ([2026] if title_count == 1 else range(2027 - title_count, 2027))
+        ])
+    if "g.rider_group_id" in sql:
+        members = [
+            ("fp", "fp-only", 2024, "FP", None, 1, 1000, "INSTND"),
+            ("por-race", "a", 2026, "RAC", None, 1, 25, "INSTND"),
+            ("dnf", "b", 2025, "RAC", None, 5, 10, "OUTSTND"),
+            ("dns", "a", 2026, "RAC", None, None, 0, "NOTSTARTED"),
+            ("other", "a", 2026, "RAC", None, 2, 20, "UNMAPPED"),
+            ("por-sprint", "b", 2026, "SPR", None, 1, 12, "INSTND"),
+            ("q-win", "q-only", 2026, "Q", 2, 1, 999, "INSTND"),
+            ("q-other", "q-other", 2026, "Q", 2, 2, None, "INSTND"),
+        ]
+        if padded:
+            members.extend((f"pad-{index:03d}", "a", 2026, "RAC", None, None, 0, "NOTSTARTED")
+                           for index in range(47))
+        if params[2] == "IT":
+            members = [("it-race", "it-only", 2026, "RAC", None, 1, 25, "INSTND")]
+        elif params[2] is None:
+            members = [("null-race", "null-only", 2026, "RAC", None, 1, 25, "INSTND")]
+        return pd.DataFrame([
+            dict(rider_group_id=params[0], event_id="por", season_year=year, category=" MotoGP™ ",
+                 session_id=session, session_type=kind, session_number=number, rider_id=identity,
+                 rider="ALICE " if identity != "a" else "Alice", nationality=params[2],
+                 position=position, points=points, status=status, source_kind="official-api",
+                 session_status="FINISHED", session_label="Race" if kind == "RAC" else kind,
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City")
+            for session, identity, year, kind, number, position, points, status in members
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "c"]
+        rows.loc[0, "rider"] = "Alice"
+    return rows
+
+
 def sample_career_comparison_query(sql, conn=None, params=None):
     if "HAVING COUNT(DISTINCT e.season_year) >= 2" in sql:
         return pd.DataFrame({"full_name": ["Alice", "Bob"], "seasons": [2, 2], "wins": [2, 0]})
@@ -556,6 +617,129 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="tyre_score_lap_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="tyre_score_lap_source_destination").value, record)
         self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, "POR")
+
+    def test_pilot_ranking_sources_keep_nationality_groups_denominators_and_qualifying_inputs(self):
+        self.read_sql.side_effect = sample_pilot_ranking_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_riders"] = "viz_rankings"
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        figure = json.loads(app.get("plotly_chart")[0].proto.spec)
+        es = "pilot-group:" + json.dumps(["Alice", "ES"])
+        it = "pilot-group:" + json.dumps(["Alice", "IT"])
+        unknown = "pilot-group:" + json.dumps(["Alice", None])
+        self.assertEqual({row[0] for trace in figure["data"] for row in trace["customdata"]}, {es, it, unknown})
+        app.selectbox(key="pilot_source_group").set_value(es).run()
+        translator = get_translator("en")
+        for metric, count, types in (
+            ("ranking_total_points", 5, {"RAC", "SPR"}),
+            ("ranking_finish_rate", 4, {"RAC"}),
+            ("ranking_pole_positions", 2, {"Q"}),
+            ("ranking_points_efficiency", 8, {"FP", "RAC", "SPR", "Q"}),
+        ):
+            app.selectbox(key="pilot_ranking").set_value(translator(metric)).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), count)
+            self.assertEqual(set(records["session_type"]), types)
+        app.selectbox(key="pilot_ranking").set_value(translator("ranking_finish_rate")).run()
+        app.selectbox(key="pilot_source_records").set_value("membership").run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 8)
+        self.assertEqual(int(records["metric_input"].sum()), 4)
+        self.assertEqual(int(records["points_input"].sum()), 5)
+        self.assertEqual(records.loc[records["first_year_input"], "rider_id"].tolist(), ["fp-only"])
+        app.selectbox(key="pilot_source_group").set_value(it).run()
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(records["rider_id"].tolist(), ["it-only"])
+        app.selectbox(key="pilot_source_group").set_value(unknown).run()
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(records["rider_id"].tolist(), ["null-only"])
+        source_call = next(call for call in reversed(self.read_sql.call_args_list)
+                           if "g.rider_group_id" in call.args[0] and "FROM classifications c" in call.args[0])
+        self.assertEqual(source_call.kwargs["params"], [unknown, "Alice", None])
+        self.assertIn("r.nationality IS NULL AND g.nationality IS NULL", source_call.args[0])
+
+    def test_pilot_ranking_source_page_two_keeps_metric_group_and_exact_classification_return(self):
+        self.read_sql.side_effect = lambda sql, conn=None, params=None: sample_pilot_ranking_query(
+            sql, conn, params, padded=True)
+        app = self.start_app()
+        app.session_state["selected_view_nav_riders"] = "viz_rankings"
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        ranking = get_translator("en")("ranking_total_points")
+        app.selectbox(key="pilot_ranking").set_value(ranking).run()
+        group = "pilot-group:" + json.dumps(["Alice", "ES"])
+        app.selectbox(key="pilot_source_group").set_value(group).run()
+        self.assertFalse(app.error)
+        self.assertEqual(len(next(table.value for table in app.dataframe if "session_id" in table.value)), 50)
+        app.number_input(key="pilot_source_destination_page").set_value(2).run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 2)
+        record = ("por-race", "a")
+        app.selectbox(key="pilot_source_destination").set_value(record).run()
+        app.button(key="pilot_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="pilot_ranking").value, ranking)
+        self.assertEqual(app.selectbox(key="pilot_source_group").value, group)
+        self.assertEqual(app.selectbox(key="pilot_source_records").value, "metric")
+        self.assertEqual(app.number_input(key="pilot_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="pilot_source_destination").value, record)
+
+    def test_pilot_ranking_title_inputs_have_independent_pages_and_edition_return(self):
+        self.read_sql.side_effect = lambda sql, conn=None, params=None: sample_pilot_ranking_query(
+            sql, conn, params, title_count=51)
+        app = self.start_app()
+        app.session_state["selected_view_nav_riders"] = "viz_rankings"
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        group = "pilot-group:" + json.dumps(["Alice", "ES"])
+        app.selectbox(key="pilot_source_group").set_value(group).run()
+        self.assertFalse(app.error)
+        titles = next(table.value for table in app.dataframe if "source_url" in table.value)
+        self.assertEqual(len(titles), 50)
+        self.assertEqual(set(titles["nationality"]), {"IT"})
+        app.number_input(key="pilot_title_source_destination_page").set_value(2).run()
+        titles = next(table.value for table in app.dataframe if "source_url" in table.value)
+        self.assertEqual(titles["season_year"].tolist(), [2026])
+        record = (2026, "MotoGP", "title-only")
+        app.selectbox(key="pilot_title_source_destination").set_value(record).run()
+        app.button(key="pilot_title_source_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["_championship_class"], "MotoGP")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="pilot_source_group").value, group)
+        self.assertEqual(app.number_input(key="pilot_title_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="pilot_title_source_destination").value, record)
+
+    def test_pilot_ranking_chart_selection_keeps_manual_group_and_rejects_partial_membership(self):
+        self.read_sql.side_effect = sample_pilot_ranking_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_riders"] = "viz_rankings"
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        es = "pilot-group:" + json.dumps(["Alice", "ES"])
+        it = "pilot-group:" + json.dumps(["Alice", "IT"])
+        with patch("streamlit.plotly_chart", return_value={"selection": {"points": [{"customdata": [es]}]}}):
+            app.run()
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="pilot_source_group").value, es)
+            app.selectbox(key="pilot_source_group").set_value(it).run()
+            self.assertEqual(app.selectbox(key="pilot_source_group").value, it)
+
+        def partial(sql, conn=None, params=None):
+            rows = sample_pilot_ranking_query(sql, conn, params)
+            return rows.iloc[1:] if "g.rider_group_id" in sql and "FROM classifications c" in sql else rows
+
+        self.read_sql.side_effect = partial
+        app.selectbox(key="pilot_source_group").set_value(es).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.error)
+        self.assertIn("membership count", app.error[0].value)
+        self.assertFalse(any(button.key == "pilot_source_destination_open" for button in app.button))
 
     def test_career_comparison_annual_inputs_preserve_qualifying_denominators_and_return(self):
         self.read_sql.side_effect = sample_career_comparison_query

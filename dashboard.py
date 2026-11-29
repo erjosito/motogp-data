@@ -32,7 +32,9 @@ from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors
 from classic_championship_evidence import championship_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
-from classic_cross_rider_evidence import top_rider_efficiency_evidence, career_efficiency_evidence
+from classic_cross_rider_evidence import (
+    top_rider_efficiency_evidence, career_efficiency_evidence, pilot_ranking_evidence,
+)
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -194,6 +196,9 @@ DEPENDENT_WIDGETS = (
     "tyre_score_source_rider", "tyre_score_source_gp", "tyre_score_group_source_page",
     "tyre_score_lap_source_destination", "tyre_score_lap_source_destination_page",
     "tyre_score_record_destination",
+    "pilot_ranking", "pilot_source_group", "pilot_source_records",
+    "pilot_source_destination", "pilot_source_destination_page",
+    "pilot_title_source_destination_page", "pilot_title_source_destination",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -320,6 +325,10 @@ VIEW_FILTER_KEYS = (
     "_tyre_score_group_source_page_chart", "_tyre_score_lap_source_destination_page_scope",
     "_tyre_score_lap_source_destination_page_chart", "_tyre_score_lap_source_destination_chart",
     "_tyre_score_record_destination_chart",
+    "_pilot_source_scope", "_pilot_source_chart", "_pilot_source_destination_page_scope",
+    "_pilot_source_destination_page_chart", "_pilot_source_destination_chart",
+    "_pilot_title_source_destination_page_scope", "_pilot_title_source_destination_page_chart",
+    "_pilot_title_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -799,6 +808,40 @@ def load_efficiency_source_rows(groups, year, family, *, include_qualifying=Fals
             ON r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL)
         WHERE e.season_year=? AND s.session_type IN ({session_types})
     """, [*bindings, year], family=family)
+
+
+def load_pilot_source_rows(parent, family):
+    group = parent.iloc[0]
+    bindings = [
+        group["rider_group_id"],
+        None if pd.isna(group["rider"]) else group["rider"],
+        None if pd.isna(group["nationality"]) else group["nationality"],
+    ]
+    rows = premier_q("""
+        SELECT g.rider_group_id, e.event_id, e.season_year, s.category, s.session_id,
+            s.session_type, s.session_number, c.rider_id, r.full_name AS rider, r.nationality,
+            c.position, c.points, c.status, c.source_kind, s.status AS session_status,
+            s.session_label, e.short_name, e.circuit_name, e.circuit_place
+        FROM classifications c
+        JOIN sessions s ON c.session_id=s.session_id
+        JOIN events e ON s.event_id=e.event_id
+        JOIN riders r ON c.rider_id=r.rider_id
+        JOIN (VALUES (CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max))))
+            g(rider_group_id, Rider, nationality)
+            ON (r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
+            AND (r.nationality=g.nationality OR (r.nationality IS NULL AND g.nationality IS NULL))
+    """, bindings, family=family)
+    titles = premier_q(f"""
+        SELECT g.rider_group_id, cs.season_year, cs.category, cs.rider_id,
+            r.full_name AS rider, r.nationality, cs.position, cs.points,
+            cs.constructor_name AS constructor, cs.is_final, cs.source_url
+        FROM championship_standings cs
+        JOIN riders r ON cs.rider_id=r.rider_id
+        JOIN (VALUES (CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))) g(rider_group_id, Rider)
+            ON r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL)
+        WHERE cs.is_final=1 AND cs.position=1 AND {category_sql(family, 'cs.category')}
+    """, bindings[:2], family=family)
+    return rows, titles
 
 
 def category_label(family):
@@ -4148,6 +4191,8 @@ elif viz == "🏅 Pilot Rankings":
     # Load comprehensive rider stats
     pstats = premier_q(f"""
         SELECT r.full_name AS rider, r.nationality,
+            COUNT(*) AS source_count,
+            COUNT(CASE WHEN s.session_type IN ('RAC','SPR') AND c.points IS NOT NULL THEN 1 END) AS point_count,
             COUNT(CASE WHEN s.session_type = 'RAC' THEN 1 END) AS race_starts,
             COUNT(CASE WHEN s.session_type = 'SPR' THEN 1 END) AS sprint_starts,
             COUNT(CASE WHEN s.session_type = 'RAC' AND c.position = 1 THEN 1 END) AS race_wins,
@@ -4193,13 +4238,19 @@ elif viz == "🏅 Pilot Rankings":
     pstats["podium_pct"] = (pstats["race_podiums"] / pstats["race_starts"].replace(0, 1) * 100).round(1)
     pstats["finish_pct"] = (pstats["race_finishes"] / pstats["race_starts"].replace(0, 1) * 100).round(1)
     pstats["years"] = pstats["first_year"].astype(int).astype(str) + "–" + pstats["last_year"].astype(int).astype(str)
+    pstats["rider_group_id"] = [
+        "pilot-group:" + json.dumps([
+            None if pd.isna(row["rider"]) else row["rider"],
+            None if pd.isna(row["nationality"]) else row["nationality"],
+        ]) for _, row in pstats.iterrows()
+    ]
 
     ranking = st.selectbox(t("rank_by"), [
         t("ranking_championships_won"), t("ranking_race_wins"), t("ranking_sprint_wins"), t("ranking_total_wins"),
         t("ranking_race_podiums"), t("ranking_pole_positions"), t("ranking_total_points"),
         t("ranking_points_efficiency"), t("ranking_win_rate"), t("ranking_podium_rate"),
         t("ranking_race_starts"), t("ranking_finish_rate"),
-    ])
+    ], key="pilot_ranking")
 
     ranking_descriptions = {
         t("ranking_championships_won"): t("ranking_desc_championships"),
@@ -4237,6 +4288,13 @@ elif viz == "🏅 Pilot Rankings":
     min_starts = 10 if "%" in ranking else 1
     filtered = pstats[pstats["race_starts"] >= min_starts].sort_values(sort_col, ascending=False)
 
+    groups = {row["rider_group_id"]: row for _, row in pstats.iterrows()}
+    source_scope = (selected_category, tuple(groups))
+    if st.session_state.get("_pilot_source_scope") != source_scope:
+        st.session_state["pilot_source_group"] = None
+        st.session_state["_pilot_source_scope"] = source_scope
+        st.session_state["_pilot_source_chart"] = {}
+
     # Bar chart of top 15
     top15 = filtered.dropna(subset=[sort_col]).head(15)
     if top15.empty:
@@ -4245,6 +4303,7 @@ elif viz == "🏅 Pilot Rankings":
         fig = px.bar(top15, x="rider", y=sort_col, text=sort_col,
                      title=t("top_pilots_by", ranking=ranking),
                      color=sort_col, color_continuous_scale="Viridis",
+                     custom_data=["rider_group_id"],
                      labels={"rider": "", sort_col: ranking})
         fig.update_layout(height=480, coloraxis_showscale=False, xaxis_tickangle=-45,
                           yaxis=dict(range=[0, max(1, top15[sort_col].max() * 1.2)]))
@@ -4252,7 +4311,84 @@ elif viz == "🏅 Pilot Rankings":
             fig.update_traces(texttemplate="%{text}%", textposition="outside")
         else:
             fig.update_traces(textposition="outside")
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"pilot_ranking_{selected_category}_{sort_col}",
+            on_select="rerun", selection_mode="points",
+        )
+        try:
+            selected = selected_chart_group(selection["selection"]["points"], top15["rider_group_id"].tolist())
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        chart_state = st.session_state["_pilot_source_chart"]
+        if selected is None:
+            chart_state.pop(sort_col, None)
+        elif chart_state.get(sort_col) != selected:
+            st.session_state["pilot_source_group"] = selected
+            chart_state[sort_col] = selected
+
+    if st.session_state.get("pilot_source_group") not in groups:
+        st.session_state["pilot_source_group"] = None
+    chosen = st.selectbox(
+        t("pilot_source_group"), list(groups), index=None, key="pilot_source_group",
+        format_func=lambda value: f"{groups[value]['rider']} · {groups[value]['nationality']} · {groups[value]['years']}",
+    )
+    if chosen is not None:
+        parent = pstats[pstats["rider_group_id"].eq(chosen)]
+        raw, titles = load_pilot_source_rows(parent, selected_category)
+        try:
+            evidence = pilot_ranking_evidence(
+                raw, titles, parent, QUALIFYING_START.get(selected_category, 3001),
+            )
+        except (TypeError, ValueError) as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("classic_pilot_ranking_evidence_method"))
+            st.caption(f"{t('source_rider_id')}: {', '.join(evidence['rider_ids'])}")
+            st.dataframe(parent.drop(columns=["rider_group_id"]), hide_index=True, width="stretch")
+            mode = st.selectbox(
+                t("career_source_records"), ["metric", "membership"], key="pilot_source_records",
+                format_func=lambda value: t(f"career_records_{value}"),
+            )
+            records = evidence["source_rows"].copy()
+            if sort_col == "championships":
+                records["metric_input"] = False
+            else:
+                inputs = evidence["metric_inputs"][sort_col]
+                records["metric_input"] = records.index.isin(inputs.index)
+            if mode == "metric":
+                records = records[records["metric_input"]]
+            if sort_col == "championships":
+                title_page = page_source_records(
+                    evidence["title_rows"], "pilot_title_source_destination",
+                    scope=(source_scope, chosen), identity_columns=("season_year", "category", "rider_id"),
+                )
+                st.caption(t("pilot_title_source_method"))
+                st.dataframe(title_page, hide_index=True, width="stretch", column_config={
+                    "source_url": st.column_config.LinkColumn(t("standings_source")),
+                })
+                choices = {
+                    (int(row["season_year"]), row["category"], row["rider_id"]): row
+                    for _, row in title_page.iterrows()
+                }
+                if st.session_state.get("pilot_title_source_destination") not in choices:
+                    st.session_state["pilot_title_source_destination"] = None
+                title = st.selectbox(
+                    t("pilot_title_source"), list(choices), index=None, key="pilot_title_source_destination",
+                    format_func=lambda value: f"{value[0]} · {value[1]} · {value[2]}",
+                )
+                if title is not None:
+                    st.dataframe(choices[title].to_frame().T, hide_index=True, width="stretch")
+                    st.button(t("explore_season_report"), key="pilot_title_source_open",
+                              on_click=open_season_report, args=title[:2])
+            st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(
+                records, "pilot_source_destination", scope=(source_scope, chosen, sort_col, mode),
+            )
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "pilot_source_destination")
 
     st.divider()
 

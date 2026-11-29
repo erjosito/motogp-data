@@ -57,6 +57,18 @@ TRANSLATIONS = {
     "source_event_id": {"en": "Event ID", "es": "ID del evento", "it": "ID evento"},
     "select_source_lap": {"en": "Select an exact recorded lap", "es": "Selecciona una vuelta registrada exacta", "it": "Seleziona un giro registrato esatto"},
     "top_source_group": {"en": "Select a rider-name season group", "es": "Selecciona un grupo de nombre y temporada", "it": "Seleziona un gruppo nome-stagione"},
+    "pilot_source_group": {"en": "Inspect a ranking name/nationality group", "es": "Examinar un grupo de nombre/nacionalidad", "it": "Esamina un gruppo nome/nazionalità"},
+    "pilot_title_source": {"en": "Select a stored title record", "es": "Selecciona un registro de título", "it": "Seleziona un record di titolo"},
+    "pilot_title_source_method": {
+        "en": "These are this ranking's stored is_final=1, position=1 inputs, grouped by SQL name across nationalities. They are separate from classification points; the stored flag is not reviewed-finality evidence.",
+        "es": "Son las entradas almacenadas is_final=1, position=1 de este ranking, agrupadas por nombre SQL entre nacionalidades. Son distintas de los puntos de resultados; la marca almacenada no acredita una revisión de finalización.",
+        "it": "Sono gli input memorizzati is_final=1, position=1 di questa classifica, raggruppati per nome SQL tra nazionalità. Sono separati dai punti dei risultati; il flag non prova una verifica di finalità.",
+    },
+    "classic_pilot_ranking_evidence_method": {
+        "en": "Complete SQL name/nationality membership includes every classification session type and all raw rider UUIDs. Points use RAC/SPR only; efficiency retains all first-year inputs and the existing recorded-entry nominal maximum. Rates retain every RAC denominator, including DNS and unmapped statuses; qualifying inputs retain all era-eligible Q2 entries. Flags distinguish numerator, point and first-year inputs. Ranking bars identify derived groups, not one classification.",
+        "es": "El grupo SQL completo de nombre/nacionalidad incluye todos los tipos de sesión y UUID. Los puntos usan solo RAC/SPR; la eficiencia conserva las entradas del primer año y el máximo nominal existente. Las tasas conservan todo el denominador RAC, incluidos DNS y estados no asignados; las entradas Q2 respetan la era. Las marcas distinguen numeradores, puntos y primer año. Las barras identifican grupos derivados, no un resultado.",
+        "it": "Il gruppo SQL completo nome/nazionalità include tutti i tipi di sessione e UUID. I punti usano solo RAC/SPR; l'efficienza conserva gli input del primo anno e il massimo nominale esistente. Le percentuali conservano tutti i denominatori RAC, inclusi DNS e stati non associati; gli input Q2 rispettano l'era. Gli indicatori distinguono numeratori, punti e primo anno. Le barre identificano gruppi derivati, non un risultato.",
+    },
     "career_source_mode": {"en": "Source calculation", "es": "Cálculo de origen", "it": "Calcolo di origine"},
     "career_source_annual": {"en": "Selected annual metric", "es": "Métrica anual seleccionada", "it": "Metrica annuale selezionata"},
     "career_source_cumulative": {"en": "Selected cumulative prefix", "es": "Prefijo acumulado seleccionado", "it": "Prefisso cumulativo selezionato"},
