@@ -32,7 +32,7 @@ from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors
 from classic_championship_evidence import championship_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
-from classic_cross_rider_evidence import top_rider_efficiency_evidence
+from classic_cross_rider_evidence import top_rider_efficiency_evidence, career_efficiency_evidence
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -185,6 +185,8 @@ DEPENDENT_WIDGETS = (
     "position_source_prefix", "position_source_destination", "position_source_destination_page",
     "position_eligibility_page",
     "top_source_group", "top_source_metric", "top_source_destination", "top_source_destination_page",
+    "career_source_group", "career_source_mode", "career_source_records",
+    "career_source_destination", "career_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -299,6 +301,8 @@ VIEW_FILTER_KEYS = (
     "_position_source_destination_chart", "_position_eligibility_scope",
     "_top_source_scope", "_top_source_chart", "_top_source_destination_page_scope",
     "_top_source_destination_page_chart", "_top_source_destination_chart",
+    "_career_source_scope", "_career_source_chart", "_career_source_destination_page_scope",
+    "_career_source_destination_page_chart", "_career_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -759,14 +763,15 @@ def load_championship_source_rows(groups, year, family, actual_class=None):
     ])
 
 
-def load_efficiency_source_rows(groups, year, family):
+def load_efficiency_source_rows(groups, year, family, *, include_qualifying=False):
     bindings = []
     for _, group in groups.iterrows():
         bindings.extend([group["rider_season_group_id"], None if pd.isna(group["rider"]) else group["rider"]])
     values = ", ".join(["(CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"] * len(groups))
+    session_types = "'RAC','SPR','Q'" if include_qualifying else "'RAC','SPR'"
     return premier_q(f"""
         SELECT g.rider_season_group_id, e.event_id, e.season_year, s.category,
-            s.session_id, s.session_type, c.rider_id, r.full_name AS rider, c.points,
+            s.session_id, s.session_type, s.session_number, c.rider_id, r.full_name AS rider, c.points,
             c.position, c.status, c.source_kind, s.status AS session_status, s.session_label,
             e.short_name, e.circuit_name, e.circuit_place
         FROM classifications c
@@ -775,7 +780,7 @@ def load_efficiency_source_rows(groups, year, family):
         JOIN riders r ON c.rider_id=r.rider_id
         JOIN (VALUES {values}) g(rider_season_group_id, Rider)
             ON r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL)
-        WHERE e.season_year=? AND s.session_type IN ('RAC','SPR')
+        WHERE e.season_year=? AND s.session_type IN ({session_types})
     """, [*bindings, year], family=family)
 
 
@@ -5497,8 +5502,9 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         default_riders = all_riders["full_name"].head(5).tolist()
+        st.session_state.setdefault("career_riders", default_riders)
         sel_riders = st.multiselect(t("riders_to_compare"), all_riders["full_name"].tolist(),
-                                    default=default_riders, key="career_riders")
+                                    key="career_riders")
         if not sel_riders:
             st.info(t("select_rider")); st.stop()
 
@@ -5514,7 +5520,9 @@ elif viz == "📈 Cross-Year":
                 COUNT(CASE WHEN s.session_type = 'Q' AND s.session_number = 2 AND c.position = 1
                     AND e.season_year >= {QUALIFYING_START.get(selected_category, 3001)} THEN 1 END) AS poles,
                 COUNT(CASE WHEN s.session_type = 'Q' AND s.session_number = 2
-                    AND e.season_year >= {QUALIFYING_START.get(selected_category, 3001)} THEN 1 END) AS qualifying_entries
+                    AND e.season_year >= {QUALIFYING_START.get(selected_category, 3001)} THEN 1 END) AS qualifying_entries,
+                COUNT(*) AS source_count,
+                COUNT(CASE WHEN s.session_type IN ('RAC','SPR') THEN c.points END) AS point_count
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
@@ -5527,6 +5535,10 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         rd["Year"] = rd["season_year"].astype(str)
+        rd["rider_season_group_id"] = [
+            "career-season:" + json.dumps([int(row.season_year), row.rider])
+            for row in rd.itertuples(index=False)
+        ]
         rd["pts"] = pd.to_numeric(rd["pts"])
         rd["poles"] = rd["poles"].where(rd["qualifying_entries"].gt(0))
         rd["max_pts"] = nominal_maximum(rd["season_year"], rd["races"], rd["sprints"])
@@ -5544,9 +5556,11 @@ elif viz == "📈 Cross-Year":
 
         fig = px.line(rd, x="Year", y=col, color="rider", markers=True,
                       title=t("metric_per_season", metric=metric),
-                      labels={col: metric})
+                      labels={col: metric}, custom_data=["rider_season_group_id"])
         fig.update_layout(height=450, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        annual_selection = st.plotly_chart(
+            fig, width="stretch", key=f"career_annual_{selected_category}_{col}",
+            on_select="rerun", selection_mode="points")
 
         # Cumulative career metrics
         st.subheader(t("cumulative_career_comparison"))
@@ -5561,9 +5575,115 @@ elif viz == "📈 Cross-Year":
 
         fig2 = px.line(rd, x="Year", y=cum_col, color="rider", markers=True,
                        title=t("cumulative_title", metric=cum_metric),
-                       labels={cum_col: t("total_metric", metric=cum_metric)})
+                       labels={cum_col: t("total_metric", metric=cum_metric)},
+                       custom_data=["rider_season_group_id"])
         fig2.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig2, width="stretch")
+        cumulative_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"career_cumulative_{selected_category}_{cum_col}",
+            on_select="rerun", selection_mode="points")
+        groups = {row["rider_season_group_id"]: row for _, row in rd.iterrows()}
+        source_scope = (selected_category, tuple(sel_riders), tuple(groups))
+        if st.session_state.get("_career_source_scope") != source_scope:
+            st.session_state["career_source_group"] = None
+            st.session_state["_career_source_scope"] = source_scope
+            st.session_state["_career_source_chart"] = {}
+        chart_state = dict(st.session_state.get("_career_source_chart", {}))
+        try:
+            for mode, selection, column in (
+                ("annual", annual_selection, col), ("cumulative", cumulative_selection, cum_col),
+            ):
+                selected = selected_chart_group(selection["selection"]["points"], list(groups))
+                marker = (selected, column)
+                if selected is None:
+                    chart_state.pop(mode, None)
+                elif chart_state.get(mode) != marker:
+                    st.session_state["career_source_group"] = selected
+                    st.session_state["career_source_mode"] = mode
+                    chart_state[mode] = marker
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        st.session_state["_career_source_chart"] = chart_state
+        if st.session_state.get("career_source_group") not in groups:
+            st.session_state["career_source_group"] = None
+        chosen = st.selectbox(
+            t("top_source_group"), list(groups), index=None, key="career_source_group",
+            format_func=lambda value: f"{int(groups[value]['season_year'])} · {groups[value]['rider']}",
+        )
+        if chosen is not None:
+            mode = st.selectbox(
+                t("career_source_mode"), ["annual", "cumulative"], key="career_source_mode",
+                format_func=lambda value: t(f"career_source_{value}"),
+            )
+            record_mode = st.selectbox(
+                t("career_source_records"), ["metric", "membership"], key="career_source_records",
+                format_func=lambda value: t(f"career_records_{value}"),
+            )
+            parents = rd[rd["rider_season_group_id"].eq(chosen)]
+            source_column = col
+            if mode == "cumulative":
+                parents = rd[rd["rider"].eq(groups[chosen]["rider"]) &
+                             rd["season_year"].le(groups[chosen]["season_year"])].sort_values("season_year")
+                source_column = {"cum_pts": "pts", "cum_wins": "wins", "cum_podiums": "podiums"}[cum_col]
+            source_parts = []
+            identities = set()
+            try:
+                for group_id in parents["rider_season_group_id"]:
+                    parent = parents[parents["rider_season_group_id"].eq(group_id)]
+                    raw = load_efficiency_source_rows(
+                        parent, int(groups[group_id]["season_year"]), selected_category, include_qualifying=True)
+                    evidence = career_efficiency_evidence(raw, parent)
+                    identities.update(evidence["name_group_rider_ids"])
+                    race = raw["session_type"].eq("RAC")
+                    wins = race & raw["position"].eq(1)
+                    podiums = race & raw["position"].le(3)
+                    qualifying = (raw["session_type"].eq("Q") & raw["session_number"].eq(2) &
+                                  raw["season_year"].ge(QUALIFYING_START.get(selected_category, 3001)))
+                    poles = qualifying & raw["position"].eq(1)
+                    group = groups[group_id]
+                    if (int(wins.sum()) != group["wins"] or int(podiums.sum()) != group["podiums"] or
+                            int(qualifying.sum()) != group["qualifying_entries"]):
+                        raise ValueError("Source result/qualifying counts do not match the selected SQL group")
+                    expected_poles = int(poles.sum()) if qualifying.any() else np.nan
+                    for actual, expected in (
+                        (group["poles"], expected_poles), (group["pts_pct"], evidence["efficiency_pct"]),
+                    ):
+                        if not ((pd.isna(actual) and pd.isna(expected)) or
+                                (pd.notna(actual) and pd.notna(expected) and math.isclose(actual, expected))):
+                            raise ValueError("Source calculation does not match the selected SQL group")
+                    if source_column in ("pts", "pts_pct"):
+                        inputs = evidence["classification_inputs"]
+                    elif source_column == "win_pct":
+                        inputs = raw[race]
+                    elif source_column == "poles":
+                        inputs = raw[qualifying]
+                    else:
+                        inputs = raw[wins if source_column == "wins" else podiums]
+                    if record_mode == "membership":
+                        raw = raw.copy()
+                        raw["metric_input"] = raw.index.isin(inputs.index)
+                    source_parts.append(raw if record_mode == "membership" else inputs)
+                if mode == "cumulative":
+                    expected = parents[source_column].cumsum(skipna=source_column != "pts").iloc[-1]
+                    actual = groups[chosen][cum_col]
+                    if not ((pd.isna(actual) and pd.isna(expected)) or
+                            (pd.notna(actual) and pd.notna(expected) and math.isclose(actual, expected))):
+                        raise ValueError("Source prefix does not match the displayed cumulative value")
+            except (TypeError, ValueError) as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            records = pd.concat(source_parts, ignore_index=True)
+            with st.expander(t("contributing_records"), expanded=True):
+                st.caption(t("classic_career_comparison_evidence_method"))
+                st.caption(f"{t('source_rider_id')}: {', '.join(sorted(identities))}")
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "career_source_destination",
+                    scope=(source_scope, chosen, mode, record_mode, source_column,
+                           tuple(parents["rider_season_group_id"])))
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "career_source_destination")
 
     # --- Qualifying vs Race ---
     elif cross == t("cross_qualifying_race"):

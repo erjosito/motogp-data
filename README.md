@@ -492,6 +492,18 @@ DNS and missing-score rows remain raw; partial grouped totals are not replaced
 with zero or reconstructed from official standings. Source pages and exact
 classification choices retain year/name/metric when returning to the report.
 
+Cross-Year Rider Career Tracker annual and cumulative markers use the same
+SQL name/season membership discipline, including Q-only groups. Full
+RAC/SPR/Q membership is validated before exposing the selected metric inputs:
+RAC/SPR for points/efficiency, matching RAC rows for wins/podiums, every RAC
+entry for win-rate denominators, and era-eligible Q2 inputs for poles.
+Cumulative sources preserve the complete existing name-group prefix and
+missing-total propagation. Raw Q points remain excluded from career points;
+Q-only rider UUIDs are still disclosed. Source pages and exact classification
+actions preserve comparison riders, both metrics, source mode/group and page.
+The full-membership option also exposes non-metric Q rows and Q-only seasons,
+with a `metric_input` marker that does not turn their raw Q scores into points.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

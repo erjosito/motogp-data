@@ -402,7 +402,192 @@ def sample_top_rider_query(sql, conn=None, params=None):
     return sample_efficiency_query(sql, conn, params)
 
 
+def sample_career_comparison_query(sql, conn=None, params=None):
+    if "HAVING COUNT(DISTINCT e.season_year) >= 2" in sql:
+        return pd.DataFrame({"full_name": ["Alice", "Bob"], "seasons": [2, 2], "wins": [2, 0]})
+    if "AS qualifying_entries" in sql and "AS pts" in sql:
+        return pd.DataFrame([
+            (2024, "Bob", None, 0, 0, 0, 0, 0, 0, 1, 0),
+            (2025, "Alice", 25, 1, 1, 2, 0, 1, 2, 5, 2),
+            (2025, "Bob", 5, 0, 1, 1, 0, 0, 0, 1, 1),
+            (2026, "Alice", 37, 1, 1, 1, 1, 1, 1, 3, 2),
+            (2026, "Bob", None, 0, 0, 1, 0, 0, 0, 1, 0),
+        ], columns=["season_year", "rider", "pts", "wins", "podiums", "races", "sprints",
+                    "poles", "qualifying_entries", "source_count", "point_count"])
+    if "g.rider_season_group_id" in sql:
+        group_id, name, year = params
+        return pd.DataFrame([
+            dict(rider_season_group_id=group_id, event_id="por", season_year=year,
+                 category=" MotoGP™ ", session_id=session, session_type=session_type,
+                 session_number=number, rider_id=identity, rider=alias, points=points,
+                 status=status, position=position, source_kind="external", session_status="FINISHED",
+                 session_label="Race" if session_type == "RAC" else "Sprint" if session_type == "SPR" else "Q",
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City")
+            for row_year, group, session, session_type, number, identity, alias, points, position, status in [
+                (2024, "Bob", "q-only", "Q", 1, "q-b", "BOB", 999, 1, "INSTND"),
+                (2025, "Alice", "2025-race", "RAC", None, "a", "Alice", 25, 1, "INSTND"),
+                (2025, "Alice", "2025-dns", "RAC", None, "b", "ALICE ", 0, None, "NOTSTARTED"),
+                (2025, "Alice", "2025-q2", "Q", 2, "q-a", "ALICE ", 999, 1, "INSTND"),
+                (2025, "Alice", "2025-q2-loser", "Q", 2, "q-b", "Alice", None, 2, "INSTND"),
+                (2025, "Alice", "2025-q1", "Q", 1, "q-first", "Alice", 200, 1, "INSTND"),
+                (2025, "Bob", "2025-bob", "RAC", None, "c", "Bob", 5, 2, "INSTND"),
+                (2026, "Alice", "por-race", "RAC", None, "a", "Alice", 25, 1, "INSTND"),
+                (2026, "Alice", "por-sprint", "SPR", None, "b", "ALICE ", 12, 1, "INSTND"),
+                (2026, "Alice", "2026-q2", "Q", 2, "q-a", "Alice", 999, 1, "INSTND"),
+                (2026, "Bob", "2026-bob", "RAC", None, "c", "Bob", None, None, "NOTSTARTED"),
+            ] if row_year == year and group == name
+        ])
+    return sample_efficiency_query(sql, conn, params)
+
+
 class DashboardTests(unittest.TestCase):
+    def test_career_comparison_annual_inputs_preserve_qualifying_denominators_and_return(self):
+        self.read_sql.side_effect = sample_career_comparison_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_rider_career")}
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "career-season:" + json.dumps([2025, "Alice"])
+        app.selectbox(key="career_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(set(records["points"]), {25, 0})
+        self.assertEqual(set(records["session_type"]), {"RAC"})
+        self.assertTrue(any("q-a" in caption.value and "q-b" in caption.value for caption in app.caption))
+        t = get_translator("en")
+        for metric, count, types in [
+            ("points_pct", 2, {"RAC"}), ("wins", 1, {"RAC"}),
+            ("ranking_win_rate", 2, {"RAC"}), ("podiums", 1, {"RAC"}), ("poles", 2, {"Q"}),
+        ]:
+            app.selectbox(key="career_metric").set_value(t(metric)).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), count)
+            self.assertEqual(set(records["session_type"]), types)
+            if metric == "poles":
+                self.assertEqual(records["session_number"].tolist(), [2, 2])
+                self.assertEqual(records["points"].dropna().tolist(), [999])
+                self.assertEqual(records["position"].tolist(), [1, 2])
+            if metric == "ranking_win_rate":
+                self.assertIn("NOTSTARTED", records["status"].tolist())
+        q_only = "career-season:" + json.dumps([2024, "Bob"])
+        app.selectbox(key="career_metric").set_value(t("points")).run()
+        app.selectbox(key="career_source_group").set_value(q_only).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertTrue(records.empty)
+        self.assertTrue(any("q-b" in caption.value for caption in app.caption))
+        app.selectbox(key="career_source_records").set_value("membership").run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(records["session_id"].tolist(), ["q-only"])
+        self.assertEqual(records["points"].tolist(), [999])
+        self.assertFalse(records["metric_input"].any())
+        app.selectbox(key="career_source_records").set_value("metric").run()
+        missing = "career-season:" + json.dumps([2026, "Bob"])
+        app.selectbox(key="career_source_group").set_value(missing).run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertTrue(records["points"].isna().all())
+        group = "career-season:" + json.dumps([2026, "Alice"])
+        app.selectbox(key="career_source_group").set_value(group).run()
+        app.selectbox(key="cum_m").set_value(t("points")).run()
+        app.selectbox(key="career_source_destination").set_value(("por-race", "a")).run()
+        app.button(key="career_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.warning)
+        self.assertEqual(app.multiselect(key="career_riders").value, ["Alice", "Bob"])
+        self.assertEqual(app.selectbox(key="career_metric").value, t("points"))
+        self.assertEqual(app.selectbox(key="cum_m").value, t("points"))
+        self.assertEqual(app.selectbox(key="career_source_mode").value, "annual")
+        self.assertEqual(app.selectbox(key="career_source_group").value, group)
+        self.assertEqual(app.selectbox(key="career_source_destination").value, ("por-race", "a"))
+        calls = [call for call in self.read_sql.call_args_list if "g.rider_season_group_id" in call.args[0]]
+        self.assertTrue(all("IN ('RAC','SPR','Q')" in call.args[0] for call in calls))
+        self.assertTrue(all("s.session_number" in call.args[0] for call in calls))
+        self.assertIn([group, "Alice", 2026], [call.kwargs["params"] for call in calls])
+
+    def test_career_comparison_cumulative_markers_keep_complete_prefix_pages_and_missing_totals(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_career_comparison_query(sql, conn, params)
+            if "AS qualifying_entries" in sql and "AS pts" in sql:
+                alice = rows["rider"].eq("Alice") & rows["season_year"].eq(2025)
+                rows.loc[alice, ["races", "source_count", "point_count"]] = [52, 55, 52]
+            if "g.rider_season_group_id" in sql and params[1:] == ["Alice", 2025]:
+                original = rows[rows["session_id"].eq("2025-dns")].iloc[0].to_dict()
+                rows = pd.concat([rows, pd.DataFrame([
+                    dict(original, session_id=f"early-{index:03d}") for index in range(1, 51)
+                ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+        group = "career-season:" + json.dumps([2026, "Alice"])
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("career_cumulative_"):
+                if kwargs["key"].endswith("cum_pts"):
+                    alice = next(trace for trace in figure.data if trace.name == "Alice")
+                    self.assertEqual(list(alice.y), [25, 62])
+                    bob = next(trace for trace in figure.data if trace.name == "Bob")
+                    self.assertTrue(pd.isna(bob.y).all())
+                return {"selection": {"points": [{"customdata": [group]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_rider_career")}
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            t = get_translator("en")
+            app.selectbox(key="cum_m").set_value(t("points")).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="career_source_group").value, group)
+            self.assertEqual(app.selectbox(key="career_source_mode").value, "cumulative")
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), 50)
+            self.assertEqual(set(records["season_year"]), {2025})
+            app.number_input(key="career_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), 4)
+            self.assertEqual(records["points"].sum(), 37)
+            self.assertEqual(set(records["season_year"]), {2025, 2026})
+            app.selectbox(key="career_source_destination").set_value(("por-race", "a")).run()
+            app.button(key="career_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="career_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="career_source_destination").value, ("por-race", "a"))
+            self.assertEqual(app.selectbox(key="career_source_mode").value, "cumulative")
+            self.assertEqual(app.selectbox(key="career_source_group").value, group)
+            bob = "career-season:" + json.dumps([2026, "Bob"])
+            app.selectbox(key="career_source_group").set_value(bob).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="career_source_group").value, bob)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records["points"].isna().sum(), 1)
+            self.assertTrue(any("q-b" in caption.value for caption in app.caption))
+            app.selectbox(key="career_source_records").set_value("membership").run()
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(len(records), 3)
+            q_only = records[records["session_id"].eq("q-only")]
+            self.assertEqual(q_only["season_year"].tolist(), [2024])
+            self.assertFalse(q_only["metric_input"].any())
+            self.assertEqual(records["metric_input"].sum(), 2)
+
     def test_top_rider_sources_preserve_sql_alias_membership_metrics_and_exact_return(self):
         self.read_sql.side_effect = sample_top_rider_query
         app = self.start_app()
