@@ -5,8 +5,38 @@ import Q2Evidence from './Q2Evidence'
 import { createEvidenceFocus, savedQ2Evidence, savedTimingEvidence, timingEvidencePath } from './drillDown'
 import type { TimingEvidenceScope } from './drillDown'
 import * as api from './api'
+import { SourceEvidenceProvider } from './SourceEvidence'
+import { sourceIdentity } from './sourceRecords'
+import type { SourceScope } from './sourceRecords'
+import { I18nContext, localizer } from './i18n'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each(['en', 'es', 'it'] as const)(
+  'renders legacy NULL-as-zero and cumulative unavailable-score disclosures distinctly in %s', language => {
+    const params = new URLSearchParams('view=championship&season=2026&category=premier')
+    const sourceScope: SourceScope = { title: 'Chart source records',
+      description: 'This endpoint or share uses the displayed standings or imported scoring-GP cohort, not one race. Raw source rows are disclosed before exact-session actions.',
+      category: 'premier', season: 2026 }
+    vi.stubGlobal('window', { history: { state: { paddock: {
+      sourceEvidence: { scope: sourceScope, source: sourceIdentity(params), offset: 0 },
+    } } } })
+    const resource = vi.spyOn(api, 'useResource')
+    const t = localizer(language).t
+    for (const legacyZero of [true, false]) {
+      sourceScope.path = `/api/championship/source-evidence?metric=${legacyZero ? 'legacy_curve' : 'cumulative'}&season=2026&category=premier`
+      resource.mockReturnValue({ key: 'source', loading: false, error: null, retry: () => {},
+        data: { total: 1, records: [{ id: 'exact:one', kind: 'classification', points: null,
+          derived: false, contributes: legacyZero, missing_score: true, legacy_zero: legacyZero }] } })
+      const markup = renderToStaticMarkup(<I18nContext.Provider value={localizer(language)}>
+        <SourceEvidenceProvider params={params}>{null}</SourceEvidenceProvider>
+      </I18nContext.Provider>)
+      expect(markup).toContain(t(legacyZero ? 'Missing score; original curve used zero' : 'Missing score; not zero'))
+      expect(markup).not.toContain(t(legacyZero ? 'Missing score; not zero' : 'Missing score; original curve used zero'))
+      expect(markup).toContain('<td>—</td>')
+    }
+  },
+)
 
 it.each(['Contributing timing records', 'Contributing classifications', 'Contributing Q2 records'])(
   'returns focus to the opening control after closing %s', (label) => {
