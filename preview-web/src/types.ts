@@ -80,6 +80,7 @@ export interface RiderProfile {
 }
 
 export interface Result extends Rider {
+  best_lap_time?: string | null
   source_kind: 'official-api' | 'official-api+external' | 'external'
   position: number | null
   team: string | null
@@ -96,6 +97,7 @@ export interface Result extends Rider {
 }
 
 export interface Lap extends Rider {
+  lap_time?: string | null
   lap_number: number
   lap_seconds: number | null
   sectors: (number | null)[]

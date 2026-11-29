@@ -170,6 +170,28 @@ def championship_sessions(rows: list[dict]) -> dict:
     return sessions
 
 
+def championship_race_rows(season: int, category: str) -> list[dict]:
+    scope = selected_class(category)
+    return query(f"""
+        SELECT s.session_id, s.session_type, s.session_label, s.session_date, s.session_number,
+               s.category AS actual_category, s.status AS session_status,
+               e.event_id, e.short_name, e.date_end, e.event_name, r.rider_id,
+               r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number, c.position, c.points, c.source_kind,
+               c.status AS classification_status,
+               t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
+        FROM sessions s
+        JOIN events e ON e.event_id = s.event_id
+        LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = s.session_id
+        LEFT JOIN riders r ON r.rider_id = c.rider_id
+        LEFT JOIN teams t ON t.team_id = c.team_id AND t.season_year = e.season_year
+        WHERE e.season_year = ? AND {scope}
+              AND s.session_type IN ('RAC', 'SPR') AND s.status = 'FINISHED'
+        ORDER BY e.date_end, s.session_date,
+                 CASE WHEN s.session_type = 'SPR' THEN 0 ELSE 1 END,
+                 s.session_id, c.position
+    """, (season,))
+
+
 def build_championship(rows: list[dict], season: int, category: str = "premier") -> dict:
     sessions = championship_sessions(rows)
     riders = {}
@@ -1432,22 +1454,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         if not data["standings"]:
             data["coverage"] = championship_coverage(season, category)
         return data
-    rows = query(f"""
-        SELECT s.session_id, s.session_type, s.session_label, s.session_date, s.session_number,
-               e.event_id, e.short_name, e.date_end, r.rider_id,
-               r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number, c.position, c.points, c.source_kind,
-               t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
-        FROM sessions s
-        JOIN events e ON e.event_id = s.event_id
-        LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = s.session_id
-        LEFT JOIN riders r ON r.rider_id = c.rider_id
-        LEFT JOIN teams t ON t.team_id = c.team_id AND t.season_year = e.season_year
-        WHERE e.season_year = ? AND {scope}
-              AND s.session_type IN ('RAC', 'SPR') AND s.status = 'FINISHED'
-        ORDER BY e.date_end, s.session_date,
-                 CASE WHEN s.session_type = 'SPR' THEN 0 ELSE 1 END,
-                 s.session_id, c.position
-    """, (season,))
+    rows = championship_race_rows(season, category)
     data = build_championship([row for row in rows if row["rider_id"] is not None], season, category)
     data["standings_source"] = "computed"
     data["is_final"] = False
@@ -1477,6 +1484,138 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
     if not data["standings"]:
         data["coverage"] = championship_coverage(season, category)
     return data
+
+
+def championship_source_records(rows, metric, riders=None, through=None):
+    """Use the same raw rows and ordering as the selected chart, not a proxy cohort."""
+    sessions = declared_race_part_sessions(rows) if metric == "cumulative" else list(championship_sessions(
+        [row for row in rows if row["rider_id"] is not None]).values())
+    if through is not None:
+        index = next((index for index, session in enumerate(sessions) if session["session_id"] == through), None)
+        if index is None:
+            raise HTTPException(404, translate('Session not found.'))
+        sessions = sessions[:index + 1]
+    records = []
+    for session in sessions:
+        source = session["rows"]
+        scoring_gp = session["type"] == "RAC" and any(float(row["points"] or 0) > 0 for row in source)
+        selected = source if riders is None else [row for row in source if row["rider_id"] in riders]
+        if metric == "cumulative" and riders is not None:
+            present = {row["rider_id"] for row in selected}
+            selected = [*selected, *({**source[0], "rider_id": rid, "rider": rid,
+                                     "points": None, "position": None, "source_kind": None,
+                                     "classification_status": None, "missing": True}
+                                    for rid in riders if rid not in present)]
+        for row in sorted(selected, key=lambda row: row["rider_id"] or ""):
+            if row["rider_id"] is None:
+                continue
+            if metric == "gp_wins" and not (scoring_gp and row["position"] == 1):
+                continue
+            if metric == "gp_other_podiums" and not (scoring_gp and row["position"] in (2, 3)):
+                continue
+            score = row["points"]
+            available = score is not None and math.isfinite(float(score))
+            records.append({
+                "id": f'{session["session_id"]}:{row["rider_id"]}',
+                "kind": "missing-classification" if row.get("missing") else "classification",
+                "session_id": session["session_id"], "event_id": session["event_id"],
+                "label": session["label"], "session_type": session["type"],
+                "class": canonical_category(row["actual_category"]),
+                "rider_id": row["rider_id"], "rider": row["rider"],
+                "position": row["position"], "points": score,
+                "status": row.get("classification_status"), "source_kind": row.get("source_kind"),
+                "contributes": available if metric == "cumulative" else True,
+                "missing_score": not available,
+                "legacy_zero": metric in {"race_points", "legacy_curve"} and score is None,
+                "derived": False,
+            })
+    return records
+
+
+@api.get("/api/championship/source-evidence")
+def championship_source_evidence(
+    metric: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
+    riders: str | None = None, through: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    metrics = {"standings", "standings_and_wins", "race_points", "legacy_curve", "cumulative", "gp_wins", "gp_other_podiums",
+               "coverage_classifications", "coverage_laps", "coverage_with", "coverage_without"}
+    if metric not in metrics:
+        raise HTTPException(422, translate('Unsupported classification evidence metric.'))
+    if through is not None and metric not in {"legacy_curve", "cumulative"}:
+        raise HTTPException(422, translate('Unsupported classification evidence metric.'))
+    scope = selected_class(category)
+    rider_ids = None if riders is None else list(dict.fromkeys(rid for rid in riders.split(",") if rid))
+    if rider_ids is not None and len(rider_ids) > 100:
+        raise HTTPException(422, translate('Unsupported classification evidence metric.'))
+    if rider_ids:
+        found = query(f"SELECT rider_id FROM riders WHERE rider_id IN ({','.join('?' for _ in rider_ids)})", tuple(rider_ids))
+        if {row["rider_id"] for row in found} != set(rider_ids):
+            raise HTTPException(404, translate('Rider not found.'))
+    if metric.startswith("coverage_"):
+        if riders is not None or through is not None:
+            raise HTTPException(422, translate('Unsupported classification evidence metric.'))
+        source = f"""
+            FROM sessions s JOIN events e ON e.event_id = s.event_id
+            WHERE e.season_year = ? AND {scope} AND s.status = 'FINISHED'
+        """
+        inventory = query(f"""
+            SELECT s.session_id, s.event_id, s.category, s.session_label,
+                   (SELECT COUNT(*) FROM dbo.vw_effective_classifications c WHERE c.session_id=s.session_id) AS classification_rows
+            {source} ORDER BY e.date_end, s.session_date, s.session_id
+        """, (season,))
+        if metric in {"coverage_with", "coverage_without"}:
+            records = [{"id": row["session_id"], "kind": "session", "session_id": row["session_id"],
+                        "event_id": row["event_id"], "label": row["session_label"],
+                        "class": canonical_category(row["category"]), "derived": False, "contributes": True}
+                       for row in inventory if bool(row["classification_rows"]) == (metric == "coverage_with")]
+        else:
+            records = []
+            for row in inventory:
+                sid = row["session_id"]
+                if metric == "coverage_classifications":
+                    inputs = query("""SELECT c.rider_id, r.full_name AS rider, c.points, c.position, c.source_kind
+                                      FROM dbo.vw_effective_classifications c JOIN riders r ON r.rider_id=c.rider_id
+                                      WHERE c.session_id=? ORDER BY c.rider_id""", (sid,))
+                else:
+                    inputs = query("""SELECT l.rider_id, r.full_name AS rider, l.lap_number, l.lap_time
+                                      FROM laps l JOIN riders r ON r.rider_id=l.rider_id
+                                      WHERE l.session_id=? ORDER BY l.rider_id,l.lap_number""", (sid,))
+                records.extend({**item, "id": f'{sid}:{item["rider_id"]}:{item.get("lap_number", "")}',
+                                "kind": "lap" if metric == "coverage_laps" else "classification",
+                                "session_id": sid, "event_id": row["event_id"], "label": row["session_label"],
+                                "class": canonical_category(row["category"]), "derived": False, "contributes": True}
+                               for item in inputs)
+    else:
+        if metric in {"standings", "standings_and_wins"}:
+            raw = query(f"""
+                SELECT cs.rider_id, r.full_name AS rider, cs.position, cs.points, cs.category,
+                       cs.source_url, cs.is_final
+                FROM championship_standings cs JOIN riders r ON r.rider_id=cs.rider_id
+                WHERE cs.season_year=? AND {selected_class(category, "cs.category")}
+                      {"AND cs.is_final=1" if season < 1990 else ""}
+                ORDER BY cs.position,cs.rider_id
+            """, (season,))
+            if raw:
+                corrected, _ = corrected_standings([dict(row) for row in raw], season, category)
+                records = [{**row, "id": f'{season}:{row["category"]}:{row["rider_id"]}',
+                            "kind": "standing", "class": canonical_category(row["category"]),
+                            "raw_points": original["points"], "derived": row["points"] != original["points"],
+                            "contributes": True}
+                           for row, original in zip(corrected, raw)
+                           if rider_ids is None or row["rider_id"] in rider_ids]
+            else:
+                records = championship_source_records(championship_race_rows(season, category), "race_points", rider_ids)
+            if metric == "standings_and_wins":
+                wins = championship_source_records(championship_race_rows(season, category), "gp_wins", rider_ids)
+                records.extend({**row, "id": f'win:{row["id"]}', "kind": "gp-win"} for row in wins)
+        else:
+            if season < 1990:
+                raise HTTPException(422, translate('Unsupported classification evidence metric.'))
+            records = championship_source_records(championship_race_rows(season, category), metric, rider_ids, through)
+    return {"metric": metric, "season": season, "category": category, "through": through,
+            "derived": metric in {"standings", "legacy_curve", "cumulative", "race_points"},
+            "total": len(records), "limit": limit, "offset": offset, "records": records[offset:offset + limit]}
 
 
 def championship_coverage(season: int, category: str) -> dict:

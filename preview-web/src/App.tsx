@@ -16,6 +16,9 @@ import type { NumberArtwork } from './VisualContext'
 import DetailSection from './DetailSection'
 import ResultStory from './ResultStory'
 import { PageNotes, SourceNote } from './PageNotes'
+import { SourceEvidenceProvider } from './SourceEvidence'
+import { resultSourceRecords, useSourceEvidence } from './sourceRecords'
+import { seasonSourceDetails } from './seasonSources'
 import type { SeasonChart } from './seasonCharts'
 import './App.css'
 import { useReportNavigation } from './reportNavigation'
@@ -25,7 +28,7 @@ import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
 import { I18nContext, isLanguage, languages, localizer, selectedLanguage, useI18n } from './i18n'
 import LanguageProvider from './LanguageProvider'
-import { contenderPointsPoint, leadingPairPoint, readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
+import { readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
 import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
@@ -322,25 +325,18 @@ function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
 }
 function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: string; data?: Championship }) {
   const { t, date, number, language } = useI18n()
+  const openSource = useSourceEvidence()
   const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
-  const history = data?.comeback?.verified_102 ? data.comeback.history : data?.rounds ?? []
-  const rounds = chart.id === 'decisive-sessions' ? history.slice(-3) : history
   const pairHistory = chart.id === 'leading-pair-margin' ? data?.leading_pair?.history : undefined
   const contenderHistory = chart.id === 'contender-points' ? data?.contender_points?.history : undefined
-  const details = data && pairHistory
-    ? [pairHistory.map((point) => leadingPairPoint(point, data.standings, data.season, data.category, params))]
-    : data && contenderHistory
-      ? data.standings.slice(0, 8).map((rider) => contenderHistory.map((point) =>
-        contenderPointsPoint(point, rider, data.season, data.category, params)))
-    : data && ['gap', 'decisive-sessions'].includes(chart.id) ? chart.series.map((series) =>
-    series.x.length === rounds.length ? rounds.map((round, index) => sessionPoint(round, series.id, data.season, data.category, params,
-      typeof series.y[index] === 'number' ? series.y[index] : 0, chart.id === 'decisive-sessions' ? 'session' : 'margin')) : []) : []
+  const details = data ? seasonSourceDetails(chart, data, params, openSource) : []
   return <section className="panel season-chart-panel" data-season-chart={chart.id} data-chart-kind={chart.kind} aria-labelledby={`chart-${chart.id}`}>
     <div className="section-heading"><div><p className="eyebrow">{t("THE STORY IN DATA")}</p><h2 id={`chart-${chart.id}`}>{statisticText(chart.title)}</h2></div>
       <span className="quiet-badge chart-type">{chart.kind === 'bridge' ? t("Recovery bridge") : t(chart.kind)}</span></div>
-    {chart.kind === 'comparison' ? <div className="score-comparison">{chart.series.map((series) =>
+    {chart.kind === 'comparison' ? <div className="score-comparison">{chart.series.map((series, index) =>
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
         <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? t("point") : t("points")}</span>
+        {details[index]?.[0]?.action && <button className="text-button" onClick={details[index][0]!.action!.run}>{t('Explore contributing records')}</button>}
       </div>)}</div> : details.some((line) => line.length) ? <DrillPlot details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
         valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} showLegend={chart.showLegend} gpTicks={chart.gpTicks} theme={theme} height={contenderHistory ? 520 : 420} />
         : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
@@ -388,7 +384,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   if (!data.standings.length) return <><div className="page-heading"><div><p className="eyebrow">{season}{' '}{t("/ SEASON STORY")}</p><h1>{statisticText(data.story.headline)}</h1><p>{statisticText(data.story.accent)}</p></div>{data.season_activity === 'ended' && <span className="quiet-badge">{t('{season} · Season ended (operator confirmed)', { season })}</span>}</div>
     <DataState empty={t("Standings are unavailable for this season.")} /><SourceNote><p>{data.story.summary}</p></SourceNote>
     <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
-      <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} />)}</div></>
+      <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} data={data} />)}</div></>
 
   const story = data.comeback
   const pointsWarning = data.official_points_inconsistent || Boolean(data.points_warning)
@@ -490,6 +486,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
 
 function ResultTable({ data, category, highlight }: { data: Analysis; category: Category; highlight?: string | null }) {
   const { t, language, number } = useI18n()
+  const openSource = useSourceEvidence()
   const [search, setSearch] = useState('')
   const results = data.results.filter((rider) => `${rider.rider} ${rider.team ?? ''}`.toLowerCase().includes(search.toLowerCase()))
   const times = data.laps.filter((lap) => !lap.is_pit && lap.lap_seconds != null).map((lap) => lap.lap_seconds!)
@@ -502,8 +499,15 @@ function ResultTable({ data, category, highlight }: { data: Analysis; category: 
     <ResultStory data={data} category={category} />
     <div className="stats-grid">
       <Stat label={first.length > 1 ? t("SHARED RANK P1") : t("TOP CLASSIFIED")} value={first.length > 1 ? first.map((row) => row.rider).join(' / ') : winner?.rider ?? t("Unavailable")} note={winner?.constructor ?? data.session.session_label} />
-      <Stat label={t("FASTEST LAP")} value={lapTime(fastest, language)} note={t("From classification and non-pit timing data")} />
-      <Stat label={t("CLASSIFICATION ROWS")} value={data.results.length} note={t("{count} lap records available", { count: number(data.laps.length) })} />
+      <div><Stat label={t("FASTEST LAP")} value={lapTime(fastest, language)} note={t("From classification and non-pit timing data")} />
+        <button className="text-button" onClick={() => openSource({ title: 'Fastest-lap source inputs',
+          description: 'All parsed classification best times and non-pit recorded laps used by this tile. Every tied minimum is marked; unrelated timing filters do not apply.',
+          category, season: data.session.season_year, resultSession: data.session.session_id, resultMetric: 'fastest',
+          minimum: fastest, expected: resultSourceRecords(data, 'fastest').length })}>{t('Explore contributing records')}</button></div>
+      <div><Stat label={t("CLASSIFICATION ROWS")} value={data.results.length} note={t("{count} lap records available", { count: number(data.laps.length) })} />
+        <button className="text-button" onClick={() => openSource({ title: 'Classification source records',
+          description: 'The full classification cohort counted by the tile, before the table search. Nullable points, status and source identity are retained.',
+          category, season: data.session.season_year, resultSession: data.session.session_id, resultMetric: 'classification', expected: data.results.length })}>{t('Explore contributing records')}</button></div>
     </div>
     {highlight && <p className="notice" role="status">{data.results.some((row) => row.rider_id === highlight)
       ? t("The requested rider is highlighted in this exact classification.") : t("The requested rider has no classification in this exact session; no replacement rider is highlighted.")}</p>}
@@ -832,7 +836,7 @@ export default function App() {
           <button className="icon-button" aria-label={t('shell.refresh')} onClick={() => window.location.reload()}><RefreshCw size={17} /></button>
         </div>
       </header>
-      <PageNotes><main id="main" lang={language}>
+      <PageNotes><main id="main" lang={language}><SourceEvidenceProvider params={params}>
         {returnTo && <a className="text-button report-return" lang={language} href={returnTo.search} data-return-report>{t('shell.return')} <ArrowUpRight size={14} aria-hidden="true" /></a>}
         {['laps', 'sectors'].includes(view) && <SourceNote><p>{t("Classic opens this report context, but its fixed timing-filter methodology differs from Paddock's selectable pit/slow filters. Cross-app results are not asserted to be equivalent.")}</p></SourceNote>}
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">{t('The requested season value is invalid. Showing {season}.', { season: season ?? t('Unavailable') })}</p>}
@@ -842,7 +846,7 @@ export default function App() {
           : !season || !seasons.includes(season) ? <DataState resource={resource} empty={t('No data is available for {category}{season}. Choose another season or category.', { category: categoryLabel, season: season ? t(' in {season}', { season }) : '' })} />
             : view === 'championship' ? <ChampionshipPage key={category} season={season} category={category} theme={theme} />
               : <SessionWorkspace key={`${category}:${season}`} season={season} category={category} params={params} update={update} view={view} theme={theme} />}
-      </main></PageNotes>
+      </SourceEvidenceProvider></main></PageNotes>
       <footer><span>MotoGP Race Intelligence <span className="footer-divider">/</span> {t('shell.footer', { language: languages[language] })}</span><span>{t('shell.sources')} <ArrowRight size={13} /></span></footer>
     </div>
   </div></LanguageProvider>
