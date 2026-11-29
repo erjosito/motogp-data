@@ -621,6 +621,13 @@ Missing finishes remain visible, with flags identifying mean and density inputs.
 Density bins are not assigned fabricated race identities. Exact classification
 actions and bounded source state preserve the selected group, page and row.
 
+Pole Stats sources preserve original Q2 rank-one SQL year/name/constructor
+groups and the existing qualifying-era gate. Rider markers identify individual
+constructor groups, constructor-year sources include every name group, and
+all-input mode exposes the complete career ranking cohort. Original NULLs,
+aliases and unfinished-session inputs remain; counts are validated before
+bounded exact actions and source return. Raw SQL batches stay below 2,100 binds.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

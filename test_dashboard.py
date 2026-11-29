@@ -299,6 +299,41 @@ def sample_gain_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_pole_query(sql, conn=None, params=None):
+    if "COUNT(*) AS poles" in sql:
+        return pd.DataFrame([
+            (2026, "Shared Name", "Ducati", 2), (2026, "Shared Name", "Honda", 1),
+            (2026, "Other", "Ducati", 1), (2026, "Shared Name", None, 1),
+        ], columns=["season_year", "rider", "constructor", "poles"])
+    if "SELECT g.pole_group_id" in sql:
+        bindings = {tuple(params[index + 1:index + 4]): params[index]
+                    for index in range(0, len(params), 4)}
+        return pd.DataFrame([
+            dict(pole_group_id=bindings[(2026, parent, constructor)], season_year=2026, event_id="por",
+                 session_id=session, session_type="Q", session_number=2, category="MotoGP",
+                 rider_id=identity, rider=name, constructor=constructor, position=1, points=None,
+                 status="INSTND", source_kind="official-api", session_label="Q2",
+                 session_status="CANCELLED" if session == "q-null" else "FINISHED",
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City")
+            for parent, constructor, session, identity, name in [
+                ("Shared Name", "Ducati", "por-q2", "a", "Shared Name"),
+                ("Shared Name", "Ducati", "q-restart", "b", "SHARED NAME"),
+                ("Shared Name", "Honda", "q-honda", "a", "Shared Name"),
+                ("Other", "Ducati", "q-other", "c", "Other"),
+                ("Shared Name", None, "q-null", "a", "Shared Name"),
+            ] if (2026, parent, constructor) in bindings
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT session_id, session_type" in sql:
+        rows["session_id"] = "por-q2"
+        rows["session_type"] = "Q"
+        rows["session_number"] = 2
+        rows["session_label"] = "Q2"
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "c"]
+    return rows
+
+
 def sample_reliability_query(sql, conn=None, params=None):
     if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
         rows = pd.DataFrame([
@@ -1614,6 +1649,116 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.selectbox(key="gain_source_group").value, "all")
         self.assertEqual(app.number_input(key="gain_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="gain_source_destination").value, record)
+
+    def test_pole_sources_keep_sql_name_constructor_groups_and_unfinished_inputs(self):
+        self.read_sql.side_effect = sample_pole_query
+        native_plotly = st.plotly_chart
+
+        def select_constructor(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_pole_constructors_"):
+                return {"selection": {"points": [{"customdata": [
+                    "constructor:" + json.dumps(["2026", "Ducati"]),
+                ]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_constructor):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_pole_stats")},
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            records = app.dataframe[1].value
+            self.assertEqual(len(records), 3)
+            self.assertEqual(set(records["rider_id"]), {"a", "b", "c"})
+            self.assertIn("SHARED NAME", records["rider"].tolist())
+            app.selectbox(key="pole_source_group").set_value(json.dumps([2026, "Shared Name", None])).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.dataframe[1].value), 1)
+            app.selectbox(key="pole_source_destination").set_value(("q-null", "a")).run()
+            self.assertTrue(app.button(key="pole_source_destination_open").disabled)
+            app.selectbox(key="pole_source_group").set_value("all").run()
+            self.assertEqual(len(app.dataframe[1].value), 5)
+            self.assertEqual(app.selectbox(key="pole_source_group").value, "all")
+
+    def test_pole_sources_page_two_exact_q2_return_and_partial_count_rejection(self):
+        incomplete = False
+
+        def query(sql, conn=None, params=None):
+            rows = sample_pole_query(sql, conn, params)
+            if "COUNT(*) AS poles" in sql:
+                rows.loc[rows["rider"].eq("Shared Name") & rows["constructor"].eq("Ducati"), "poles"] += 51
+            if "SELECT g.pole_group_id" in sql:
+                members = rows[rows["rider_id"].eq("a") & rows["constructor"].eq("Ducati")]
+                if not members.empty:
+                    template = members.iloc[0].to_dict()
+                    rows = pd.concat([rows, pd.DataFrame([
+                        {**template, "session_id": f"aaa-{index:03d}"} for index in range(51)
+                    ])], ignore_index=True)
+                if incomplete:
+                    rows = rows[rows["session_id"].ne("q-restart")]
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_pole_stats")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "constructor:" + json.dumps(["2026", "Ducati"])
+        app.selectbox(key="pole_source_group").set_value(group).run()
+        app.number_input(key="pole_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(len(app.dataframe[1].value), 4)
+        record = ("por-q2", "a")
+        app.selectbox(key="pole_source_destination").set_value(record).run()
+        app.button(key="pole_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Q2")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="pole_source_group").value, group)
+        self.assertEqual(app.number_input(key="pole_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="pole_source_destination").value, record)
+        incomplete = True
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("SQL group counts" in item.value for item in app.error))
+        self.assertFalse(any(item.key == "pole_source_destination" for item in app.selectbox))
+
+    def test_pole_source_sql_batches_keep_original_predicates_and_parameter_bound(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "load_pole_source_rows")
+        calls = []
+
+        def query(sql, params, family):
+            calls.append((sql, params, family))
+            return pd.DataFrame({"pole_group_id": params[::4]})
+
+        namespace = {"pd": pd, "premier_q": query, "QUALIFYING_START": {"premier": 2013}}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), "pole-helper", "exec"), namespace)
+        groups = pd.DataFrame([
+            dict(pole_group_id=f"group-{index}", season_year=2026, rider=f"Rider {index}",
+                 constructor=None if index == 0 else "Ducati")
+            for index in range(801)
+        ])
+        rows = namespace["load_pole_source_rows"](groups, "premier")
+        self.assertEqual(len(rows), 801)
+        self.assertEqual([len(params) for _, params, _ in calls], [1600, 1600, 4])
+        for sql, params, family in calls:
+            self.assertEqual(family, "premier")
+            self.assertIn("s.session_number=2", sql)
+            self.assertIn("e.season_year >= 2013", sql)
+            self.assertNotIn("s.status='FINISHED'", sql)
+            self.assertNotIn("c.points >", sql)
+        self.assertIsNone(calls[0][1][3])
 
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))

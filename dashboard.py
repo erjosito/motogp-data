@@ -188,6 +188,7 @@ DEPENDENT_WIDGETS = (
     "competitiveness_source_year", "competitiveness_source_metric",
     "competitiveness_source_destination", "competitiveness_source_destination_page",
     "gain_source_group", "gain_source_destination", "gain_source_destination_page",
+    "pole_source_group", "pole_source_destination", "pole_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -325,6 +326,8 @@ VIEW_FILTER_KEYS = (
     "_competitiveness_source_destination_chart",
     "_gain_source_scope", "_gain_source_chart", "_gain_source_destination_page_scope",
     "_gain_source_destination_page_chart", "_gain_source_destination_chart",
+    "_pole_source_scope", "_pole_source_chart", "_pole_source_destination_page_scope",
+    "_pole_source_destination_page_chart", "_pole_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1914,6 +1917,40 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def load_pole_source_rows(groups, family):
+    batches = []
+    for offset in range(0, len(groups), 400):
+        batch = groups.iloc[offset:offset + 400]
+        bindings = []
+        for row in batch.itertuples():
+            bindings.extend([
+                row.pole_group_id, int(row.season_year),
+                None if pd.isna(row.rider) else row.rider,
+                None if pd.isna(row.constructor) else row.constructor,
+            ])
+        values = ", ".join([
+            "(CAST(? AS nvarchar(max)), CAST(? AS int), CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"
+        ] * len(batch))
+        batches.append(premier_q(f"""
+            SELECT g.pole_group_id, e.season_year, e.event_id, s.session_id, s.session_type,
+                s.session_number, s.category, c.rider_id, r.full_name AS rider,
+                COALESCE(c.constructor_name, t.constructor) AS constructor, c.position, c.points, c.status,
+                c.source_kind, s.session_label, s.status AS session_status,
+                e.short_name, e.circuit_name, e.circuit_place
+            FROM classifications c JOIN sessions s ON c.session_id=s.session_id
+            JOIN events e ON s.event_id=e.event_id JOIN riders r ON c.rider_id=r.rider_id
+            LEFT JOIN teams t ON c.team_id=t.team_id AND t.season_year=e.season_year
+            JOIN (VALUES {values}) g(pole_group_id, season_year, rider, constructor)
+                ON e.season_year=g.season_year
+                AND (r.full_name=g.rider OR (r.full_name IS NULL AND g.rider IS NULL))
+                AND (COALESCE(c.constructor_name,t.constructor)=g.constructor
+                     OR (COALESCE(c.constructor_name,t.constructor) IS NULL AND g.constructor IS NULL))
+            WHERE s.session_type='Q' AND c.position=1 AND s.session_number=2
+                AND e.season_year >= {QUALIFYING_START.get(family, 3001)}
+        """, bindings, family=family))
+    return pd.concat(batches, ignore_index=True)
 
 
 def load_dnf_source_rows(year, family):
@@ -6947,24 +6984,43 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_qualifying_data")); st.stop()
 
         poles["Year"] = poles["season_year"].astype(str)
+        poles["pole_group_id"] = [
+            json.dumps([int(row.season_year), None if pd.isna(row.rider) else row.rider,
+                        None if pd.isna(row.constructor) else row.constructor])
+            for row in poles.itertuples()
+        ]
+        source_scope = (selected_category, tuple(poles["pole_group_id"]))
+        if st.session_state.get("_pole_source_scope") != source_scope:
+            st.session_state.update(pole_source_group=None, _pole_source_scope=source_scope, _pole_source_chart={})
 
         # Poles per rider per year (top riders)
         career_poles = poles.groupby("rider")["poles"].sum().nlargest(8).index.tolist()
         top_poles = poles[poles["rider"].isin(career_poles)]
 
         fig = px.line(top_poles, x="Year", y="poles", color="rider", markers=True,
+                      custom_data=["pole_group_id"],
                       title=t("poles_per_season_title"),
                       labels={"poles": t("poles")})
         fig.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        rider_selection = st.plotly_chart(
+            fig, width="stretch", key=f"cross_pole_riders_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Poles by constructor
         const_poles = poles.groupby(["Year", "constructor"])["poles"].sum().reset_index()
+        const_poles["_source_group"] = [
+            "constructor:" + json.dumps([row.Year, row.constructor]) for row in const_poles.itertuples()
+        ]
         fig2 = px.bar(const_poles, x="Year", y="poles", color="constructor", barmode="stack",
+                      custom_data=["_source_group"],
                       title=t("poles_by_constructor_title"),
                       labels={"poles": t("poles")})
         fig2.update_layout(height=400)
-        st.plotly_chart(fig2, width="stretch")
+        constructor_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"cross_pole_constructors_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Career pole table
         st.subheader(t("alltime_poles"))
@@ -6972,6 +7028,45 @@ elif viz == "📈 Cross-Year":
         all_poles = poles.groupby(["rider", t("category")])["poles"].sum().sort_values(ascending=False).reset_index()
         all_poles.columns = ["Rider", t("category"), "Poles"]
         st.dataframe(all_poles.head(15), width="stretch", hide_index=True)
+        groups = {"all": poles}
+        labels = {"all": t("pole_source_all")}
+        for row in poles.itertuples():
+            groups[row.pole_group_id] = poles[poles["pole_group_id"].eq(row.pole_group_id)]
+            labels[row.pole_group_id] = f"{row.season_year} · {row.rider} · {row.constructor}"
+        for row in const_poles.itertuples():
+            group = "constructor:" + json.dumps([row.Year, row.constructor])
+            groups[group] = poles[poles["Year"].eq(row.Year) & poles["constructor"].eq(row.constructor)]
+            labels[group] = f"{row.Year} · {row.constructor}"
+        chart_state = st.session_state.setdefault("_pole_source_chart", {})
+        for channel, selection in (("riders", rider_selection), ("constructors", constructor_selection)):
+            try:
+                chosen = selected_chart_group(selection["selection"]["points"], groups)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if chosen is None:
+                chart_state.pop(channel, None)
+            elif chart_state.get(channel) != chosen:
+                st.session_state["pole_source_group"] = chosen
+                chart_state[channel] = chosen
+        if st.session_state.get("pole_source_group") not in groups:
+            st.session_state["pole_source_group"] = None
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("pole_source_method"))
+            chosen = st.selectbox(t("metric"), list(groups), index=None, key="pole_source_group", format_func=labels.get)
+            if chosen is not None:
+                parents = groups[chosen]
+                records = load_pole_source_rows(parents, selected_category)
+                counts = records.groupby("pole_group_id").size()
+                expected = parents.set_index("pole_group_id")["poles"]
+                if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
+                    st.error(t("navigation_error", reason="Pole source rows do not match the original SQL group counts"))
+                    st.stop()
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(records, "pole_source_destination", scope=(source_scope, chosen))
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "pole_source_destination")
 
     # --- Race Competitiveness ---
     elif cross == t("cross_race_competitiveness"):
