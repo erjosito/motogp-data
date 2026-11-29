@@ -20,7 +20,7 @@ from category_scope import (
     recorded_q2_poles,
 )
 from rider_profiles import read_enrichment
-from circuit_catalog import circuit_details, circuit_key, projected_outline
+from circuit_catalog import catalog as circuit_catalog, circuit_details, circuit_key, projected_outline
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number, read_number
 from standings_corrections import corrected_standings
@@ -526,9 +526,7 @@ def rider_directory():
     return [rider_identity(row) for row in rows]
 
 
-@api.get("/api/circuit-context")
-def circuit_context(name: str = Query(max_length=200)):
-    record = circuit_details(name)
+def circuit_reference_context(record):
     if record is None:
         return {"status": "not_collected", "circuit": None}
     x, y = projected_outline(record["outline"])
@@ -541,6 +539,17 @@ def circuit_context(name: str = Query(max_length=200)):
         "outline": [[round(16 + (px - left) / span * 288, 3),
                      round(16 + (top - py) / span * 288, 3)] for px, py in zip(x, y)],
     }}
+
+
+@api.get("/api/circuit-context")
+def circuit_context(name: str = Query(max_length=200)):
+    return circuit_reference_context(circuit_details(name))
+
+
+@api.get("/api/circuits/{key}/context")
+def circuit_context_by_key(key: str):
+    record = next((record for record in circuit_catalog().values() if record["id"] == key), None)
+    return circuit_reference_context(record)
 
 
 @api.get("/api/circuits/{key}/events")
