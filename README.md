@@ -95,7 +95,9 @@ every parsed non-pit lap time and classification best time, marking every tied
 minimum without applying other reports' selectable timing filters. Its drawer
 reuses the exact session analysis API rather than a different timing metric.
 Source drawers page 50 records at a time and retain page, report scope and scroll
-on exact-session return or language changes. These actions do not change report
+on exact-session return or language changes. Selected championship-point
+disclosures are restored with them so the source page retains its original
+height and scroll position. These actions do not change report
 metrics, reviewed finality, or the existing exact circuit-history contract.
 
 Career season bars, comeback/session points and recorded laps expose compact

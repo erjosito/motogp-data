@@ -17,7 +17,7 @@ import DetailSection from './DetailSection'
 import ResultStory from './ResultStory'
 import { PageNotes, SourceNote } from './PageNotes'
 import { SourceEvidenceProvider } from './SourceEvidence'
-import { resultSourceRecords, useSourceEvidence } from './sourceRecords'
+import { resultSourceRecords, savedChartPoints, sourceIdentity, useSourceEvidence } from './sourceRecords'
 import { seasonSourceDetails } from './seasonSources'
 import type { SeasonChart } from './seasonCharts'
 import './App.css'
@@ -297,18 +297,34 @@ function Plot(props: PlotChartProps) {
   </Suspense></ChartBoundary>
 }
 
-function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
-  details: (PointDetail | null)[][]; onEvidence?: (scope: EvidenceScope) => void
+function DrillPlot({ details, onEvidence, pointKey, ...props }: PlotChartProps & {
+  details: (PointDetail | null)[][]; onEvidence?: (scope: EvidenceScope) => void; pointKey?: string
 }) {
   const { t } = useI18n()
-  const [selected, setSelected] = useState<{ series: number; point: number }>()
+  const source = sourceIdentity(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search))
+  const [selected, setSelected] = useState<{ series: number; point: number } | undefined>(() => {
+    const saved = typeof window === 'undefined' ? undefined : savedChartPoints(window.history?.state?.paddock?.chartPoints)
+    const point = pointKey && saved?.source === source ? saved.points[pointKey] : undefined
+    return point && details[point.series]?.[point.point] ? point : undefined
+  })
+  const selectPoint = (point: { series: number; point: number } | undefined) => {
+    setSelected(point)
+    if (!pointKey) return
+    const saved = savedChartPoints(window.history.state?.paddock?.chartPoints)
+    const points = saved?.source === source ? { ...saved.points } : {}
+    if (point) points[pointKey] = point
+    else delete points[pointKey]
+    window.history.replaceState({ ...window.history.state, paddock: {
+      ...window.history.state?.paddock, chartPoints: { source, points },
+    } }, '')
+  }
   const detail = selected ? details[selected.series]?.[selected.point] : null
   return <>
     <Plot {...props} onPoint={(series, point) => {
-      if (details[series]?.[point]) setSelected({ series, point })
+      if (details[series]?.[point]) selectPoint({ series, point })
     }} />
     {detail && <div className="chart-point-detail" role="region" aria-label={t("Selected chart point")} aria-live="polite">
-      <div className="section-heading"><strong>{detail.title}</strong><button className="text-button" onClick={() => setSelected(undefined)}>{t("Close point")}</button></div>
+      <div className="section-heading"><strong>{detail.title}</strong><button className="text-button" onClick={() => selectPoint(undefined)}>{t("Close point")}</button></div>
       <p>{detail.description}</p><div className="evidence-actions">{detail.links.map((link) =>
         <a key={link.href} className="text-button" href={link.href}>{link.label}</a>)}
         {detail.action && <button className="text-button" onClick={detail.action.run}>{detail.action.label}</button>}
@@ -318,7 +334,7 @@ function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
     </div>}
     <details className="chart-point-list"><summary>{t("Explore chart points · keyboard and table alternative")}</summary>
       <ul>{details.flatMap((line, series) => line.map((point, index) => point && <li key={`${series}:${index}`}>
-        <button className="text-button" onClick={() => setSelected({ series, point: index })}>{props.series[series]?.name} · {point.title}</button>
+        <button className="text-button" onClick={() => selectPoint({ series, point: index })}>{props.series[series]?.name} · {point.title}</button>
         {point.links.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}
       </li>))}</ul></details>
   </>
@@ -337,7 +353,7 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
         <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? t("point") : t("points")}</span>
         {details[index]?.[0]?.action && <button className="text-button" onClick={details[index][0]!.action!.run}>{t('Explore contributing records')}</button>}
-      </div>)}</div> : details.some((line) => line.length) ? <DrillPlot details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
+      </div>)}</div> : details.some((line) => line.length) ? <DrillPlot pointKey={chart.id} details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
         valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} showLegend={chart.showLegend} gpTicks={chart.gpTicks} theme={theme} height={contenderHistory ? 520 : 420} />
         : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
           valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
@@ -439,7 +455,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
       </div>
       {featured && story && comebackCurve && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
         <div className="section-heading"><div><h3>{t("The comeback curve")}</h3><p>{t("Points relative to the strongest title rival after every Sprint and Grand Prix.")}</p></div><span className="chart-key"><i />Marc Márquez</span></div>
-        <DrillPlot details={seasonSourceDetails(comebackCurve, data,
+        <DrillPlot pointKey="gap" details={seasonSourceDetails(comebackCurve, data,
           new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), openSource)}
           series={comebackCurve.series} yTitle={comebackCurve.yTitle} theme={theme} baseline height={320} />
         <div className="timeline-milestones">

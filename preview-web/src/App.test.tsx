@@ -4,6 +4,7 @@ import App, { ChampionshipContent, EventCompletionNotice, LapComparison, RiderPr
 import * as api from './api'
 import type { Championship, Lap, RiderProfile, SeasonLifecycle } from './types'
 import LanguageProvider from './LanguageProvider'
+import { sourceIdentity } from './sourceRecords'
 
 const reviewedFinal: SeasonLifecycle = {
   status: 'official_final',
@@ -22,6 +23,27 @@ function render(search: string) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it.each(['en', 'es', 'it'] as const)('restores selected championship point disclosures from source history in %s without leaking another scope', language => {
+  const search = '?view=championship&season=2026&category=intermediate'
+  const data: Championship = { season: 2026, category: 'intermediate', standings_source: 'official', is_final: false,
+    official_points_inconsistent: false, points_warning: null, external_sources_used: false,
+    rounds: [], gp_results: 0, weekends: 0, scoring_sessions: 0, comeback: null,
+    standings: [{ rider: 'Canonical rider', rider_id: 'canonical-rider', number: null, position: 1,
+      points: 302.5, gap: null, wins: null, podiums: null, team: null, constructor: null, series: [] }],
+    story: { kind: 'standings', headline: 'Canonical rider', accent: 'Source', summary: 'Source',
+      metric_label: 'POINTS', metric: 302.5, metric_note: 'Points', context_url: null } }
+  const chartPoints = { source: sourceIdentity(new URLSearchParams(search)), points: {
+    'supplied-scores': { series: 0, point: 0 }, 'rank-versus-supplied-score': { series: 0, point: 0 },
+  } }
+  vi.stubGlobal('window', { location: { search }, history: { state: { paddock: { chartPoints } } } })
+  const markup = () => renderToStaticMarkup(<LanguageProvider language={language}>
+    <ChampionshipContent data={data} category="intermediate" theme="dark" />
+  </LanguageProvider>)
+  expect(markup().match(/class="chart-point-detail"/g)).toHaveLength(2)
+  chartPoints.source = 'view=championship&season=2025'
+  expect(markup()).not.toContain('class="chart-point-detail"')
 })
 
 it('distinguishes an operator-completed event from verified finality', () => {

@@ -42,6 +42,21 @@ export interface SourceScope {
   expected?: number
 }
 export interface SavedSourceEvidence { scope: SourceScope; source: string; offset: number }
+export interface SavedChartPoints { source: string; points: Record<string, { series: number; point: number }> }
+
+export function savedChartPoints(value: unknown): SavedChartPoints | undefined {
+  if (!value || typeof value !== 'object' || !('source' in value) || typeof value.source !== 'string' ||
+      !('points' in value) || !value.points || typeof value.points !== 'object' ||
+      Array.isArray(value.points) || Object.keys(value.points).length > 16) return
+  const points: SavedChartPoints['points'] = {}
+  for (const [key, point] of Object.entries(value.points)) {
+    if (!key || key.length > 128 || !point || typeof point !== 'object' ||
+        !('series' in point) || !Number.isSafeInteger(point.series) || point.series < 0 ||
+        !('point' in point) || !Number.isSafeInteger(point.point) || point.point < 0) return
+    points[key] = { series: point.series, point: point.point }
+  }
+  return { source: value.source, points }
+}
 
 export function sourceIdentity(params: URLSearchParams) {
   const scope = reportParams(params)
