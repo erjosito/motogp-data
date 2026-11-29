@@ -222,6 +222,7 @@ VIEW_FILTER_KEYS = (
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination",
+    "profile_race_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
     "_linked_session_scope",
 )
@@ -315,6 +316,64 @@ def open_season_report(year, category):
     navigate_report(st.session_state, "nav_season", "viz_championship", {
         "sel_year": int(year), "selected_category": family, "_category_scope": family,
     })
+
+
+def open_session_report(record):
+    family = next(family for family, classes in CATEGORY_FAMILIES.items()
+                  if canonical_category(record["category"]) in classes)
+    navigate_report(st.session_state, "nav_race", "viz_classification", {
+        "sel_year": int(record["season_year"]), "selected_category": family,
+        "_category_scope": family, "sel_event_id": str(record["event_id"]),
+        "_requested_event_id": str(record["event_id"]),
+        "_requested_session_id": str(record["session_id"]),
+        "_linked_session_scope": str(record["session_id"]),
+        "_requested_highlight": str(record["rider_id"]),
+    })
+
+
+def selected_race_record(points, records):
+    if len(points) != 1:
+        return None
+    identity = points[0].get("customdata", [])
+    if len(identity) < 2:
+        raise ValueError("Chart selection has no exact source identity")
+    matches = records[
+        records["session_id"].astype(str).eq(str(identity[0]))
+        & records["rider_id"].astype(str).eq(str(identity[1]))
+    ]
+    if len(matches) != 1:
+        raise ValueError("Chart selection does not identify one scoped source record")
+    return matches.iloc[0]
+
+
+def render_session_actions(records, key, chart_record=None):
+    choices = {
+        (str(row["session_id"]), str(row["rider_id"])): row
+        for _, row in records.iterrows()
+    }
+    if len(choices) != len(records):
+        st.error(t("navigation_error", reason="Source records have duplicate session/rider identities"))
+        st.stop()
+    if chart_record is not None:
+        identity = (str(chart_record["session_id"]), str(chart_record["rider_id"]))
+        if st.session_state.get(f"_{key}_chart") != identity:
+            st.session_state[key] = identity
+            st.session_state[f"_{key}_chart"] = identity
+    if st.session_state.get(key) not in choices:
+        st.session_state[key] = None
+    identity = st.selectbox(
+        t("select_source_race"), list(choices), index=None, key=key,
+        format_func=lambda value: (
+            f"{choices[value]['season_year']} · {choices[value]['category']} · "
+            f"{choices[value]['short_name']} · {choices[value]['session_label']} · {value[0]}"
+        ),
+    )
+    if identity is None:
+        return
+    record = choices[identity]
+    st.dataframe(record.to_frame().T, hide_index=True, width="stretch")
+    st.button(t("open_race_report"), key=f"{key}_open",
+              on_click=open_session_report, args=(record.to_dict(),))
 
 
 def category_label(family):
@@ -954,11 +1013,11 @@ def render_rider_heading(label, *rider_ids):
         register_number_artwork_credit(identity, label, asset)
 
 
-def render_rider_chart(figure, *rider_ids):
+def render_rider_chart(figure, *rider_ids, **chart_options):
     if figure.layout.title.text and any(title_number_artwork(identity) for identity in rider_ids):
         render_rider_heading(figure.layout.title.text, *rider_ids)
         figure.update_layout(title=None, margin=dict(t=30))
-    st.plotly_chart(figure, width="stretch")
+    return st.plotly_chart(figure, width="stretch", **chart_options)
 
 
 def render_rider_identity(rider_id, name, year, categories):
@@ -3296,6 +3355,7 @@ elif viz == "👤 Pilot Profile":
                     x=yr_data["gp_label"], y=yr_data["position"],
                     mode="lines+markers", name=yr,
                     marker=dict(size=10),
+                    customdata=yr_data[["session_id", "rider_id"]].astype(str).to_numpy(),
                     hovertemplate="%{x}<br>P%{y}<extra></extra>",
                 ))
             max_pos = rp["position"].dropna().max()
@@ -3306,7 +3366,16 @@ elif viz == "👤 Pilot Profile":
                            range=[max_pos + 0.5, 0.5], tick0=1),
                 xaxis=dict(title="", tickangle=-60, categoryorder="array", categoryarray=label_order),
             )
-            render_rider_chart(fig, pilot_id)
+            selection = render_rider_chart(
+                fig, pilot_id, key="profile_race_positions",
+                on_select="rerun", selection_mode="points",
+            )
+            try:
+                selected_record = selected_race_record(selection["selection"]["points"], rp)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            render_session_actions(rp, "profile_race_destination", selected_record)
         else:
             st.info(t("no_classified_finishes"))
 

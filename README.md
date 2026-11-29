@@ -498,6 +498,10 @@ Classic's browser-local theme. `view=circuits` requires the exact catalog-derive
 Optional `class` uses an actual canonical class, never a family label, and must
 match the source session or season. Circuit links preserve requested season/class
 scope; `lang=en|es|it` is applied before the language control initializes.
+Profile finishing-position chart selections expose the exact scoped source row
+and an explicit classification action; the adjacent record selector provides
+the same action without chart interaction. GP labels never resolve identities.
+Native return navigation restores saved filters, not browser scroll position.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
