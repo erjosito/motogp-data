@@ -642,8 +642,10 @@ exclusions be disabled. A supplied Paddock theme is explicitly not applied to
 Classic's browser-local theme. `view=circuits` requires the exact catalog-derived
 `circuit` key (including normalized name/place keys for uncatalogued venues).
 Optional `class` uses an actual canonical class, never a family label, and must
-match the source session or season. Circuit links preserve requested season/class
-scope; `lang=en|es|it` is applied before the language control initializes.
+match the source session or season. Circuit links restrict event IDs to the
+requested season before loading report records, and never fall back to another
+physical circuit if the requested key becomes unavailable.
+`lang=en|es|it` is applied before the language control initializes.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,

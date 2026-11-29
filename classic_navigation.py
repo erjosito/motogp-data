@@ -89,7 +89,7 @@ def resolve_link(link, query):
             filters.update(circuit_selection=link["circuit"], selected_category=family,
                            selected_scope_categories=[family], scope_categories=[family],
                            _category_scope=family, _circuit_year=link.get("season"),
-                           _circuit_class=link.get("class"))
+                           _circuit_class=link.get("class"), _requested_circuit_key=link["circuit"])
             return (*REPORTS["circuits"], filters)
         if "session" not in link:
             raise ValueError("Circuit context on this report requires an exact session")
