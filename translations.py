@@ -14,6 +14,8 @@ TRANSLATIONS = {
     "explore_season_report": {"en": "Explore a season championship", "es": "Explorar un campeonato de temporada", "it": "Esplora un campionato stagionale"},
     "navigation_error": {"en": "Cannot open this report context: {reason}", "es": "No se puede abrir este contexto de informe: {reason}", "it": "Impossibile aprire questo contesto del rapporto: {reason}"},
     "selected_record": {"en": "Selected source record", "es": "Registro de origen seleccionado", "it": "Record sorgente selezionato"},
+    "select_source_race": {"en": "Select an exact race record", "es": "Seleccionar un registro de carrera exacto", "it": "Seleziona un record di gara esatto"},
+    "open_race_report": {"en": "Open this race classification", "es": "Abrir la clasificación de esta carrera", "it": "Apri la classifica di questa gara"},
     "navigation_native_theme": {"en": "Classic keeps its browser theme; this link's Paddock theme is not applied.", "es": "Classic mantiene su tema del navegador; no aplica el tema de Paddock del enlace.", "it": "Classic mantiene il tema del browser; il tema Paddock del link non viene applicato."},
     "paddock_link": {"en": "Open Paddock App", "es": "Abrir la app Paddock", "it": "Apri l'app Paddock"},
     "paddock_link_help": {"en": "Explore the new React dashboard (currently in English). Opens in a new tab.", "es": "Explora el nuevo panel React (actualmente en inglés). Se abre en otra pestaña.", "it": "Esplora la nuova dashboard React (attualmente in inglese). Si apre in una nuova scheda."},

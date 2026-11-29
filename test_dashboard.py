@@ -223,6 +223,55 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.slider(key="rhythm_n").value, 2)
 
+    def test_profile_chart_selection_resolves_exact_scoped_source_not_gp_label(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "selected_race_record")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        select = namespace["selected_race_record"]
+        rows = pd.DataFrame([
+            dict(session_id="race-1", rider_id="rider-1", short_name="SPA", position=1),
+            dict(session_id="race-restarted", rider_id="rider-1", short_name="SPA", position=2),
+        ])
+        record = select([{"customdata": ["race-restarted", "rider-1"]}], rows)
+        self.assertEqual((record["session_id"], record["position"]), ("race-restarted", 2))
+        self.assertIsNone(select([], rows))
+        self.assertIsNone(select([{}, {}], rows))
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["unrelated-race", "rider-1"]}], rows)
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["race-1", "rider-1"]}], pd.concat([rows, rows]))
+
+    def test_profile_exact_race_keyboard_action_and_return(self):
+        def linked_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[0, "event_id"] = "2026-qat"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = "2026-Moto2"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["sample-rider", "sample-rider-2", "sample-rider-3"]
+            return rows
+        self.read_sql.side_effect = linked_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.selectbox(key="profile_race_destination").set_value(("2026-Moto2", "sample-rider")).run()
+        self.assertFalse(app.exception)
+        source_cards = [table.value for table in app.dataframe if "session_id" in table.value.columns]
+        self.assertTrue(any(table["session_id"].tolist() == ["2026-Moto2"] for table in source_cards))
+        app.button(key="profile_race_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_classification")
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Race")
+        self.assertEqual(app.session_state["selected_category"], "intermediate")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["sample-rider"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_riders").value, "viz_profile")
+        self.assertEqual(app.selectbox(key="profile_race_destination").value, ("2026-Moto2", "sample-rider"))
+
     def test_circuit_deep_link_applies_exact_key_class_year_and_language(self):
         key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
         metadata = pd.DataFrame([
