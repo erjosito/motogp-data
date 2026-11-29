@@ -320,6 +320,10 @@ class PreviewApiTests(unittest.TestCase):
                 self.assertNotIn("sectors", circuit)
                 self.assertEqual(self.client.get(f"{prefix}/api/circuit-context?name=Unknown").json(),
                                  {"status": "not_collected", "circuit": None})
+                self.assertEqual(self.client.get(f"{prefix}/api/circuits/jerez/context").json(), data)
+                for key in ["jerez%3Aotherplace", "circuitodejerez", "unknown%3Acity"]:
+                    self.assertEqual(self.client.get(f"{prefix}/api/circuits/{key}/context").json(),
+                                     {"status": "not_collected", "circuit": None})
             query.assert_not_called()
 
     def test_number_identity_uses_verified_stable_rider_asset_on_both_mounts(self):

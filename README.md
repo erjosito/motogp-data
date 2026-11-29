@@ -72,6 +72,9 @@ family, optionally filtered by season and canonical class. Each event includes
 its available finished sessions and their exact IDs and class; the endpoint
 matches stored circuit name/place through the shared catalog, not event labels.
 Pagination bounds the response; matching currently scans candidate event metadata.
+`GET /api/circuits/{circuit_key}/context` returns reference facts and the 2026
+outline only when the key exactly matches a catalog ID. Unknown keys return
+`not_collected`; no historical circuit layout is inferred.
 
 `GET /api/evidence/classifications` provides paginated contributing rows for a
 required `season`, family `category` and `metric`. `reliability` includes race
