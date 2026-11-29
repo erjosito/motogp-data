@@ -408,6 +408,14 @@ can affect standings. **Data coverage** retains the historical
 database statistics and coverage charts. Navigation and filters are preserved
 when switching between English, Spanish, and Italian.
 
+Classic labels an official standings table **final** only when the shared
+reviewed final-import confirmation matches its exact season, source class and
+displayed raw standings snapshot. Missing, stale or unreviewed confirmation,
+including mixed source-class labels, leaves **finality unconfirmed**; neither
+calendar years nor legacy `is_final` flags establish this label. Championship
+finality does not establish complete race or timing archives. Reviewed import
+confirmation updates these localized labels without yearly frontend edits.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.
@@ -471,6 +479,15 @@ for a labeled comparison of imported race/session coverage. The detailed
 analytics underneath are for the selected **Detailed analysis category**;
 they never silently pool championships or point totals. Empty selections show
 an explicit prompt. Navigation and language changes retain each task's filters.
+Tables reachable from these multi-category views identify the actual racing
+class, including the circuit winners table and season/coverage summaries.
+Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
+**250cc** through 2009 and **Moto2** from 2010, and **125cc** through 2011 and
+**Moto3** from 2012, never combined family names. Cross-year rider/team summary
+tables and country coverage totals split records by actual class rather than
+attaching a single class label to a combined historical total. Existing
+multi-class profile, champion and constructor-era tables retain their class
+columns; the category selectors continue to use family names for navigation.
 
 **History > Circuits** matches physical circuit names and verified aliases,
 not reused GP short codes. Track facts do not change with the racing class;
@@ -482,13 +499,21 @@ verified on 2026-11-27 against the active track entries in the
 Official circuit/track IDs preserve the factual snapshot's provenance.
 Modern diagrams and distances must not be interpreted as the layout used
 in every historical season.
+The six bundled outlines are also shown beneath the selected event header
+throughout **Race Centre**, including a single GP's all-session view, and in
+expandable circuit panels in **History > Cross-Year > Circuit Pace Evolution**.
+All-GP aggregates do not display a misleading single-track outline. Each
+diagram retains its geometry source and license attribution; unmatched circuits
+omit the outline, its captions and any otherwise empty outline panel.
 
 Attendance means an explicitly reported MotoGP record, with year, weekend or
 race-day scope and source. The initial verified record is Le Mans:
 [311,797 over the 2025 GP weekend](https://www.motorsport.com/motogp/news/french-gp-breaks-moto-gp-attendance-record-in-2025/10721868/).
 Capacity, ordinary attendance and unverified or disputed historical estimates
-are not substituted. Missing facts, records and reusable geometry are shown
-explicitly; this is a curated snapshot, not a live all-time ranking.
+are not substituted. Missing circuit facts, attendance records and reusable
+geometry are omitted without placeholder messages; this is a curated snapshot,
+not a live all-time ranking. Race-result and timing coverage messages remain
+independent.
 
 Diagrams are original Plotly renderings of mapped raceway coordinates, with
 local longitude/latitude projection and equal axis scales. Geometry is

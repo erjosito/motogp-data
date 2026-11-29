@@ -172,6 +172,35 @@ def season_category(family, year):
     return labels[-1] if year < transition.get(family, 0) else labels[0]
 
 
+def with_season_category(rows, year_column, family):
+    rows = rows.copy()
+    rows.insert(rows.columns.get_loc(year_column) + 1, t("category"),
+                rows[year_column].map(lambda year: season_category(family, int(year))))
+    return rows
+
+
+def render_circuit_outline(name, *, key, height=320):
+    details = circuit_details(name)
+    if details is None or not details.get("outline"):
+        return
+    st.caption(t("circuit_layout_help"))
+    x, y = projected_outline(details["outline"])
+    diagram = go.Figure(go.Scatter(
+        x=x, y=y, mode="lines", line=dict(color="#E76F51", width=6),
+        hoverinfo="skip", showlegend=False,
+    ))
+    diagram.update_layout(
+        title=t("circuit_diagram"), height=height, dragmode=False,
+        margin=dict(l=15, r=15, t=50, b=15),
+        xaxis=dict(visible=False, fixedrange=True),
+        yaxis=dict(visible=False, scaleanchor="x", scaleratio=1, fixedrange=True),
+    )
+    st.plotly_chart(diagram, key=key, width="stretch", config={"displayModeBar": False})
+    st.caption(f"[{t('circuit_outline_source')}]({details['outline_source']}) · "
+               "[OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · "
+               f"[{details['outline_license']}]({details['outline_license_url']})")
+
+
 def remember_category():
     st.session_state["selected_category"] = st.session_state["sb_category"]
 
@@ -598,6 +627,7 @@ if needs_session:
                 f"{t('air_label')} {sel_session.air_temp or '?'} · {t('track_label')} {sel_session.ground_temp or '?'}")
         else:
             st.header(f"🏁 {event.sponsored_name or event.event_name} — {t('all_sessions_label')}")
+        render_circuit_outline(event.circuit_name, key="race_circuit_outline", height=240)
     elif all_events:
         scope = t("all_seasons_label") if all_years else str(selected_year)
         st.header(t("all_gp_scope", scope=scope))
@@ -712,6 +742,7 @@ def championship_points(champ):
 def load_official_standings(year, family="premier"):
     standings = q(f"""
         SELECT cs.position, cs.rider_id, r.full_name AS rider, cs.points, cs.constructor_name AS constructor,
+            cs.category, cs.constructor_id, cs.constructor_name, cs.source_json,
             cs.is_final, cs.source_url
         FROM championship_standings cs JOIN riders r ON r.rider_id=cs.rider_id
         WHERE cs.season_year=? AND {category_sql(family, 'cs.category')}
@@ -896,20 +927,62 @@ def final_points_need_verification(standings):
     return official_points_inconsistent(finals.itertuples(index=False, name=None))
 
 
-def show_official_standings(standings, correction=None):
-    is_final = standings["is_final"].all()
+def official_standings_lifecycle(standings, year):
+    fields = ["rider_id", "position", "points", "constructor_id", "constructor_name",
+              "source_url", "source_json"]
+    if standings.empty or not set([*fields, "category"]).issubset(standings.columns):
+        return "unknown"
+    required = ["rider_id", "position", "points", "source_url", "source_json"]
+    if standings[required].isna().any().any():
+        return "unknown"
+    categories = standings["category"]
+    if categories.isna().any() or categories.nunique() != 1:
+        return "unknown"
+    category = categories.iloc[0]
+    if not isinstance(category, str) or not category.strip():
+        return "unknown"
+    try:
+        from season_lifecycle import read_season_status, standings_digest
+
+        result = read_season_status(get_conn(), int(year), category)
+        status = result["status"]
+        if status not in ("official_final", "unknown"):
+            raise ValueError(f"Unsupported lifecycle status: {status}")
+        if status == "official_final":
+            raw = standings[fields].astype(object)
+            rows = raw.where(pd.notna(raw), None).itertuples(index=False, name=None)
+            if standings_digest(list(rows)) == result["evidence"]["standings_sha256"]:
+                return "official_final"
+        return "unknown"
+    except (ImportError, pyodbc.Error, ValueError, KeyError, TypeError) as error:
+        st.error(t("season_status_error", reason=str(error)))
+        st.stop()
+
+
+def show_official_standings(standings, year, correction=None, *, lifecycle_status=None):
+    if lifecycle_status is None:
+        lifecycle_status = official_standings_lifecycle(standings, year)
+    if lifecycle_status not in ("official_final", "unknown"):
+        st.error(t("season_status_error", reason=f"Unsupported lifecycle status: {lifecycle_status}"))
+        st.stop()
     needs_verification = final_points_need_verification(standings)
-    st.subheader(t("official_final_standings" if is_final else "official_current_standings"))
+    confirmed_final = lifecycle_status == "official_final"
+    st.subheader(t("official_final_standings" if confirmed_final else "official_unconfirmed_standings"))
+    st.caption(t("season_finality_confirmed" if confirmed_final else "season_finality_unknown"))
     if not needs_verification and not correction:
         st.caption(t("official_standings_method"))
     if correction:
         st.caption(t("historical_points_1970_350"))
         st.caption(f'{t("alternative_standings_sources")}: {correction["source_url"]} · {correction["corroborating_url"]}')
-    st.dataframe(standings[["position", "rider", "points", "constructor"]].rename(columns={
+    display = standings[["position", "rider", "points", "constructor"]].rename(columns={
         "position": t("position"), "rider": t("rider"),
         "points": t("points"),
         "constructor": t("constructor"),
-    }), width="stretch", hide_index=True)
+    })
+    if comparison_categories:
+        display.insert(1, t("category"), standings["category"].map(canonical_category)
+                       if "category" in standings else season_category(selected_category, int(year)))
+    st.dataframe(display, width="stretch", hide_index=True)
     for url in standings["source_url"].dropna().unique():
         st.caption(f"{t('standings_source')}: {url}")
 
@@ -923,12 +996,13 @@ def show_historical_standings(year, family="premier"):
     if "rider_id" in standings.columns:
         rows, correction = corrected_standings(standings.to_dict("records"), year, family)
         if correction:
+            lifecycle_status = official_standings_lifecycle(standings, year)
             standings = pd.DataFrame(rows)
             st.caption(t("historical_corrected_standings_method"))
-            show_official_standings(standings, correction)
+            show_official_standings(standings, year, correction, lifecycle_status=lifecycle_status)
             return
     st.caption(t("historical_standings_method"))
-    show_official_standings(standings)
+    show_official_standings(standings, year)
 
 
 @st.cache_data(ttl=300)
@@ -1031,7 +1105,8 @@ if comparison_categories and len(comparison_categories) > 1:
             FROM sessions s JOIN events e ON e.event_id = s.event_id
             GROUP BY e.season_year ORDER BY e.season_year
         """, family=family)
-        counts["Category"] = category_label(family)
+        counts = with_season_category(counts, "Year", family)
+        counts = counts.rename(columns={t("category"): "Category"})
         comparisons.append(counts)
     counts = pd.concat(comparisons, ignore_index=True)
     st.subheader(t("category_comparison"))
@@ -1061,12 +1136,12 @@ if viz == "🏠 Home":
             st.stop()
         official = load_official_standings(selected_year, selected_category)
         if final_points_need_verification(official):
-            show_official_standings(official)
+            show_official_standings(official, selected_year)
             st.stop()
         champ = load_championship(selected_year, selected_category)
         if champ.empty:
             if not official.empty:
-                show_official_standings(official)
+                show_official_standings(official, selected_year)
                 st.button(t("home_explore_championship"), type="primary", width="stretch",
                           on_click=open_championship, args=(selected_year,))
                 st.stop()
@@ -1101,7 +1176,7 @@ if viz == "🏠 Home":
         table_column, chart_column = st.columns([1, 1.5])
         with table_column:
             if not official.empty:
-                show_official_standings(official)
+                show_official_standings(official, selected_year)
             else:
                 st.subheader(t("current_standings"))
                 st.dataframe(
@@ -1274,10 +1349,13 @@ if viz == "🏠 Home":
     with col_x:
         st.subheader(t("countries_visited"))
         countries = premier_q("""
-            SELECT country_name AS Country, COUNT(*) AS Races
+            SELECT country_name AS Country, season_year AS Year, COUNT(*) AS Races
             FROM events WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.event_id = events.event_id)
-            GROUP BY country_name ORDER BY Races DESC
+            GROUP BY country_name, season_year ORDER BY Races DESC
         """)
+        countries = with_season_category(countries, "Year", selected_category)
+        countries = countries.groupby(["Country", t("category")], dropna=False)["Races"].sum().reset_index()
+        countries = countries.sort_values("Races", ascending=False)
         st.dataframe(countries, width="stretch", hide_index=True, height=300)
 
     with col_y:
@@ -1412,6 +1490,7 @@ if viz == "🏠 Home":
         # Summary table
         display = dq[["Year", "Events", "Sessions", "Classifications", "Laps", "Sectors",
                        "Sector Coverage %", "Has PDF Data"]].copy()
+        display = with_season_category(display, "Year", selected_category)
         st.dataframe(display, width="stretch", hide_index=True)
 
     st.divider()
@@ -1929,13 +2008,13 @@ elif viz == "🌍 Championship":
 
     official = load_official_standings(selected_year, selected_category)
     if final_points_need_verification(official):
-        show_official_standings(official)
+        show_official_standings(official, selected_year)
         st.stop()
     champ = load_championship(selected_year, selected_category)
 
     if champ.empty:
         if not official.empty:
-            show_official_standings(official)
+            show_official_standings(official, selected_year)
             st.stop()
         st.info(t("no_race_sprint_data_for_year", year=selected_year)); st.stop()
 
@@ -1978,7 +2057,7 @@ elif viz == "🌍 Championship":
 
     # --- Table: Final standings ---
     if not official.empty:
-        show_official_standings(official)
+        show_official_standings(official, selected_year)
     else:
         st.subheader(t("current_standings"))
     standings = final_pts.reset_index()
@@ -2459,7 +2538,7 @@ elif viz == "🏟 Circuits":
     circuit_placeholders = ", ".join("?" for _ in circuit_event_ids)
     cd = premier_q(f"""
         SELECT e.circuit_name, e.short_name, e.circuit_place, e.country_name,
-            e.season_year, r.full_name AS rider, COALESCE(c.constructor_name, t.constructor) AS constructor,
+            e.season_year, s.category, r.full_name AS rider, COALESCE(c.constructor_name, t.constructor) AS constructor,
             COALESCE(ta.canonical_name, t.team_name) AS team_name,
             c.position, c.points, c.best_lap_time, c.top_speed
         FROM classifications c
@@ -2479,19 +2558,14 @@ elif viz == "🏟 Circuits":
         )))
 
     details = circuit_details(circuit_info.circuit_name)
-    st.caption(t("circuit_layout_help"))
-    if details is None:
-        st.info(t("circuit_facts_unavailable"))
-        st.info(t("circuit_diagram_unavailable"))
-    else:
-        distance, turns, attendance = st.columns(3)
+    if details is not None:
+        record = details.get("attendance_record")
+        fact_columns = st.columns(3 if record else 2)
+        distance, turns = fact_columns[:2]
         distance.metric(t("circuit_distance"), f"{details['length_km']:.3f} km")
         turns.metric(t("circuit_turns"), details["turns"])
-        record = details.get("attendance_record")
-        attendance.metric(
-            t("circuit_record_attendance"),
-            f"{record['count']:,}" if record else t("circuit_not_available"),
-        )
+        if record:
+            fact_columns[2].metric(t("circuit_record_attendance"), f"{record['count']:,}")
         st.caption(f"[{t('circuit_facts_source')}]({details['facts_source']})")
         if details.get("facts_verified"):
             st.caption(t("circuit_facts_verified", date=details["facts_verified"]))
@@ -2499,26 +2573,7 @@ elif viz == "🏟 Circuits":
             st.caption(t("circuit_attendance_scope", year=record["year"],
                          scope=t(f"attendance_{record['scope']}")))
             st.caption(f"[{t('circuit_attendance_source')}]({record['source']})")
-        else:
-            st.caption(t("circuit_attendance_unavailable"))
-        if details.get("outline"):
-            x, y = projected_outline(details["outline"])
-            diagram = go.Figure(go.Scatter(
-                x=x, y=y, mode="lines", line=dict(color="#E76F51", width=6),
-                hoverinfo="skip", showlegend=False,
-            ))
-            diagram.update_layout(
-                title=t("circuit_diagram"), height=320, dragmode=False,
-                margin=dict(l=15, r=15, t=50, b=15),
-                xaxis=dict(visible=False, fixedrange=True),
-                yaxis=dict(visible=False, scaleanchor="x", scaleratio=1, fixedrange=True),
-            )
-            st.plotly_chart(diagram, width="stretch", config={"displayModeBar": False})
-            st.caption(f"[{t('circuit_outline_source')}]({details['outline_source']}) · "
-                       "[OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · "
-                       f"[{details['outline_license']}]({details['outline_license_url']})")
-        else:
-            st.info(t("circuit_diagram_unavailable"))
+    render_circuit_outline(circuit_info.circuit_name, key="history_circuit_outline")
     st.divider()
 
     if cd.empty:
@@ -2565,11 +2620,12 @@ elif viz == "🏟 Circuits":
 
     # --- Race winners history ---
     st.subheader(t("race_winners_by_year"))
-    winners = cd[cd["position"] == 1][["season_year", "rider", "constructor", "team_name"]].copy()
+    winners = cd[cd["position"] == 1][["season_year", "category", "rider", "constructor", "team_name"]].copy()
+    winners["category"] = winners["category"].map(canonical_category)
     winners["Year"] = winners["season_year"].astype(int)
     winners = winners.sort_values("Year")
-    winners_display = winners[["Year", "rider", "team_name", "constructor"]].copy()
-    winners_display.columns = ["Year", "Winner", "Team", "Constructor"]
+    winners_display = winners[["Year", "category", "rider", "team_name", "constructor"]].copy()
+    winners_display.columns = ["Year", t("category"), "Winner", "Team", "Constructor"]
     st.dataframe(winners_display, width="stretch", hide_index=True)
 
     st.divider()
@@ -3572,7 +3628,7 @@ elif viz == "📈 Cross-Year":
 
         official = load_official_standings(bump_yr, selected_category)
         if final_points_need_verification(official):
-            show_official_standings(official)
+            show_official_standings(official, bump_yr)
             st.stop()
         bump = load_championship(bump_yr, selected_category).rename(columns={"race_pts": "pts"})
 
@@ -3619,10 +3675,11 @@ elif viz == "📈 Cross-Year":
         final.columns = ["Rider", "Points"]
         final.insert(0, "Pos", range(1, len(final) + 1))
         if not official.empty:
-            show_official_standings(official)
+            show_official_standings(official, bump_yr)
         else:
             st.caption(t("home_championship_method"))
-            st.dataframe(final.head(n_show), width="stretch", hide_index=True)
+            st.dataframe(with_season_category(final.head(n_show).assign(Year=bump_yr), "Year", selected_category),
+                         width="stretch", hide_index=True)
 
     # --- Championship Concentration: % of max possible points ---
     elif cross == t("cross_championship_concentration"):
@@ -3652,7 +3709,7 @@ elif viz == "📈 Cross-Year":
             official = load_official_standings(int(yr), selected_category)
             if final_points_need_verification(official):
                 st.caption(f"{t('season')} {int(yr)}")
-                show_official_standings(official)
+                show_official_standings(official, int(yr))
                 continue
             if official.empty or not official["is_final"].all():
                 continue
@@ -3690,7 +3747,7 @@ elif viz == "📈 Cross-Year":
                           yaxis=dict(range=[0, max_val * 1.15]))
         st.plotly_chart(fig, width="stretch")
 
-        st.dataframe(df, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(df, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Top Riders Evolution ---
     elif cross == t("cross_top_riders"):
@@ -3745,7 +3802,8 @@ elif viz == "📈 Cross-Year":
 
         # Summary table
         st.subheader(t("career_totals"))
-        career = rider_yr[rider_yr["rider"].isin(career_wins)].groupby("rider").agg(
+        rider_yr = with_season_category(rider_yr, "season_year", selected_category)
+        career = rider_yr[rider_yr["rider"].isin(career_wins)].groupby(["rider", t("category")]).agg(
             Seasons=("season_year", "nunique"), Races=("races", "sum"),
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
             Points=("total_pts", complete_points), Max_Pts=("max_pts", complete_points),
@@ -3753,7 +3811,7 @@ elif viz == "📈 Cross-Year":
         career["Pts %"] = points_efficiency(career["Points"], career["Max_Pts"])
         career = career.sort_values("Wins", ascending=False)
         career = career.drop("Max_Pts", axis=1)
-        career.columns = ["Rider", "Seasons", "Races", "Wins", "Podiums", "Points", "Pts %"]
+        career.columns = ["Rider", t("category"), "Seasons", "Races", "Wins", "Podiums", "Points", "Pts %"]
         st.dataframe(career, width="stretch", hide_index=True)
 
     # --- Team Evolution ---
@@ -3807,7 +3865,8 @@ elif viz == "📈 Cross-Year":
 
         # Team standings table per year
         st.subheader(t("alltime_team_rankings"))
-        team_career = teams.groupby("Team").agg(
+        teams = with_season_category(teams, "season_year", selected_category)
+        team_career = teams.groupby(["Team", t("category")]).agg(
             Seasons=("season_year", "nunique"), Points=("total_pts", "sum"),
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
         ).reset_index().sort_values("Points", ascending=False)
@@ -4111,8 +4170,9 @@ elif viz == "📈 Cross-Year":
 
         # Career pole table
         st.subheader(t("alltime_poles"))
-        all_poles = poles.groupby("rider")["poles"].sum().sort_values(ascending=False).reset_index()
-        all_poles.columns = ["Rider", "Poles"]
+        poles = with_season_category(poles, "season_year", selected_category)
+        all_poles = poles.groupby(["rider", t("category")])["poles"].sum().sort_values(ascending=False).reset_index()
+        all_poles.columns = ["Rider", t("category"), "Poles"]
         st.dataframe(all_poles.head(15), width="stretch", hide_index=True)
 
     # --- Race Competitiveness ---
@@ -4169,7 +4229,7 @@ elif viz == "📈 Cross-Year":
         fig2.update_layout(height=400, hovermode="x unified")
         st.plotly_chart(fig2, width="stretch")
 
-        st.dataframe(cdf, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(cdf, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Season Dominance Index ---
     elif cross == t("cross_season_dominance"):
@@ -4198,7 +4258,7 @@ elif viz == "📈 Cross-Year":
             official = load_official_standings(int(yr), selected_category)
             if final_points_need_verification(official):
                 st.caption(f"{t('season')} {int(yr)}")
-                show_official_standings(official)
+                show_official_standings(official, int(yr))
                 continue
             if not official.empty and official["is_final"].all():
                 top2 = official.head(2).rename(columns={"points": "pts"}).merge(
@@ -4246,7 +4306,7 @@ elif viz == "📈 Cross-Year":
                            barmode="group", yaxis_title="%")
         st.plotly_chart(fig2, width="stretch")
 
-        st.dataframe(dom, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(dom, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Nationality Trends ---
     elif cross == t("cross_nationality_trends"):
@@ -4333,6 +4393,11 @@ elif viz == "📈 Cross-Year":
         sc = st.multiselect(t("circuits_multiselect"), circuits, default=circuits[:5],
                             format_func=circuit_names.get, key="pc")
         if sc:
+            for circuit in sc:
+                details = circuit_details(circuit_names[circuit])
+                if details is not None and details.get("outline"):
+                    with st.expander(circuit_names[circuit], expanded=len(sc) == 1):
+                        render_circuit_outline(circuit_names[circuit], key=f"pace_circuit_outline_{circuit}")
             selected_pace = pace[pace["circuit"].isin(sc)].copy()
             selected_pace["circuit"] = selected_pace["circuit"].map(circuit_names)
             fig = px.scatter(selected_pace, x="season_year", y="sec",

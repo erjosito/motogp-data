@@ -7,7 +7,7 @@ import sqlite3
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 import numpy as np
@@ -41,6 +41,7 @@ def sample_query(sql, conn=None, params=None):
             dict(circuit_name="Circuito de Jerez - Ángel Nieto" if params == ["jerez"] else "Montjuïc",
                  short_name="SPA", circuit_place="Sample City",
                  country_name="Spain", season_year=year, rider=f"Sample Rider {position}",
+                 category="MotoGP",
                  constructor="Sample Bike", team_name="Sample Team",
                  position=position, points=26 - position, best_lap_time=None, top_speed=None)
             for year in [2025, 2026] for position in [1, 2, 3]
@@ -149,7 +150,7 @@ def sample_query(sql, conn=None, params=None):
     if "AS Constructor, COUNT(*) AS Wins" in sql:
         return pd.DataFrame({"Constructor": ["Sample Bike"], "Wins": [3]})
     if "SELECT country_name AS Country" in sql:
-        return pd.DataFrame({"Country": ["Sample Country"], "Races": [3]})
+        return pd.DataFrame({"Country": ["Sample Country"], "Year": [2026], "Races": [3]})
     if "COUNT(*) AS Count FROM sessions" in sql:
         return pd.DataFrame({"Type": ["RAC"], "Label": ["Race"], "Count": [3]})
     if "AS Sectors FROM events" in sql:
@@ -953,11 +954,168 @@ class DashboardTests(unittest.TestCase):
         app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
         self.assertFalse(app.exception)
         comparison = app.dataframe[0].value
-        self.assertEqual(set(comparison["Category"]), {"MotoGP / 500cc", "Moto2 / 250cc"})
+        self.assertEqual(set(comparison["Category"]), {"MotoGP", "Moto2"})
         app.selectbox(key="sb_category").set_value("intermediate").run()
         self.assertEqual(app.multiselect(key="scope_categories").value, ["premier", "intermediate"])
         app.radio(key="home_view").set_value("home_championship").run()
         self.assertEqual(app.selectbox(key="sb_category").value, "premier")
+
+    def test_comparison_tables_use_season_classes_instead_of_lineage_labels(self):
+        years = [2001, 2002, 2009, 2010, 2011, 2012]
+
+        def coverage_query(sql, conn=None, params=None):
+            if "COUNT(DISTINCT CASE WHEN s.session_type" in sql:
+                return pd.DataFrame({"Year": years, "Sessions": [1] * 6, "Races": [1] * 6})
+            if "SELECT country_name AS Country" in sql:
+                return pd.DataFrame({"Country": ["Sample Country"] * 6, "Year": years, "Races": [1] * 6})
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = coverage_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.multiselect(key="scope_categories").set_value(["premier", "intermediate", "lightweight"]).run()
+        expected = {
+            2001: {"500cc", "250cc", "125cc"}, 2002: {"MotoGP", "250cc", "125cc"},
+            2009: {"MotoGP", "250cc", "125cc"}, 2010: {"MotoGP", "Moto2", "125cc"},
+            2011: {"MotoGP", "Moto2", "125cc"}, 2012: {"MotoGP", "Moto2", "Moto3"},
+        }
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            column = get_translator(language)("category")
+            comparison = app.dataframe[0].value
+            for year, categories in expected.items():
+                self.assertEqual(set(comparison.loc[
+                    comparison[get_translator(language)("year")].eq(str(year)), column]), categories)
+            country = next(table.value for table in app.dataframe if "Country" in table.value)
+            self.assertEqual(dict(zip(country[column], country["Races"])), {"MotoGP": 5, "500cc": 1})
+            coverage = next(table.value for table in app.dataframe if "Sector Coverage %" in table.value)
+            self.assertEqual(set(coverage[column]), {"MotoGP"})
+            self.assertTrue(all("/" not in value for table in app.dataframe if column in table.value
+                                for value in table.value[column]))
+
+    def test_circuit_winner_table_exposes_actual_class_and_preserves_detail_scope(self):
+        def circuit_query(sql, conn=None, params=None):
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                self.assertIn("s.category", sql)
+                if category_sql("intermediate") in sql:
+                    classes = [(2009, "250cc"), (2010, " Moto2™ ")]
+                else:
+                    classes = [(2001, "500cc"), (2002, "MotoGP™")]
+                return pd.DataFrame([dict(
+                    circuit_name="Jerez", short_name="SPA", circuit_place="Jerez", country_name="Spain",
+                    season_year=year, category=category, rider=f"Winner {year}", constructor="Bike",
+                    team_name="Team", position=1, points=25, best_lap_time=None, top_speed=None,
+                ) for year, category in classes])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = circuit_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
+        for family, expected in [("premier", {2001: "500cc", 2002: "MotoGP"}),
+                                 ("intermediate", {2009: "250cc", 2010: "Moto2"})]:
+            app.selectbox(key="sb_category").set_value(family).run()
+            for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+                app.selectbox(key="language").select(label).run()
+                self.assertFalse(app.exception)
+                column = get_translator(language)("category")
+                winners = next(table.value for table in app.dataframe if "Winner" in table.value)
+                self.assertEqual(dict(zip(winners["Year"], winners[column])), expected)
+                self.assertEqual(winners["Winner"].tolist(), [f"Winner {year}" for year in expected])
+                self.assertEqual(next(metric.value for metric in app.metric
+                                      if metric.label == get_translator(language)("races_in_db")), "2")
+
+    def test_official_tables_in_comparison_views_preserve_source_class_labels(self):
+        from category_scope import canonical_category
+
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        render = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "show_official_standings")
+        for language in ("en", "es", "it"):
+            translator = get_translator(language)
+            display = Mock()
+            namespace = {"st": display, "t": translator, "canonical_category": canonical_category,
+                         "comparison_categories": ["premier", "intermediate"],
+                         "final_points_need_verification": lambda rows: False}
+            exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+            for year, source, expected in [(2001, "500cc", "500cc"), (2002, " MotoGP™ ", "MotoGP"),
+                                           (2009, "250cc", "250cc"), (2010, "Moto2", "Moto2")]:
+                with self.subTest(language=language, year=year):
+                    standings = pd.DataFrame([dict(
+                        position=1, rider="Winner", points=90, constructor="Bike",
+                        category=source, is_final=True, source_url=None,
+                    )])
+                    namespace["show_official_standings"](standings, year, lifecycle_status="unknown")
+                    table = display.dataframe.call_args.args[0]
+                    self.assertEqual(table[translator("category")].tolist(), [expected])
+                    self.assertEqual(table[translator("points")].tolist(), [90])
+                    self.assertEqual(standings["category"].tolist(), [source])
+
+    def test_cross_year_tables_label_seasons_and_split_career_class_totals(self):
+        chart = "cross_top_riders"
+
+        def history_query(sql, conn=None, params=None):
+            if "SELECT cs.position" in sql:
+                if chart == "cross_bump_chart":
+                    return pd.DataFrame()
+                return pd.DataFrame([dict(
+                    position=rank, rider=f"Rider {rank}", points=200 - rank * 25,
+                    constructor="Bike", is_final=True, source_url=None,
+                ) for rank in (1, 2, 3)])
+            if "COUNT(*) AS poles" in sql:
+                return pd.DataFrame([dict(season_year=2013, rider="Rider 1", constructor="Bike", poles=2)])
+            if "AS Team" in sql:
+                return pd.DataFrame([dict(season_year=year, Team="Team", total_pts=100, wins=2,
+                                         podiums=3, riders=2) for year in (2001, 2002)])
+            if "c.position, c.gap_first" in sql:
+                return pd.DataFrame([dict(season_year=year, short_name="SPA", rider=f"Rider {rank}",
+                                         position=rank, gap_first="" if rank == 1 else f"+{rank}.000")
+                                     for year in (2001, 2002) for rank in range(1, 6)])
+            if "SELECT e.season_year, r.full_name AS rider" in sql:
+                return pd.DataFrame([dict(
+                    season_year=year, rider=f"Rider {rank}", pts=200 - rank * 25,
+                    race_pts=200 - rank * 25, total_pts=200 - rank * 25,
+                    races=10, sprints=0, wins=4 - rank, podiums=8 - rank,
+                ) for year in (2001, 2002) for rank in (1, 2, 3)])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = history_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
+        translator = get_translator("en")
+
+        def choose_chart(label, *args, **kwargs):
+            return translator(chart) if label == translator("chart_label") else native_selectbox(label, *args, **kwargs)
+
+        cases = [
+            ("cross_top_riders", "Wins", {"500cc", "MotoGP"}),
+            ("cross_team_evolution", "Wins", {"500cc", "MotoGP"}),
+            ("cross_pole_stats", "Poles", {"MotoGP"}),
+            ("cross_race_competitiveness", "Different Winners", {"500cc", "MotoGP"}),
+            ("cross_championship_concentration", "Champion", {"500cc", "MotoGP"}),
+            ("cross_season_dominance", "Margin", {"500cc", "MotoGP"}),
+            ("cross_bump_chart", "Pos", {"MotoGP"}),
+        ]
+        with patch("streamlit.selectbox", side_effect=choose_chart):
+            app.run()
+            app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
+            for chart, identifying_column, expected in cases:
+                with self.subTest(chart=chart):
+                    st.cache_data.clear()
+                    app.run()
+                    self.assertFalse(app.exception)
+                    table = next(table.value for table in app.dataframe if identifying_column in table.value)
+                    self.assertEqual(set(table["Category"]), expected)
+                    if chart == "cross_top_riders":
+                        first = table[table["Rider"].eq("Rider 1")]
+                        self.assertEqual(first["Wins"].tolist(), [3, 3])
+                        self.assertEqual(first["Seasons"].tolist(), [1, 1])
+                    if chart == "cross_team_evolution":
+                        self.assertEqual(table["Wins"].tolist(), [2, 2])
+                        self.assertEqual(table["Points"].tolist(), [100, 100])
 
     def test_circuit_details_match_names_not_reused_grand_prix_codes(self):
         record = {"id": "jerez", "name": "Circuito de Jerez - Ángel Nieto"}
@@ -997,6 +1155,99 @@ class DashboardTests(unittest.TestCase):
                     metres += 2 * 6371008.8 * math.asin(math.sqrt(min(1, a)))
                 self.assertLess(abs(metres / (record["length_km"] * 1000) - 1), 0.03)
 
+    def test_race_pages_show_matching_outline_with_credits_and_no_cross_event_leak(self):
+        def race_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[rows["event_id"].eq("por"), "circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows.loc[rows["event_id"].eq("qat"), "circuit_name"] = "Le Mans"
+            return rows
+
+        self.read_sql.side_effect = race_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            translator = get_translator(language)
+            diagrams = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 1)
+            self.assertEqual(diagrams[0]["layout"]["yaxis"]["scaleanchor"], "x")
+            expected_x, expected_y = projected_outline(circuit_details("Circuito de Jerez - Ángel Nieto")["outline"])
+            self.assertEqual(diagrams[0]["data"][0]["x"], list(expected_x))
+            self.assertEqual(diagrams[0]["data"][0]["y"], list(expected_y))
+            captions = " ".join(caption.value for caption in app.caption)
+            self.assertIn(translator("circuit_layout_help"), captions)
+            self.assertIn("OpenStreetMap contributors", captions)
+            self.assertIn(circuit_details("Circuito de Jerez - Ángel Nieto")["outline_license_url"], captions)
+        app.radio(key="view_nav_race").set_value("viz_laptimes").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        app.radio(key="view_nav_race").set_value("viz_speed").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        app.selectbox(key="sb_sess").set_value("All").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_sess").value, "All")
+        self.assertEqual(sum(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")), 1)
+        app.selectbox(key="sb_gp").set_value(None).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")))
+        app.radio(key="view_nav_race").set_value("viz_laptimes").run()
+        app.selectbox(key="sb_gp").set_value("qat").run()
+        diagram = json.loads(app.get("plotly_chart")[0].proto.spec)
+        self.assertEqual(diagram["data"][0]["x"], list(projected_outline(circuit_details("Le Mans")["outline"])[0]))
+        app.selectbox(key="sb_gp").set_value("val").run()
+        self.assertFalse(app.exception)
+        self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [info.value for info in app.info])
+        self.assertNotIn(get_translator("it")("circuit_layout_help"), [caption.value for caption in app.caption])
+        self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")))
+
+    def test_circuit_pace_pages_show_outlines_for_selected_circuits(self):
+        def pace_query(sql, conn=None, params=None):
+            if "s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time" in sql:
+                return pd.DataFrame([dict(
+                    season_year=2026, date_end="2026-11-22", circuit_name=name, circuit_place=name,
+                    session_id=str(index), rider="Winner", best_lap_time="1:40.000", lap_time=None,
+                ) for index, name in enumerate(["Le Mans", "TT Circuit Assen"])])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = pace_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
+        translator = get_translator("en")
+        with patch("streamlit.selectbox", side_effect=lambda label, *args, **kwargs:
+                   translator("cross_circuit_pace") if label == translator("chart_label")
+                   else native_selectbox(label, *args, **kwargs)):
+            app.run()
+            self.assertFalse(app.exception)
+            diagrams = [chart for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 2)
+            app.multiselect(key="pc").set_value(["assen"]).run()
+            self.assertFalse(app.exception)
+            diagrams = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 1)
+            self.assertEqual(diagrams[0]["data"][0]["x"],
+                             list(projected_outline(circuit_details("TT Circuit Assen")["outline"])[0]))
+            with patch("circuit_catalog.catalog", return_value={}):
+                app.run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.expander)
+                self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                                     == translator("circuit_diagram") for chart in app.get("plotly_chart")))
+                self.assertNotIn(translator("circuit_diagram_unavailable"), [info.value for info in app.info])
+
     def test_circuit_page_shows_sourced_facts_and_independent_fallbacks(self):
         record = dict(
             id="jerez", name="Circuito de Jerez - Ángel Nieto", aliases=[],
@@ -1035,15 +1286,17 @@ class DashboardTests(unittest.TestCase):
             unknown = circuit_key("Montjuïc", "Barcelona")
             app.selectbox(key="circuit_selection").set_value(unknown).run()
             self.assertFalse(app.exception)
-            self.assertIn(get_translator("it")("circuit_facts_unavailable"), [item.value for item in app.info])
-            self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_facts_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_layout_help"), [item.value for item in app.caption])
             app.selectbox(key="circuit_selection").set_value("jerez").run()
             record.pop("attendance_record")
             record.pop("outline")
             app.run()
             self.assertFalse(app.exception)
-            self.assertEqual(app.metric[2].value, get_translator("it")("circuit_not_available"))
-            self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_record_attendance"), [item.label for item in app.metric])
+            self.assertNotIn(get_translator("it")("circuit_attendance_unavailable"), [item.value for item in app.caption])
+            self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
 
     def test_coverage_explanations_follow_their_charts_in_each_language(self):
         app = self.start_app()
@@ -1185,6 +1438,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(supplied["points"].tolist(), [9, 28, 46])
 
     def test_1970_350cc_uses_sourced_corrections_without_mutating_official_data(self):
+        from season_lifecycle import standings_digest
+
         supplied = pd.DataFrame({
             "position": [1, 2, 3], "rider": ["Agostini", "Carruthers", "Pasolini"],
             "rider_id": ["ea0101ee-6b38-4d39-a466-fa83d2e1b36f",
@@ -1192,6 +1447,15 @@ class DashboardTests(unittest.TestCase):
             "points": [9, 28, 46], "constructor": ["Bike"] * 3,
             "is_final": [True] * 3, "source_url": [None] * 3,
         })
+        supplied["category"] = "350cc"
+        supplied["constructor_id"] = None
+        supplied["constructor_name"] = supplied["constructor"]
+        supplied["source_url"] = "https://resources.motogp.com/1970/350cc/standings"
+        supplied["source_json"] = [json.dumps({"position": position, "points": points})
+                                  for position, points in zip(supplied["position"], supplied["points"])]
+        fields = ["rider_id", "position", "points", "constructor_id", "constructor_name",
+                  "source_url", "source_json"]
+        digest = standings_digest(list(supplied[fields].itertuples(index=False, name=None)))
 
         def historical_query(sql, conn=None, params=None):
             if "SELECT DISTINCT season_year" in sql:
@@ -1201,9 +1465,14 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
 
         self.read_sql.side_effect = historical_query
-        app = self.start_app()
-        app.selectbox(key="sb_category").set_value("350cc").run()
+        with patch("season_lifecycle.read_season_status", return_value={
+            "status": "official_final", "evidence": {"standings_sha256": digest},
+        }) as reader:
+            app = self.start_app()
+            app.selectbox(key="sb_category").set_value("350cc").run()
+            self.assertEqual(reader.call_args.args[1:], (1970, "350cc"))
         self.assertFalse(app.exception)
+        self.assertIn("Official final standings", [h.value for h in app.subheader])
         self.assertEqual(app.dataframe[0].value["Points"].tolist(), [90, 58, 46])
         self.assertIn("best six", " ".join(c.value for c in app.caption))
         self.assertIn("wikipedia.org", " ".join(c.value for c in app.caption))
@@ -1466,11 +1735,147 @@ class DashboardTests(unittest.TestCase):
         app.selectbox(key="sb_category").set_value("intermediate").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Points"].tolist(), [200.5, 190])
-        self.assertIn("Official current standings (not final)", [h.value for h in app.subheader])
+        self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
         self.assertEqual(app.metric[0].value, "200.5")
         app.button[0].click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Rider"].tolist(), ["Sample Rider 2", "Sample Rider 1"])
+
+    def test_standings_finality_wording_uses_explicit_status_not_legacy_flags(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        render = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "show_official_standings")
+        for language in ("en", "es", "it"):
+            translator = get_translator(language)
+            for year, legacy_final, status in [(2027, False, "official_final"),
+                                                (2027, True, "unknown"), (1969, True, "unknown")]:
+                with self.subTest(language=language, year=year, status=status):
+                    display = Mock()
+                    namespace = {"st": display, "t": translator,
+                                 "final_points_need_verification": lambda rows: False,
+                                 "comparison_categories": None}
+                    exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+                    standings = pd.DataFrame([dict(
+                        position=1, rider="Rider", points=90, constructor="Bike",
+                        is_final=legacy_final, source_url="https://example.test/standings",
+                    )])
+                    namespace["show_official_standings"](standings, year, lifecycle_status=status)
+                    expected = "official_final_standings" if status == "official_final" else "official_unconfirmed_standings"
+                    display.subheader.assert_called_once_with(translator(expected))
+                    method = "season_finality_confirmed" if status == "official_final" else "season_finality_unknown"
+                    self.assertIn(translator(method), [call.args[0] for call in display.caption.call_args_list])
+                    self.assertEqual(display.dataframe.call_args.args[0][translator("points")].tolist(), [90])
+
+    def test_lifecycle_binds_confirmation_to_exact_displayed_source_snapshot(self):
+        from season_lifecycle import standings_digest
+
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "official_standings_lifecycle")
+        connection = object()
+        display = Mock()
+        namespace = {"st": display, "t": get_translator("en"), "pd": pd,
+                     "pyodbc": __import__("pyodbc"), "get_conn": lambda: connection}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        check = namespace["official_standings_lifecycle"]
+        fields = ["rider_id", "position", "points", "constructor_id", "constructor_name",
+                  "source_url", "source_json"]
+        rows = pd.DataFrame([dict(
+            rider_id="f55b433d-38b8-4d1d-bb3a-a709c82a0260", position=1, points=90,
+            constructor_id=None, constructor_name="Bike", source_url="https://example.test/standings",
+            source_json='{"position": 1, "points": 90}', category="MotoGP™", is_final=False,
+        )])
+        confirmation = {"status": "official_final", "evidence": {
+            "standings_sha256": standings_digest(list(rows[fields].itertuples(index=False, name=None))),
+        }}
+        with patch("season_lifecycle.read_season_status", return_value=confirmation) as reader:
+            self.assertEqual(check(rows, 2027), "official_final")
+            reader.assert_called_once_with(connection, 2027, "MotoGP™")
+            changed = rows.copy()
+            changed["points"] = 91
+            self.assertEqual(check(changed, 2027), "unknown")
+            mixed = pd.concat([rows, rows.assign(category="MotoGP")], ignore_index=True)
+            reader.reset_mock()
+            for incomplete in (mixed, rows.drop(columns="source_json"), rows.assign(source_json=None),
+                               rows.assign(category=None)):
+                self.assertEqual(check(incomplete, 2027), "unknown")
+            reader.assert_not_called()
+        with patch("season_lifecycle.read_season_status", return_value={"status": "unknown"}):
+            self.assertEqual(check(rows.assign(is_final=True), 2027), "unknown")
+        with patch("season_lifecycle.read_season_status",
+                   side_effect=namespace["pyodbc"].Error("Permission denied")):
+            self.assertIsNone(check(rows, 2027))
+            display.stop.assert_called_once()
+            self.assertIn("Permission denied", display.error.call_args.args[0])
+
+    def test_lifecycle_labels_follow_confirmation_without_changing_archive_coverage(self):
+        from datetime import datetime
+        import season_lifecycle as lifecycle
+        from test_import_standings import fixture
+        from test_season_lifecycle import standing_rows
+
+        data = fixture(2026)
+        current_rows = standing_rows(data)
+        supplied = pd.DataFrame([dict(
+            rider_id=row[0], position=row[1], points=float(row[2]), constructor_id=row[3],
+            constructor_name=row[4], source_url=row[5], source_json=row[6],
+            constructor=row[4], rider="Marc Marquez", category=data["category"], is_final=False,
+        ) for row in current_rows])
+
+        def confirmation():
+            return (lifecycle.standings_digest(current_rows), "standings",
+                    lifecycle.snapshot_digest(data, "standings"), None,
+                    "https://www.motogp.com/evidence", "a" * 64, "2026 MotoGP final",
+                    datetime(2026, 12, 1), None)
+
+        def official_query(sql, conn=None, params=None):
+            if "SELECT cs.position" in sql:
+                return supplied.copy()
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = official_query
+        st.cache_resource.clear()
+        self.addCleanup(st.cache_resource.clear)
+        connection = self.connection.return_value
+        connection.execute.return_value.fetchone.return_value = confirmation()
+        with patch.object(lifecycle, "_installed", return_value=False) as installed, \
+                patch.object(lifecycle, "_import_payload",
+                             side_effect=lambda conn, year, category, kind, lock=False:
+                             data if kind == "standings" else None), \
+                patch.object(lifecycle, "_standing_rows", return_value=current_rows):
+            app = self.start_app()
+            self.assertFalse(app.exception)
+            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            before = app.dataframe[0].value.copy()
+            installed.return_value = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Official final standings", [h.value for h in app.subheader])
+            pd.testing.assert_frame_equal(before, app.dataframe[0].value)
+            self.assertIn("complete race or timing archives", " ".join(c.value for c in app.caption))
+
+            data["standings"]["classification"][0]["points"] += 1
+            current_rows[:] = standing_rows(data)
+            supplied.loc[0, "points"] = float(current_rows[0][2])
+            supplied.loc[0, "source_json"] = current_rows[0][6]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            connection.execute.return_value.fetchone.return_value = confirmation()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            pd.testing.assert_frame_equal(before, app.dataframe[0].value)
+
+            st.cache_data.clear()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Official final standings", [h.value for h in app.subheader])
+            self.assertEqual(app.dataframe[0].value["Points"].tolist(), [335])
+            connection.execute.return_value.fetchone.return_value = (*confirmation()[:8], datetime(2026, 12, 2))
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
 
     def test_standings_only_historical_category_and_missing_final_do_not_infer_points(self):
         def historical_query(sql, conn=None, params=None):
