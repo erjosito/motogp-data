@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from classic_team_evidence import team_contributors
+from classic_team_evidence import team_contributors, team_progression_contributors
 
 
 class TeamEvidenceTests(unittest.TestCase):
@@ -125,6 +125,69 @@ class TeamEvidenceTests(unittest.TestCase):
                 team_contributors(rows, parents, team_bucket_id="b1")
         with self.assertRaises(TypeError):
             team_contributors([], self.parents, team_bucket_id="b1")
+
+
+class TeamProgressionEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.groups = pd.DataFrame([
+            ("g1", 2026, "QAT", "2026-11-08", "Factory", 37, 2),
+            ("g2", 2026, "QAT", "2026-11-09", "Factory", 5, 1),
+            ("g3", 2026, "POR", "2026-11-22", "Factory", 10, 1),
+        ], columns=["team_progression_group_id", "season_year", "short_name", "date_end",
+                    "Team", "pts", "source_count"])
+        self.rows = pd.DataFrame([
+            ("g1", "q-race", "a", "RAC", 25, "Factory"),
+            ("g1", "q-sprint", "b", "SPR", 12, "factory "),
+            ("g2", "q-restart", "c", "RAC", 5, "FACTORY"),
+            ("g3", "por-race", "a", "RAC", 10, "Factory"),
+        ], columns=["team_progression_group_id", "session_id", "rider_id",
+                    "session_type", "points", "team_name"]).assign(
+            event_id="e", season_year=2026, category="MotoGP")
+        self.point = pd.DataFrame([dict(short_name="POR", Team="Factory", cum=52)])
+
+    def test_prefix_preserves_separate_sql_dates_and_all_classification_identities(self):
+        before, groups_before = self.rows.copy(deep=True), self.groups.copy(deep=True)
+        result = team_progression_contributors(
+            self.rows, self.groups, self.point, event_order=["QAT", "USA", "POR"])
+        self.assertEqual(result["cumulative_points"], 52)
+        self.assertEqual(result["rider_ids"], ["a", "b", "c"])
+        assert_frame_equal(result["records"], self.rows)
+        assert_frame_equal(result["source_groups"], self.groups)
+        assert_frame_equal(self.rows, before)
+        assert_frame_equal(self.groups, groups_before)
+        first = self.point.assign(short_name="QAT", cum=42)
+        result = team_progression_contributors(
+            self.rows.iloc[:3], self.groups.iloc[:2], first, event_order=["QAT", "USA", "POR"])
+        self.assertEqual(result["cumulative_points"], 42)
+
+    def test_partial_and_wrong_parent_prefixes_are_rejected(self):
+        for rows, groups, point, message in (
+            (self.rows.iloc[1:], self.groups, self.point, "COUNT"),
+            (self.rows.iloc[2:], self.groups.iloc[1:], self.point, "cumulative"),
+            (self.rows, self.groups.assign(Team="FACTORY"), self.point, "prefix"),
+            (self.rows, self.groups, self.point.assign(short_name="QAT"), "prefix"),
+            (self.rows, self.groups, self.point.assign(cum=53), "cumulative"),
+            (self.rows.assign(team_progression_group_id="unknown"), self.groups, self.point, "memberships"),
+            (pd.concat([self.rows, self.rows.iloc[[0]]]), self.groups, self.point, "duplicate"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                team_progression_contributors(rows, groups, point, event_order=["QAT", "POR"])
+
+    def test_positive_points_and_same_year_session_scope_are_required(self):
+        for value in (0, -1, np.nan, np.inf, True):
+            rows = self.rows.astype({"points": object})
+            rows.loc[0, "points"] = value
+            with self.subTest(points=value), self.assertRaisesRegex(ValueError, "finite positive"):
+                team_progression_contributors(rows, self.groups, self.point, event_order=["QAT", "POR"])
+        for column, value, message in (
+            ("session_type", "Q", "RAC/SPR"), ("season_year", 2025, "selected season"),
+            ("rider_id", None, "identities"), ("session_id", "", "identities"),
+        ):
+            rows = self.rows.copy()
+            rows.loc[0, column] = value
+            with self.subTest(column=column), self.assertRaisesRegex(ValueError, message):
+                team_progression_contributors(
+                    rows, self.groups, self.point, event_order=["QAT", "POR"])
 
 
 if __name__ == "__main__":

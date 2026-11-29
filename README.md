@@ -540,6 +540,14 @@ remain separately name-grouped across nationalities, using the parent's
 Both classification and title inputs use bounded pages; ranking, group, source
 mode, page and exact record survive classification/circuit/championship return.
 
+Team progression cumulative markers and a keyboard selector expose complete
+positive-point RAC/SPR GP prefixes for the exact displayed team. SQL GP/date/team
+memberships are validated before the existing chart's same-label GP merge and
+cumulative calculation, preserving original ordering, raw aliases and separate
+RAC/SPR/restarted identities. These are rider-classification points, not official
+team allocation. Bounded group/raw tables and exact-record actions preserve
+the selected team/GP prefix, source page and row on report return.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

@@ -29,7 +29,7 @@ from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import reliability_contributors
 from classic_constructor_evidence import constructor_contributors
-from classic_team_evidence import team_contributors
+from classic_team_evidence import team_contributors, team_progression_contributors
 from classic_championship_evidence import championship_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
 from classic_cross_rider_evidence import (
@@ -175,6 +175,8 @@ DEPENDENT_WIDGETS = (
     "profile_season_source_metric",
     "tc_tab", "constructor_source_group", "constructor_source_rider",
     "team_source_group", "team_source_rider", "team_source_destination", "team_source_destination_page",
+    "team_progression_source_point", "team_progression_source_destination", "team_progression_source_destination_page",
+    "team_progression_group_source_page",
     "championship_top_n", "championship_source_rider", "championship_source_gp",
     "championship_source_metric", "championship_source_destination", "championship_source_destination_page",
     "lap_source_destination", "lap_source_destination_page",
@@ -293,6 +295,9 @@ VIEW_FILTER_KEYS = (
     "_profile_season_chart", "_profile_season_source_scope", "_profile_season_actions_expanded",
     "_profile_season_source_destination_page_scope",
     "_team_source_scope", "_team_source_chart", "_team_source_destination_page_scope",
+    "_team_progression_source_scope", "_team_progression_source_chart",
+    "_team_progression_source_destination_page_scope", "_team_progression_source_destination_page_chart",
+    "_team_progression_source_destination_chart", "_team_progression_group_source_page_scope",
     "_championship_source_scope", "_championship_source_chart",
     "_championship_source_destination_page_scope",
     "_lap_source_destination_page_scope", "_lap_source_destination_page_chart",
@@ -741,6 +746,38 @@ def load_team_source_rows(parent_groups, year, family):
             AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
         WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR') AND c.points > 0
     """, [*bindings, year], family=family)
+
+
+def load_team_progression_source_rows(groups, year, family):
+    frames = []
+    for offset in range(0, len(groups), 400):
+        batch = groups.iloc[offset:offset + 400]
+        bindings = []
+        for _, group in batch.iterrows():
+            bindings.extend([
+                group["team_progression_group_id"], group["short_name"],
+                None if pd.isna(group["date_end"]) else str(group["date_end"]), group["Team"],
+            ])
+        values = ", ".join(["(" + ", ".join(["CAST(? AS nvarchar(max))"] * 4) + ")"] * len(batch))
+        frames.append(premier_q(f"""
+            SELECT g.team_progression_group_id, g.short_name AS sql_short_name,
+                g.date_end AS sql_date_end, g.Team AS sql_team,
+                e.event_id, e.season_year, s.category, s.session_id, s.session_type,
+                c.rider_id, r.full_name AS rider, c.points, c.position, c.status, c.source_kind,
+                s.status AS session_status, s.session_label, e.short_name, e.date_end,
+                e.circuit_name, e.circuit_place, c.team_id, t.team_name
+            FROM classifications c
+            JOIN sessions s ON c.session_id=s.session_id
+            JOIN events e ON s.event_id=e.event_id
+            LEFT JOIN riders r ON c.rider_id=r.rider_id
+            LEFT JOIN teams t ON c.team_id=t.team_id AND t.season_year=e.season_year
+            JOIN (VALUES {values}) g(team_progression_group_id, short_name, date_end, Team)
+                ON (e.short_name=g.short_name OR (e.short_name IS NULL AND g.short_name IS NULL))
+                AND (e.date_end=g.date_end OR (e.date_end IS NULL AND g.date_end IS NULL))
+                AND (t.team_name=g.Team OR (t.team_name IS NULL AND g.Team IS NULL))
+            WHERE e.season_year=? AND s.session_type IN ('RAC','SPR') AND c.points>0
+        """, [*bindings, year], family=family))
+    return pd.concat(frames, ignore_index=True)
 
 
 def load_championship_source_rows(groups, year, family, actual_class=None):
@@ -3402,7 +3439,7 @@ elif viz == "🏢 Teams & Constructors":
         st.subheader(t("team_progression"))
         team_prog = premier_q("""
             SELECT e.short_name, e.date_end, t.team_name AS Team,
-                SUM(c.points) AS pts
+                SUM(c.points) AS pts, COUNT(*) AS source_count
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -3413,20 +3450,95 @@ elif viz == "🏢 Teams & Constructors":
         """, [selected_year])
 
         if not team_prog.empty:
+            team_prog["season_year"] = selected_year
+            team_prog["team_progression_group_id"] = [
+                "team-gp:" + json.dumps([
+                    None if pd.isna(row["short_name"]) else row["short_name"],
+                    None if pd.isna(row["date_end"]) else str(row["date_end"]),
+                    None if pd.isna(row["Team"]) else row["Team"],
+                ]) for _, row in team_prog.iterrows()
+            ]
             evts = team_prog.drop_duplicates("short_name").sort_values("date_end")["short_name"].tolist()
             agg = team_prog.groupby(["short_name", "Team"])["pts"].sum().reset_index()
             agg["eo"] = agg["short_name"].map({e: i for i, e in enumerate(evts)})
             agg = agg.sort_values("eo")
             agg["cum"] = agg.groupby("Team")["pts"].cumsum()
+            agg["team_prefix_id"] = [
+                "team-prefix:" + json.dumps([row["Team"], row["short_name"]])
+                for _, row in agg.iterrows()
+            ]
             top_teams = agg.groupby("Team")["cum"].max().nlargest(8).index.tolist()
 
             fig2 = px.line(agg[agg["Team"].isin(top_teams)], x="short_name", y="cum",
                            color="Team", markers=True,
+                           custom_data=["team_prefix_id"],
                            title=t("team_pts_progression_title", year=selected_year),
                            labels={"short_name": t("grand_prix_label"), "cum": t("cumulative_points_label")},
                            category_orders={"short_name": evts})
             fig2.update_layout(height=450, xaxis_tickangle=-45)
-            st.plotly_chart(fig2, width="stretch")
+            progression_selection = st.plotly_chart(
+                fig2, width="stretch", key=f"team_progression_{selected_year}_{selected_category}",
+                on_select="rerun", selection_mode="points",
+            )
+            prefix_points = {row["team_prefix_id"]: row for _, row in agg.iterrows()}
+            progression_scope = (selected_year, selected_category, tuple(prefix_points))
+            if st.session_state.get("_team_progression_source_scope") != progression_scope:
+                st.session_state["team_progression_source_point"] = None
+                st.session_state["_team_progression_source_scope"] = progression_scope
+                st.session_state.pop("_team_progression_source_chart", None)
+            try:
+                selected = selected_chart_group(
+                    progression_selection["selection"]["points"],
+                    agg.loc[agg["Team"].isin(top_teams), "team_prefix_id"].tolist(),
+                )
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if selected is None:
+                st.session_state.pop("_team_progression_source_chart", None)
+            elif st.session_state.get("_team_progression_source_chart") != selected:
+                st.session_state["team_progression_source_point"] = selected
+                st.session_state["_team_progression_source_chart"] = selected
+            if st.session_state.get("team_progression_source_point") not in prefix_points:
+                st.session_state["team_progression_source_point"] = None
+            chosen = st.selectbox(
+                t("team_progression_source_point"), list(prefix_points), index=None,
+                key="team_progression_source_point",
+                format_func=lambda value: (
+                    f"{prefix_points[value]['Team']} · {prefix_points[value]['short_name']} · "
+                    f"{prefix_points[value]['cum']:g}"
+                ),
+            )
+            if chosen is not None:
+                point = agg[agg["team_prefix_id"].eq(chosen)]
+                prefix = agg[
+                    agg["Team"].eq(prefix_points[chosen]["Team"])
+                    & agg["eo"].le(prefix_points[chosen]["eo"])
+                ]
+                groups = team_prog[
+                    team_prog["Team"].eq(prefix_points[chosen]["Team"])
+                    & team_prog["short_name"].isin(prefix["short_name"])
+                ]
+                raw = load_team_progression_source_rows(groups, selected_year, selected_category)
+                try:
+                    evidence = team_progression_contributors(raw, groups, point, event_order=evts)
+                except (TypeError, ValueError) as error:
+                    st.error(t("navigation_error", reason=str(error)))
+                    st.stop()
+                with st.expander(t("contributing_records"), expanded=True):
+                    st.caption(t("classic_team_progression_evidence_method"))
+                    st.caption(f"{t('source_rider_id')}: {', '.join(evidence['rider_ids'])}")
+                    group_page = page_source_records(
+                        evidence["source_groups"], "team_progression_group_source",
+                        scope=(progression_scope, chosen), identity_columns=("team_progression_group_id",),
+                    )
+                    st.dataframe(group_page, hide_index=True, width="stretch")
+                    records = page_source_records(
+                        evidence["records"], "team_progression_source_destination",
+                        scope=(progression_scope, chosen),
+                    )
+                    st.dataframe(records, hide_index=True, width="stretch")
+                    render_session_actions(records, "team_progression_source_destination")
 
         # Team results table
         st.subheader(t("team_standings"))

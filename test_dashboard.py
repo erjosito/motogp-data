@@ -308,6 +308,48 @@ def sample_team_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_team_progression_query(sql, conn=None, params=None):
+    if "SELECT t.team_name AS Team, r.full_name AS Rider" in sql:
+        return pd.DataFrame([
+            ("Factory", "Alice", 42, 3), ("Factory", "Bob", 51, 51),
+            ("FACTORY", "Cara", 9, 1), (None, "Unassigned", 3, 1),
+        ], columns=["Team", "Rider", "Points", "source_count"])
+    if "SELECT e.short_name, e.date_end, t.team_name AS Team" in sql:
+        return pd.DataFrame([
+            ("EMPTY", "2026-11-01", None, 3, 1),
+            ("QAT", "2026-11-08", "Factory", 37, 2),
+            ("QAT", "2026-11-09", "Factory", 5, 1),
+            ("USA", "2026-11-15", "FACTORY", 9, 1),
+            ("POR", "2026-11-22", "Factory", 51, 51),
+        ], columns=["short_name", "date_end", "Team", "pts", "source_count"])
+    if "g.team_progression_group_id" in sql:
+        bindings = {(params[index + 1], params[index + 2], params[index + 3]): params[index]
+                    for index in range(0, len(params) - 1, 4)}
+        members = [
+            (("QAT", "2026-11-08", "Factory"), "q-race", "RAC", "a", 25, "Factory"),
+            (("QAT", "2026-11-08", "Factory"), "q-sprint", "SPR", "b", 12, "factory "),
+            (("QAT", "2026-11-09", "Factory"), "q-restart", "RAC", "c", 5, "FACTORY"),
+            (("USA", "2026-11-15", "FACTORY"), "usa-race", "RAC", "alias-only", 9, "FACTORY"),
+            *[(("POR", "2026-11-22", "Factory"), "por-race", "RAC", f"rider-{index:03d}", 1, "Factory")
+              for index in range(51)],
+        ]
+        return pd.DataFrame([
+            dict(team_progression_group_id=bindings[group], season_year=2026, category=" MotoGP™ ",
+                 event_id="por" if group[0] == "POR" else "qat-restart" if group[1] == "2026-11-09" else group[0].lower(),
+                 session_id=session, session_type=kind, rider_id=identity, rider="Alice" if identity == "a" else "Alias ",
+                 points=points, position=1, status="INSTND", source_kind="official-api",
+                 session_status="FINISHED", session_label="Race" if kind == "RAC" else "Sprint",
+                 short_name=group[0], date_end=group[1], circuit_name="Sample Circuit", circuit_place="Sample City",
+                 team_id="raw-team", team_name=raw_team)
+            for group, session, kind, identity, points, raw_team in members if group in bindings
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["rider-050", "b", "c"]
+        rows.loc[0, ["rider", "points"]] = ["Alias ", 1]
+    return rows
+
+
 def sample_constructor_query(sql, conn=None, params=None):
     if "SELECT COALESCE(c.constructor_name, t.constructor) AS Constructor, r.full_name AS Rider" in sql:
         return pd.DataFrame([
@@ -1097,6 +1139,75 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("c.rider_id=g.rider_id", sql)
         self.assertNotIn("c.points > 0", sql)
         self.assertNotIn("s.status='FINISHED'", sql)
+
+    def test_team_progression_complete_gp_prefix_preserves_dates_pages_and_exact_return(self):
+        self.read_sql.side_effect = sample_team_progression_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_teams"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        first = "team-prefix:" + json.dumps(["Factory", "QAT"])
+        last = "team-prefix:" + json.dumps(["Factory", "POR"])
+        app.selectbox(key="team_progression_source_point").set_value(first).run()
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 3)
+        self.assertEqual(records["points"].sum(), 42)
+        self.assertEqual(set(records["session_id"]), {"q-race", "q-sprint", "q-restart"})
+        groups = next(table.value for table in app.dataframe if "team_progression_group_id" in table.value
+                      and "source_count" in table.value)
+        self.assertEqual(groups["date_end"].tolist(), ["2026-11-08", "2026-11-09"])
+        app.selectbox(key="team_progression_source_point").set_value(last).run()
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 50)
+        app.number_input(key="team_progression_source_destination_page").set_value(2).run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 4)
+        record = ("por-race", "rider-050")
+        app.selectbox(key="team_progression_source_destination").set_value(record).run()
+        app.button(key="team_progression_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["rider-050"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="tc_tab").value, "teams")
+        self.assertEqual(app.selectbox(key="team_progression_source_point").value, last)
+        self.assertEqual(app.number_input(key="team_progression_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="team_progression_source_destination").value, record)
+
+    def test_team_progression_chart_prefix_keeps_manual_alias_group_and_rejects_partial_sources(self):
+        self.read_sql.side_effect = sample_team_progression_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_teams"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        first = "team-prefix:" + json.dumps(["Factory", "QAT"])
+        alias = "team-prefix:" + json.dumps(["FACTORY", "USA"])
+        native_plotly = st.plotly_chart
+
+        def select_progression(figure, *args, **kwargs):
+            native_plotly(figure, *args, **kwargs)
+            return {"selection": {"points": [{"customdata": [first]}]}} if str(kwargs.get("key", "")).startswith("team_progression_") else {"selection": {"points": []}}
+
+        with patch("streamlit.plotly_chart", side_effect=select_progression):
+            app.run()
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="team_progression_source_point").value, first)
+            app.selectbox(key="team_progression_source_point").set_value(alias).run()
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="team_progression_source_point").value, alias)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(records["rider_id"].tolist(), ["alias-only"])
+            self.assertEqual(records["points"].tolist(), [9])
+
+        def partial(sql, conn=None, params=None):
+            rows = sample_team_progression_query(sql, conn, params)
+            return rows.iloc[1:] if "g.team_progression_group_id" in sql else rows
+
+        self.read_sql.side_effect = partial
+        app.selectbox(key="team_progression_source_point").set_value(first).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.error)
+        self.assertFalse(any(button.key == "team_progression_source_destination_open" for button in app.button))
 
     def test_team_sources_preserve_sql_labels_full_membership_pages_and_exact_return(self):
         self.read_sql.side_effect = sample_team_query
