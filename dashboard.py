@@ -172,6 +172,13 @@ def season_category(family, year):
     return labels[-1] if year < transition.get(family, 0) else labels[0]
 
 
+def with_season_category(rows, year_column, family):
+    rows = rows.copy()
+    rows.insert(rows.columns.get_loc(year_column) + 1, t("category"),
+                rows[year_column].map(lambda year: season_category(family, int(year))))
+    return rows
+
+
 def remember_category():
     st.session_state["selected_category"] = st.session_state["sb_category"]
 
@@ -944,11 +951,15 @@ def show_official_standings(standings, year, correction=None, *, lifecycle_statu
     if correction:
         st.caption(t("historical_points_1970_350"))
         st.caption(f'{t("alternative_standings_sources")}: {correction["source_url"]} · {correction["corroborating_url"]}')
-    st.dataframe(standings[["position", "rider", "points", "constructor"]].rename(columns={
+    display = standings[["position", "rider", "points", "constructor"]].rename(columns={
         "position": t("position"), "rider": t("rider"),
         "points": t("points"),
         "constructor": t("constructor"),
-    }), width="stretch", hide_index=True)
+    })
+    if comparison_categories:
+        display.insert(1, t("category"), standings["category"].map(canonical_category)
+                       if "category" in standings else season_category(selected_category, int(year)))
+    st.dataframe(display, width="stretch", hide_index=True)
     for url in standings["source_url"].dropna().unique():
         st.caption(f"{t('standings_source')}: {url}")
 
@@ -1071,7 +1082,8 @@ if comparison_categories and len(comparison_categories) > 1:
             FROM sessions s JOIN events e ON e.event_id = s.event_id
             GROUP BY e.season_year ORDER BY e.season_year
         """, family=family)
-        counts["Category"] = category_label(family)
+        counts = with_season_category(counts, "Year", family)
+        counts = counts.rename(columns={t("category"): "Category"})
         comparisons.append(counts)
     counts = pd.concat(comparisons, ignore_index=True)
     st.subheader(t("category_comparison"))
@@ -1314,10 +1326,13 @@ if viz == "🏠 Home":
     with col_x:
         st.subheader(t("countries_visited"))
         countries = premier_q("""
-            SELECT country_name AS Country, COUNT(*) AS Races
+            SELECT country_name AS Country, season_year AS Year, COUNT(*) AS Races
             FROM events WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.event_id = events.event_id)
-            GROUP BY country_name ORDER BY Races DESC
+            GROUP BY country_name, season_year ORDER BY Races DESC
         """)
+        countries = with_season_category(countries, "Year", selected_category)
+        countries = countries.groupby(["Country", t("category")], dropna=False)["Races"].sum().reset_index()
+        countries = countries.sort_values("Races", ascending=False)
         st.dataframe(countries, width="stretch", hide_index=True, height=300)
 
     with col_y:
@@ -1452,6 +1467,7 @@ if viz == "🏠 Home":
         # Summary table
         display = dq[["Year", "Events", "Sessions", "Classifications", "Laps", "Sectors",
                        "Sector Coverage %", "Has PDF Data"]].copy()
+        display = with_season_category(display, "Year", selected_category)
         st.dataframe(display, width="stretch", hide_index=True)
 
     st.divider()
@@ -2499,7 +2515,7 @@ elif viz == "🏟 Circuits":
     circuit_placeholders = ", ".join("?" for _ in circuit_event_ids)
     cd = premier_q(f"""
         SELECT e.circuit_name, e.short_name, e.circuit_place, e.country_name,
-            e.season_year, r.full_name AS rider, COALESCE(c.constructor_name, t.constructor) AS constructor,
+            e.season_year, s.category, r.full_name AS rider, COALESCE(c.constructor_name, t.constructor) AS constructor,
             COALESCE(ta.canonical_name, t.team_name) AS team_name,
             c.position, c.points, c.best_lap_time, c.top_speed
         FROM classifications c
@@ -2605,11 +2621,12 @@ elif viz == "🏟 Circuits":
 
     # --- Race winners history ---
     st.subheader(t("race_winners_by_year"))
-    winners = cd[cd["position"] == 1][["season_year", "rider", "constructor", "team_name"]].copy()
+    winners = cd[cd["position"] == 1][["season_year", "category", "rider", "constructor", "team_name"]].copy()
+    winners["category"] = winners["category"].map(canonical_category)
     winners["Year"] = winners["season_year"].astype(int)
     winners = winners.sort_values("Year")
-    winners_display = winners[["Year", "rider", "team_name", "constructor"]].copy()
-    winners_display.columns = ["Year", "Winner", "Team", "Constructor"]
+    winners_display = winners[["Year", "category", "rider", "team_name", "constructor"]].copy()
+    winners_display.columns = ["Year", t("category"), "Winner", "Team", "Constructor"]
     st.dataframe(winners_display, width="stretch", hide_index=True)
 
     st.divider()
@@ -3662,7 +3679,8 @@ elif viz == "📈 Cross-Year":
             show_official_standings(official, bump_yr)
         else:
             st.caption(t("home_championship_method"))
-            st.dataframe(final.head(n_show), width="stretch", hide_index=True)
+            st.dataframe(with_season_category(final.head(n_show).assign(Year=bump_yr), "Year", selected_category),
+                         width="stretch", hide_index=True)
 
     # --- Championship Concentration: % of max possible points ---
     elif cross == t("cross_championship_concentration"):
@@ -3730,7 +3748,7 @@ elif viz == "📈 Cross-Year":
                           yaxis=dict(range=[0, max_val * 1.15]))
         st.plotly_chart(fig, width="stretch")
 
-        st.dataframe(df, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(df, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Top Riders Evolution ---
     elif cross == t("cross_top_riders"):
@@ -3785,7 +3803,8 @@ elif viz == "📈 Cross-Year":
 
         # Summary table
         st.subheader(t("career_totals"))
-        career = rider_yr[rider_yr["rider"].isin(career_wins)].groupby("rider").agg(
+        rider_yr = with_season_category(rider_yr, "season_year", selected_category)
+        career = rider_yr[rider_yr["rider"].isin(career_wins)].groupby(["rider", t("category")]).agg(
             Seasons=("season_year", "nunique"), Races=("races", "sum"),
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
             Points=("total_pts", complete_points), Max_Pts=("max_pts", complete_points),
@@ -3793,7 +3812,7 @@ elif viz == "📈 Cross-Year":
         career["Pts %"] = points_efficiency(career["Points"], career["Max_Pts"])
         career = career.sort_values("Wins", ascending=False)
         career = career.drop("Max_Pts", axis=1)
-        career.columns = ["Rider", "Seasons", "Races", "Wins", "Podiums", "Points", "Pts %"]
+        career.columns = ["Rider", t("category"), "Seasons", "Races", "Wins", "Podiums", "Points", "Pts %"]
         st.dataframe(career, width="stretch", hide_index=True)
 
     # --- Team Evolution ---
@@ -3847,7 +3866,8 @@ elif viz == "📈 Cross-Year":
 
         # Team standings table per year
         st.subheader(t("alltime_team_rankings"))
-        team_career = teams.groupby("Team").agg(
+        teams = with_season_category(teams, "season_year", selected_category)
+        team_career = teams.groupby(["Team", t("category")]).agg(
             Seasons=("season_year", "nunique"), Points=("total_pts", "sum"),
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
         ).reset_index().sort_values("Points", ascending=False)
@@ -4151,8 +4171,9 @@ elif viz == "📈 Cross-Year":
 
         # Career pole table
         st.subheader(t("alltime_poles"))
-        all_poles = poles.groupby("rider")["poles"].sum().sort_values(ascending=False).reset_index()
-        all_poles.columns = ["Rider", "Poles"]
+        poles = with_season_category(poles, "season_year", selected_category)
+        all_poles = poles.groupby(["rider", t("category")])["poles"].sum().sort_values(ascending=False).reset_index()
+        all_poles.columns = ["Rider", t("category"), "Poles"]
         st.dataframe(all_poles.head(15), width="stretch", hide_index=True)
 
     # --- Race Competitiveness ---
@@ -4209,7 +4230,7 @@ elif viz == "📈 Cross-Year":
         fig2.update_layout(height=400, hovermode="x unified")
         st.plotly_chart(fig2, width="stretch")
 
-        st.dataframe(cdf, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(cdf, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Season Dominance Index ---
     elif cross == t("cross_season_dominance"):
@@ -4286,7 +4307,7 @@ elif viz == "📈 Cross-Year":
                            barmode="group", yaxis_title="%")
         st.plotly_chart(fig2, width="stretch")
 
-        st.dataframe(dom, width="stretch", hide_index=True)
+        st.dataframe(with_season_category(dom, "Year", selected_category), width="stretch", hide_index=True)
 
     # --- Nationality Trends ---
     elif cross == t("cross_nationality_trends"):

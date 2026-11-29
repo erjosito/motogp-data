@@ -479,6 +479,15 @@ for a labeled comparison of imported race/session coverage. The detailed
 analytics underneath are for the selected **Detailed analysis category**;
 they never silently pool championships or point totals. Empty selections show
 an explicit prompt. Navigation and language changes retain each task's filters.
+Tables reachable from these multi-category views identify the actual racing
+class, including the circuit winners table and season/coverage summaries.
+Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
+**250cc** through 2009 and **Moto2** from 2010, and **125cc** through 2011 and
+**Moto3** from 2012, never combined family names. Cross-year rider/team summary
+tables and country coverage totals split records by actual class rather than
+attaching a single class label to a combined historical total. Existing
+multi-class profile, champion and constructor-era tables retain their class
+columns; the category selectors continue to use family names for navigation.
 
 **History > Circuits** matches physical circuit names and verified aliases,
 not reused GP short codes. Track facts do not change with the racing class;
