@@ -793,6 +793,28 @@ class CategoryApiTests(unittest.TestCase):
             self.assertNotIn("lifecycle", row)
             self.assertEqual(self.client.get(prefix + "/api/evidence/standings?season=1969&category=lightweight&class=500cc").status_code, 422)
 
+    def test_circuit_history_keeps_physical_identity_and_session_ids(self):
+        self.db.execute("UPDATE events SET circuit_name='Unknown Circuit', circuit_place='Town A'")
+        self.db.execute("INSERT INTO events(event_id,season_year,event_name,circuit_name,circuit_place) VALUES ('old',1969,'Old GP','Unknown Circuit','Town A')")
+        self.db.execute("INSERT INTO sessions VALUES ('old-race','old','500cc','RAC','Old race',NULL,1,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('old-race','rider',1,NULL)")
+        self.db.execute("INSERT INTO events(event_id,season_year,event_name,circuit_name,circuit_place) VALUES ('other',1968,'Other GP','Unknown Circuit','Town B')")
+        self.db.execute("INSERT INTO sessions VALUES ('other-race','other','500cc','RAC','Race',NULL,1,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position) VALUES ('other-race','rider',1)")
+        for prefix in ("", "/paddock"):
+            url = prefix + "/api/circuits/unknowncircuit%3Atowna/events?category=premier&limit=1"
+            first = self.client.get(url).json()
+            second = self.client.get(url + "&offset=1").json()
+            self.assertEqual(first["total"], 2)
+            self.assertEqual([first["events"][0]["event_id"], second["events"][0]["event_id"]], ["old", "gp"])
+            self.assertEqual(first["events"][0]["sessions"][0]["session_id"], "old-race")
+            self.assertEqual(first["events"][0]["sessions"][0]["class"], "500cc")
+            self.assertEqual(second["events"][0]["sessions"][0]["session_id"], "session-0")
+            self.assertEqual(self.client.get(url + "&class=500cc").json()["total"], 1)
+            self.assertEqual(self.client.get(url + "&season=2026").json()["total"], 1)
+            self.assertEqual(self.client.get(prefix + "/api/circuits/unknowncircuit%3Atownb/events").json()["total"], 1)
+            self.assertEqual(self.client.get(url + "&class=Moto2").status_code, 422)
+
     def test_unsupported_keys_are_rejected_before_database_access(self):
         with patch.object(preview_api, "query") as query:
             for endpoint in ["/seasons", "/events?season=2026", "/events/gp/sessions",

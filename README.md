@@ -77,6 +77,11 @@ Totals describe the filtered stored records, not certified career completeness.
 Venue totals retain their existing name grouping and include `circuits` breakdowns
 by physical circuit key; missing circuit names have a null key. Event, session
 and analysis metadata also expose circuit keys or actual classes where available.
+`GET /api/circuits/{circuit_key}/events` returns paginated event history for a
+family, optionally filtered by season and canonical class. Each event includes
+its available finished sessions and their exact IDs and class; the endpoint
+matches stored circuit name/place through the shared catalog, not event labels.
+Pagination bounds the response; matching currently scans candidate event metadata.
 
 `GET /api/evidence/classifications` provides paginated contributing rows for a
 required `season`, family `category` and `metric`. `reliability` includes race

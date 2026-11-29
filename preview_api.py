@@ -543,6 +543,54 @@ def circuit_context(name: str = Query(max_length=200)):
     }}
 
 
+@api.get("/api/circuits/{key}/events")
+def circuit_events(
+    key: str, category: str = "premier", season: int | None = Query(default=None, ge=1949, le=3000),
+    actual_class: str | None = Query(default=None, alias="class"),
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    scope = selected_class(category)
+    validate_actual_class(actual_class, category)
+    filters = [scope, "s.status = 'FINISHED'", """(EXISTS (
+        SELECT 1 FROM dbo.vw_effective_classifications c WHERE c.session_id = s.session_id
+    ) OR EXISTS (SELECT 1 FROM laps l WHERE l.session_id = s.session_id))"""]
+    params = []
+    if season is not None:
+        filters.append("e.season_year = ?")
+        params.append(season)
+    if actual_class is not None:
+        filters.append("LOWER(REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')) = ?")
+        params.append(normalize_category(actual_class))
+    condition = " AND ".join(f"({item})" for item in filters)
+    candidates = query(f"""
+        SELECT e.event_id, e.season_year AS season, e.short_name, e.event_name,
+               e.circuit_name, e.circuit_place, e.country_name, e.date_end
+        FROM events e WHERE e.circuit_name IS NOT NULL AND EXISTS (
+            SELECT 1 FROM sessions s WHERE s.event_id = e.event_id AND {condition}
+        ) ORDER BY e.season_year, e.date_end, e.event_id
+    """, tuple(params))
+    matching = [row for row in candidates if event_circuit_key(row["circuit_name"], row["circuit_place"]) == key]
+    page = matching[offset:offset + limit]
+    if page:
+        ids = [row["event_id"] for row in page]
+        sessions = query(f"""
+            SELECT s.event_id, s.session_id, s.category, s.session_type, s.session_number,
+                   s.session_label, s.session_date
+            FROM sessions s JOIN events e ON e.event_id = s.event_id
+            WHERE s.event_id IN ({','.join('?' for _ in ids)}) AND {condition}
+            ORDER BY s.session_date, s.session_number, s.session_id
+        """, tuple([*ids, *params]))
+        grouped = defaultdict(list)
+        for row in sessions:
+            row["class"] = canonical_category(row.pop("category"))
+            grouped[row["event_id"]].append(row)
+        for row in page:
+            row["circuit_key"] = key
+            row["sessions"] = grouped[row["event_id"]]
+    return {"circuit_key": key, "category": category, "total": len(matching),
+            "limit": limit, "offset": offset, "events": page}
+
+
 @api.get("/api/riders/{rider_id}")
 def rider_profile(rider_id: str):
     riders = query(f"""
