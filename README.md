@@ -55,6 +55,12 @@ Available session links remain exact, including restarted race parts. Modern
 reference layouts are not reconstructions of historical courses. Circuit
 pagination and nested source-return chains are preserved locally.
 
+Circuit links retain the exact physical key, year, category, actual class and
+language, not an originating event/session. Classic circuit links additionally
+omit rider-selection/highlight context, which its circuit-report contract does
+not accept. Exact results/lap/sector links retain their session and circuit
+membership context.
+
 The Data analysis shortcut opens the matching Classic report using the shared
 view/season/category/actual-class/rider/event/session/circuit/selection/language
 context. Paddock timing controls are not presented as equivalent to Classic's

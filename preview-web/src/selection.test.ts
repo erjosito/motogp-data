@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { appPath } from './paths'
-import { categories, categoryPath, navigationPath, profilePath, seasonCategory, selectedCategory, selectedSeason, selectedView, selectionParams } from './selection'
+import { categories, categoryPath, classicPath, navigationPath, profilePath, seasonCategory, selectedCategory, selectedSeason, selectedView, selectionParams } from './selection'
 
 describe('category selection', () => {
   it('uses the actual season class on each side of the three name transitions, retaining lineage filters', () => {
@@ -91,5 +91,22 @@ describe('category selection', () => {
     expect(season.get('riders')).toBe('one,two')
     expect(selectionParams(source, { category: '50cc', season: '1969' }).get('season')).toBe('1969')
     expect(selectionParams(source, { session: 'race' }).has('lap')).toBe(false)
+  })
+
+  it('emits circuit-report scope without session or rider-analysis context while retaining exact race links', () => {
+    const source = new URLSearchParams('view=laps&season=2026&category=premier&class=MotoGP&event=gp&session=fp1&rider=one&riders=one,two&highlight=one&exclude_pit=0&exclude_slow=0&lang=es&clawpilotTheme=dark')
+    const circuit = new URLSearchParams(profilePath(source, { view: 'circuits', circuit: 'exact:place' }).slice(1))
+    expect(circuit.has('event')).toBe(false)
+    expect(circuit.has('session')).toBe(false)
+    expect(circuit.get('clawpilotTheme')).toBe('dark')
+    const classic = new URL(classicPath('https://example.com/', circuit)).searchParams
+    expect(Object.fromEntries(classic)).toEqual({ view: 'circuits', season: '2026', category: 'premier',
+      class: 'MotoGP', circuit: 'exact:place', lang: 'es' })
+    const race = new URLSearchParams(profilePath(circuit, { view: 'results', event: 'gp', session: 'fp1',
+      class: 'MotoGP', circuit: 'exact:place', highlight: 'one' }).slice(1))
+    const raceClassic = new URL(classicPath('https://example.com/', race)).searchParams
+    for (const key of ['event', 'session', 'class', 'circuit', 'highlight', 'riders']) {
+      expect(raceClassic.get(key)).toBe(race.get(key))
+    }
   })
 })
