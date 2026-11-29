@@ -1203,7 +1203,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(diagram["data"][0]["x"], list(projected_outline(circuit_details("Le Mans")["outline"])[0]))
         app.selectbox(key="sb_gp").set_value("val").run()
         self.assertFalse(app.exception)
-        self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [info.value for info in app.info])
+        self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [info.value for info in app.info])
+        self.assertNotIn(get_translator("it")("circuit_layout_help"), [caption.value for caption in app.caption])
         self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
                              == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")))
 
@@ -1239,6 +1240,13 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(len(diagrams), 1)
             self.assertEqual(diagrams[0]["data"][0]["x"],
                              list(projected_outline(circuit_details("TT Circuit Assen")["outline"])[0]))
+            with patch("circuit_catalog.catalog", return_value={}):
+                app.run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.expander)
+                self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                                     == translator("circuit_diagram") for chart in app.get("plotly_chart")))
+                self.assertNotIn(translator("circuit_diagram_unavailable"), [info.value for info in app.info])
 
     def test_circuit_page_shows_sourced_facts_and_independent_fallbacks(self):
         record = dict(
@@ -1278,15 +1286,17 @@ class DashboardTests(unittest.TestCase):
             unknown = circuit_key("Montjuïc", "Barcelona")
             app.selectbox(key="circuit_selection").set_value(unknown).run()
             self.assertFalse(app.exception)
-            self.assertIn(get_translator("it")("circuit_facts_unavailable"), [item.value for item in app.info])
-            self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_facts_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_layout_help"), [item.value for item in app.caption])
             app.selectbox(key="circuit_selection").set_value("jerez").run()
             record.pop("attendance_record")
             record.pop("outline")
             app.run()
             self.assertFalse(app.exception)
-            self.assertEqual(app.metric[2].value, get_translator("it")("circuit_not_available"))
-            self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
+            self.assertNotIn(get_translator("it")("circuit_record_attendance"), [item.label for item in app.metric])
+            self.assertNotIn(get_translator("it")("circuit_attendance_unavailable"), [item.value for item in app.caption])
+            self.assertNotIn(get_translator("it")("circuit_diagram_unavailable"), [item.value for item in app.info])
 
     def test_coverage_explanations_follow_their_charts_in_each_language(self):
         app = self.start_app()
@@ -1572,8 +1582,7 @@ class DashboardTests(unittest.TestCase):
         for rider in ["Sample Rider 2", "Sample Rider 3"]:
             self.assertEqual(table.loc[rider, "Ideal"], "")
             self.assertTrue(pd.isna(table.loc[rider, "Gap"]))
-        self.assertFalse([info for info in app.info
-                          if info.value != get_translator("en")("circuit_diagram_unavailable")])
+        self.assertFalse(app.info)
 
     def test_position_battle_does_not_invent_histories_without_timing(self):
         def missing_rider(sql, conn=None, params=None):

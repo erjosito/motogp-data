@@ -181,10 +181,9 @@ def with_season_category(rows, year_column, family):
 
 def render_circuit_outline(name, *, key, height=320):
     details = circuit_details(name)
-    st.caption(t("circuit_layout_help"))
     if details is None or not details.get("outline"):
-        st.info(t("circuit_diagram_unavailable"))
         return
+    st.caption(t("circuit_layout_help"))
     x, y = projected_outline(details["outline"])
     diagram = go.Figure(go.Scatter(
         x=x, y=y, mode="lines", line=dict(color="#E76F51", width=6),
@@ -2559,17 +2558,14 @@ elif viz == "🏟 Circuits":
         )))
 
     details = circuit_details(circuit_info.circuit_name)
-    if details is None:
-        st.info(t("circuit_facts_unavailable"))
-    else:
-        distance, turns, attendance = st.columns(3)
+    if details is not None:
+        record = details.get("attendance_record")
+        fact_columns = st.columns(3 if record else 2)
+        distance, turns = fact_columns[:2]
         distance.metric(t("circuit_distance"), f"{details['length_km']:.3f} km")
         turns.metric(t("circuit_turns"), details["turns"])
-        record = details.get("attendance_record")
-        attendance.metric(
-            t("circuit_record_attendance"),
-            f"{record['count']:,}" if record else t("circuit_not_available"),
-        )
+        if record:
+            fact_columns[2].metric(t("circuit_record_attendance"), f"{record['count']:,}")
         st.caption(f"[{t('circuit_facts_source')}]({details['facts_source']})")
         if details.get("facts_verified"):
             st.caption(t("circuit_facts_verified", date=details["facts_verified"]))
@@ -2577,8 +2573,6 @@ elif viz == "🏟 Circuits":
             st.caption(t("circuit_attendance_scope", year=record["year"],
                          scope=t(f"attendance_{record['scope']}")))
             st.caption(f"[{t('circuit_attendance_source')}]({record['source']})")
-        else:
-            st.caption(t("circuit_attendance_unavailable"))
     render_circuit_outline(circuit_info.circuit_name, key="history_circuit_outline")
     st.divider()
 
@@ -4400,8 +4394,10 @@ elif viz == "📈 Cross-Year":
                             format_func=circuit_names.get, key="pc")
         if sc:
             for circuit in sc:
-                with st.expander(circuit_names[circuit], expanded=len(sc) == 1):
-                    render_circuit_outline(circuit_names[circuit], key=f"pace_circuit_outline_{circuit}")
+                details = circuit_details(circuit_names[circuit])
+                if details is not None and details.get("outline"):
+                    with st.expander(circuit_names[circuit], expanded=len(sc) == 1):
+                        render_circuit_outline(circuit_names[circuit], key=f"pace_circuit_outline_{circuit}")
             selected_pace = pace[pace["circuit"].isin(sc)].copy()
             selected_pace["circuit"] = selected_pace["circuit"].map(circuit_names)
             fig = px.scatter(selected_pace, x="season_year", y="sec",
