@@ -221,7 +221,144 @@ def sample_reliability_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_constructor_query(sql, conn=None, params=None):
+    if "SELECT COALESCE(c.constructor_name, t.constructor) AS Constructor, r.full_name AS Rider" in sql:
+        return pd.DataFrame([
+            ("Maker", "Alice", 37.0, 3), ("Maker", None, 0.0, 1),
+            ("MAKER", "Bob", 5.0, 1), ("Broken", "Unknown", None, 1),
+        ], columns=["Constructor", "Rider", "Points", "source_count"])
+    if "g.rider_name_group_id" in sql:
+        bindings = {(params[index + 1], params[index + 2]): params[index]
+                    for index in range(0, len(params) - 1, 3)}
+        return pd.DataFrame([
+            dict(rider_name_group_id=bindings[parent], event_id="por", season_year=2026,
+                 category=" MotoGP™ ", session_id=session, session_type=race_type,
+                 rider_id=identity, rider=name, points=points, position=1, status="INSTND",
+                 source_kind="external" if points is None else "official-api",
+                 session_status="CANCELLED" if points is None else "FINISHED", session_label="Race",
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City",
+                 constructor_name=constructor, team_constructor="fallback")
+            for parent, session, race_type, identity, name, points, constructor in [
+                (("Maker", "Alice"), "por-race", "RAC", "a", "Alice", 25, "Maker"),
+                (("Maker", "Alice"), "por-sprint", "SPR", "b", "ALICE ", 12, "maker "),
+                (("Maker", "Alice"), "zero-race", "RAC", "b", "alice", 0, "maker "),
+                (("Maker", None), "null-name-race", "RAC", "null-name", None, 0, "Maker"),
+                (("MAKER", "Bob"), "bob-race", "RAC", "bob", "Bob", 5, "MAKER"),
+                (("Broken", "Unknown"), "missing-race", "RAC", "missing", "Unknown", None, "Broken"),
+            ]
+        ])
+    if "SELECT sub.season_year AS Year" in sql or "SUM(c.points) AS pts" in sql and "AS Team" in sql:
+        return pd.DataFrame()
+    if "t.team_name AS Team" in sql:
+        return pd.DataFrame({"Team": ["Sample Team"], "Rider": ["Alice"], "Points": [37]})
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "third"]
+    return rows
+
+
 class DashboardTests(unittest.TestCase):
+    def test_constructor_sql_bindings_preserve_exact_parent_labels_and_null_membership(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "load_constructor_source_rows")
+        query = Mock(return_value=pd.DataFrame())
+        namespace = {"pd": pd, "premier_q": query}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        parents = pd.DataFrame([
+            ("opaque-1", "Maker ", "ALICE "), ("opaque-2", "MAKER", None),
+        ], columns=["rider_name_group_id", "Constructor", "Rider"])
+        namespace["load_constructor_source_rows"](parents, 2026, "premier")
+        sql, bindings = query.call_args.args
+        self.assertEqual(bindings, ["opaque-1", "Maker ", "ALICE ", "opaque-2", "MAKER", None, 2026])
+        self.assertEqual(query.call_args.kwargs, {"family": "premier"})
+        self.assertIn("LEFT JOIN (VALUES", sql)
+        self.assertIn("COALESCE(c.constructor_name, t.constructor) = g.Constructor", sql)
+        self.assertIn("r.full_name IS NULL AND g.Rider IS NULL", sql)
+        self.assertNotIn("c.points > 0", sql)
+        self.assertNotIn("s.status='FINISHED'", sql)
+
+    def test_constructor_sources_preserve_sql_name_buckets_nulls_and_exact_return(self):
+        self.read_sql.side_effect = sample_constructor_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_teams"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.radio(key="tc_tab").set_value("constructors").run()
+        self.assertFalse(app.exception)
+        summary = app.dataframe[0].value.set_index("Constructor")
+        self.assertEqual(summary.loc["Maker", "Total Points"], 37)
+        self.assertEqual(summary.loc["Maker", "Avg Pts/Rider"], 18.5)
+        self.assertEqual(summary.loc["Maker", "Riders"], 1)
+        self.assertEqual(summary.loc["MAKER", "Total Points"], 5)
+        app.selectbox(key="constructor_source_group").set_value("constructor:Maker").run()
+        self.assertFalse(app.exception)
+        records = next(table.value for table in app.dataframe
+                       if "session_id" in table.value and "constructor_name" in table.value)
+        self.assertEqual(len(records), 4)
+        self.assertEqual(records["rider_id"].unique().tolist(), ["null-name", "a", "b"])
+        self.assertTrue(records["rider"].isna().any())
+        self.assertEqual(records["constructor_name"].unique().tolist(), ["Maker", "maker "])
+        app.selectbox(key="constructor_source_destination").set_value(("por-race", "a")).run()
+        app.button(key="constructor_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="tc_tab").value, "constructors")
+        self.assertEqual(app.selectbox(key="constructor_source_group").value, "constructor:Maker")
+        self.assertEqual(app.selectbox(key="constructor_source_destination").value, ("por-race", "a"))
+        self.assertTrue(next(element for element in app.get("expander")
+                             if element.label == get_translator("en")("contributing_records")).proto.expanded)
+        app.selectbox(key="constructor_source_group").set_value("constructor:Broken").run()
+        self.assertFalse(app.exception)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertTrue(records["points"].isna().all())
+        app.selectbox(key="constructor_source_destination").set_value(("missing-race", "missing")).run()
+        self.assertTrue(app.button(key="constructor_source_destination_open").disabled)
+
+    def test_constructor_chart_groups_use_parent_membership_and_block_missing_zero_rows(self):
+        missing_zero = False
+
+        def source_query(sql, conn=None, params=None):
+            rows = sample_constructor_query(sql, conn, params)
+            if missing_zero and "g.rider_name_group_id" in sql:
+                rows = rows[rows["session_id"].ne("zero-race")]
+            return rows
+
+        self.read_sql.side_effect = source_query
+        native_plotly = st.plotly_chart
+        points = {"average": [{"customdata": ["constructor:Maker"]}]}
+        rider_group = "constructor-rider:" + json.dumps(["Maker", "Alice"])
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            for channel in ("average", "total", "riders"):
+                if kwargs.get("key", "").startswith(f"constructor_{channel}_"):
+                    self.assertTrue(all(len(row) == 1 for trace in figure.data for row in trace.customdata))
+                    return {"selection": {"points": points.get(channel, [])}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_teams"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            app.radio(key="tc_tab").set_value("constructors").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="constructor_source_group").value, "constructor:Maker")
+            self.assertIsNone(app.selectbox(key="constructor_source_rider").value)
+            self.assertEqual(len(app.selectbox(key="constructor_source_destination").options), 4)
+            points["riders"] = [{"customdata": [rider_group]}]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="constructor_source_rider").value, rider_group)
+            self.assertEqual(len(app.selectbox(key="constructor_source_destination").options), 3)
+            missing_zero = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("COUNT" in error.value for error in app.error))
+            self.assertTrue(app.get("plotly_chart"))
+            self.assertFalse(any(widget.key == "constructor_source_destination" for widget in app.selectbox))
+
     def test_source_pages_follow_scope_chart_selection_and_reselection(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         helper = next(node for node in tree.body

@@ -5,6 +5,7 @@ MotoGP Data Dashboard — Streamlit app
 Run locally:  streamlit run dashboard.py
 """
 
+import json
 import warnings
 from pathlib import Path
 from urllib.parse import urlencode
@@ -26,6 +27,7 @@ from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import reliability_contributors
+from classic_constructor_evidence import constructor_contributors
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -162,6 +164,8 @@ DEPENDENT_WIDGETS = (
     "grid_source_destination_page", "rel_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
+    "tc_tab", "constructor_source_group", "constructor_source_rider",
+    "constructor_source_destination", "constructor_source_destination_page",
     "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
@@ -238,6 +242,8 @@ VIEW_FILTER_KEYS = (
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
+    "_constructor_evidence_scope", "_constructor_source_chart",
+    "_constructor_source_destination_page_scope",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -471,6 +477,36 @@ def profile_contributors(career, metric):
     if metric not in masks:
         raise ValueError("Unsupported Classic profile contributor metric")
     return career[masks[metric]].copy()
+
+
+def load_constructor_source_rows(parent_groups, year, family):
+    bindings = []
+    for _, group in parent_groups.iterrows():
+        bindings.extend([
+            group["rider_name_group_id"], group["Constructor"],
+            None if pd.isna(group["Rider"]) else group["Rider"],
+        ])
+    values = ", ".join(
+        ["(CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"]
+        * len(parent_groups)
+    )
+    return premier_q(f"""
+        SELECT g.rider_name_group_id, e.event_id, e.season_year, s.category,
+            s.session_id, s.session_type, c.rider_id, r.full_name AS rider,
+            c.points, c.position, c.status, c.source_kind, s.status AS session_status,
+            s.session_label, e.short_name, e.circuit_name, e.circuit_place,
+            c.constructor_name, t.constructor AS team_constructor
+        FROM classifications c
+        JOIN sessions s ON c.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        JOIN riders r ON c.rider_id = r.rider_id
+        LEFT JOIN teams t ON c.team_id = t.team_id AND t.season_year = e.season_year
+        LEFT JOIN (VALUES {values}) g(rider_name_group_id, Constructor, Rider)
+            ON COALESCE(c.constructor_name, t.constructor) = g.Constructor
+            AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
+        WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR')
+            AND COALESCE(c.constructor_name, t.constructor) IS NOT NULL
+    """, [*bindings, year], family=family)
 
 
 def category_label(family):
@@ -2580,9 +2616,11 @@ elif viz == "🔧 Reliability":
 elif viz == "🏢 Teams & Constructors":
     st.header(t("teams_constructors_header", year=selected_year))
 
-    tc_tab = st.radio(t("view_label"), [t("teams_label"), t("constructors_label")], horizontal=True)
+    tc_labels = {"teams": t("teams_label"), "constructors": t("constructors_label")}
+    tc_tab = st.radio(t("view_label"), list(tc_labels), format_func=tc_labels.get,
+                      horizontal=True, key="tc_tab")
 
-    if tc_tab == t("teams_label"):
+    if tc_tab == "teams":
         st.subheader(t("team_performance"))
 
         team_pts = premier_q("""
@@ -2656,7 +2694,8 @@ elif viz == "🏢 Teams & Constructors":
 
         const_data = premier_q("""
             SELECT COALESCE(c.constructor_name, t.constructor) AS Constructor, r.full_name AS Rider,
-                CASE WHEN COUNT(c.points)=COUNT(*) THEN SUM(c.points) END AS Points
+                CASE WHEN COUNT(c.points)=COUNT(*) THEN SUM(c.points) END AS Points,
+                COUNT(*) AS source_count
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -2678,6 +2717,24 @@ elif viz == "🏢 Teams & Constructors":
             Avg_Per_Rider=("Points", lambda values: complete_points(values) / len(values)),
         ).reset_index().sort_values("Avg_Per_Rider", ascending=False)
         const_avg["Avg_Per_Rider"] = const_avg["Avg_Per_Rider"].round(1)
+        const_data = const_data.reset_index(drop=True)
+        const_data["constructor_group_id"] = const_data["Constructor"].map(lambda label: f"constructor:{label}")
+        const_avg["constructor_group_id"] = const_avg["Constructor"].map(lambda label: f"constructor:{label}")
+        const_data["rider_name_group_id"] = [
+            "constructor-rider:" + json.dumps(
+                [row["Constructor"], None if pd.isna(row["Rider"]) else row["Rider"]], ensure_ascii=True,
+            )
+            for _, row in const_data.iterrows()
+        ]
+        parent_groups = const_data.copy()
+        source_scope = (selected_category, int(selected_year))
+        if st.session_state.get("_constructor_evidence_scope") != source_scope:
+            st.session_state.update(
+                constructor_source_group=None, constructor_source_rider=None,
+                constructor_source_destination=None,
+                _constructor_evidence_scope=source_scope, _constructor_source_chart={},
+            )
+        constructor_selections = []
 
         # Side-by-side: avg vs total
         col_l, col_r = st.columns(2)
@@ -2685,19 +2742,23 @@ elif viz == "🏢 Teams & Constructors":
             fig = px.bar(const_avg, x="Constructor", y="Avg_Per_Rider",
                          text="Avg_Per_Rider",
                          title=t("avg_points_per_rider"),
-                         color="Constructor")
+                         color="Constructor", custom_data=["constructor_group_id"])
             fig.update_layout(height=400, showlegend=False)
             fig.update_traces(textposition="outside")
-            st.plotly_chart(fig, width="stretch")
+            selection = st.plotly_chart(fig, width="stretch", key=f"constructor_average_{source_scope}",
+                                        on_select="rerun", selection_mode="points")
+            constructor_selections.append(("average", selection, const_avg["constructor_group_id"].tolist()))
 
         with col_r:
             fig2 = px.bar(const_avg, x="Constructor", y="Total_Points",
                           text="Total_Points",
                           title=t("total_points_all_riders"),
-                          color="Constructor")
+                          color="Constructor", custom_data=["constructor_group_id"])
             fig2.update_layout(height=400, showlegend=False)
             fig2.update_traces(textposition="outside")
-            st.plotly_chart(fig2, width="stretch")
+            selection = st.plotly_chart(fig2, width="stretch", key=f"constructor_total_{source_scope}",
+                                        on_select="rerun", selection_mode="points")
+            constructor_selections.append(("total", selection, const_avg["constructor_group_id"].tolist()))
 
         # Rider breakdown per constructor
         st.subheader(t("rider_points_by_constructor"))
@@ -2706,9 +2767,12 @@ elif viz == "🏢 Teams & Constructors":
                                                     categories=const_order, ordered=True)
         fig3 = px.bar(const_data.sort_values(["Constructor", "Points"], ascending=[True, False]),
                       x="Constructor", y="Points", color="Rider", barmode="stack",
-                      title=t("constructor_points_breakdown", year=selected_year))
+                      title=t("constructor_points_breakdown", year=selected_year),
+                      custom_data=["rider_name_group_id"])
         fig3.update_layout(height=500, xaxis_tickangle=-45)
-        st.plotly_chart(fig3, width="stretch")
+        selection = st.plotly_chart(fig3, width="stretch", key=f"constructor_riders_{source_scope}",
+                                    on_select="rerun", selection_mode="points")
+        constructor_selections.append(("rider", selection, parent_groups["rider_name_group_id"].tolist()))
 
         # Constructor comparison across years
         st.subheader(t("constructor_avg_across_seasons"))
@@ -2748,6 +2812,79 @@ elif viz == "🏢 Teams & Constructors":
         const_avg_display = const_avg[["Constructor", "Riders", "Avg_Per_Rider", "Total_Points"]].copy()
         const_avg_display.columns = ["Constructor", "Riders", "Avg Pts/Rider", "Total Points"]
         st.dataframe(const_avg_display, width="stretch", hide_index=True)
+        chart_state = st.session_state.setdefault("_constructor_source_chart", {})
+        for channel, selection, groups in constructor_selections:
+            try:
+                selected_group = selected_chart_group(selection["selection"]["points"], groups)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if selected_group is None:
+                chart_state.pop(channel, None)
+            elif chart_state.get(channel) != selected_group:
+                if channel == "rider":
+                    parent = parent_groups[parent_groups["rider_name_group_id"].eq(selected_group)].iloc[0]
+                    st.session_state["constructor_source_group"] = parent["constructor_group_id"]
+                    st.session_state["constructor_source_rider"] = selected_group
+                else:
+                    st.session_state["constructor_source_group"] = selected_group
+                    st.session_state["constructor_source_rider"] = None
+                chart_state[channel] = selected_group
+
+        with st.expander(t("contributing_records"),
+                         expanded=st.session_state.get("constructor_source_group") is not None):
+            st.caption(t("classic_constructor_evidence_method"))
+            labels = const_avg.set_index("constructor_group_id")["Constructor"].to_dict()
+            if st.session_state.get("constructor_source_group") not in labels:
+                st.session_state["constructor_source_group"] = None
+            source_constructor = st.selectbox(
+                t("constructors_label"), list(labels), index=None, key="constructor_source_group",
+                format_func=lambda value: f"{labels[value]} · {value}",
+            )
+            if source_constructor is not None:
+                selected_parents = parent_groups[parent_groups["constructor_group_id"].eq(source_constructor)]
+                rider_labels = selected_parents.set_index("rider_name_group_id")["Rider"].to_dict()
+                if st.session_state.get("constructor_source_rider") not in rider_labels:
+                    st.session_state["constructor_source_rider"] = None
+                source_rider = st.selectbox(
+                    t("source_display_group"), [None, *rider_labels], key="constructor_source_rider",
+                    format_func=lambda value: t("constructor_source_all") if value is None
+                    else f"{rider_labels[value]} · {value}",
+                )
+                rows = load_constructor_source_rows(parent_groups, selected_year, selected_category)
+                try:
+                    evidence = constructor_contributors(rows, parent_groups, constructor_group_id=source_constructor)
+                except (TypeError, ValueError) as error:
+                    st.error(t("navigation_error", reason=str(error)))
+                    st.stop()
+                parent = const_avg[const_avg["constructor_group_id"].eq(source_constructor)].iloc[0]
+                metrics = {
+                    "total_points": "Total_Points", "avg_per_rider": "Avg_Per_Rider", "rider_count": "Riders",
+                }
+                if any(
+                    not ((pd.isna(evidence[key]) and pd.isna(parent[column]))
+                         or evidence[key] == parent[column])
+                    for key, column in metrics.items()
+                ):
+                    st.error(t("constructor_evidence_mismatch"))
+                    st.stop()
+                st.dataframe(evidence["rider_groups"][["Constructor", "Rider", "Points", "source_count", "rider_ids"]],
+                             hide_index=True, width="stretch")
+                st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
+                st.caption(", ".join(evidence["rider_ids"]))
+                records = evidence["records"]
+                if source_rider is not None:
+                    records = records[records["rider_name_group_id"].eq(source_rider)]
+                records = records.copy()
+                records["category"] = records["category"].map(canonical_category)
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "constructor_source_destination",
+                    scope=(source_scope, source_constructor, source_rider),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "constructor_source_destination")
 
 
 # =====================================================================

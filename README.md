@@ -541,6 +541,17 @@ Native source returns restore the selected page, filters and exact row, with the
 contributor panel expanded. Changing a contributor cohort resets its page; selecting
 a profile finishing-position marker opens that record's page, while subsequent
 manual page browsing remains available.
+Selected-season constructor total/average bars and rider stacks expose their
+existing RAC/SPR point inputs, with keyboard constructor/name-group selectors.
+Membership is joined in SQL to the actual parent groups, including database
+collation, trailing-space and null-name semantics; Python does not guess those
+groups. Source counts and points must match every parent group before actions
+are available. Exact returned constructor-label buckets remain separate, zero
+and nullable points are retained, and the average still divides by SQL name
+groups rather than distinct rider UUIDs. This is the sum of all recorded riders'
+points, not official manufacturer top-finisher allocation. The distinct
+cross-year constructor average retains its existing calculation without these
+selected-season contributor actions.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
