@@ -689,6 +689,82 @@ class CategoryApiTests(unittest.TestCase):
             self.assertEqual(laps["total"], 1)
             self.assertEqual(laps["records"][0]["lap_time"], "1:02.345")
 
+    def test_coverage_sources_count_and_fetch_only_stable_sql_pages_for_the_exact_cohort(self):
+        for rid in ("alpha", "beta"):
+            self.db.execute("INSERT INTO riders VALUES (?, 'Same display name', NULL)", (rid,))
+        self.db.execute("INSERT INTO events(event_id,season_year,date_end) VALUES ('early',2026,'2026-01-01')")
+        self.db.execute("INSERT INTO events(event_id,season_year,date_end) VALUES ('old',2025,'2026-01-01')")
+        for sid, event, status, date in (
+            ("early", "early", "FINISHED", None), ("empty", "gp", "FINISHED", None),
+            ("middle", "gp", "FINISHED", "2026-06-01T12:00:00"),
+            ("future", "gp", "NOTSTARTED", None), ("old", "old", "FINISHED", None),
+        ):
+            self.db.execute("INSERT INTO sessions VALUES (?,?,'Moto2','FP','Practice',?,1,?,NULL,NULL,NULL)",
+                            (sid, event, date, status))
+        for sid, rid, points in (
+            ("early", "alpha", None), ("early", "beta", -2),
+            ("middle", "alpha", 0), ("middle", "beta", 3),
+            ("future", "alpha", 25), ("old", "alpha", 25),
+        ):
+            self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points,source_kind) VALUES (?,?,1,?,'external')",
+                            (sid, rid, points))
+        for sid, rid, number, time, pit in (
+            ("early", "alpha", 1, None, 0), ("early", "alpha", 2, "0.000", 0),
+            ("early", "beta", 1, "bad", 0), ("empty", "alpha", 1, None, 0),
+            ("middle", "beta", 1, "1:10.000", 0), ("middle", "beta", 2, "1:20.000", 1),
+            ("future", "alpha", 1, "1:00.000", 0), ("old", "alpha", 1, "1:00.000", 0),
+            ("session-0", "alpha", 1, "1:00.000", 0),
+        ):
+            self.db.execute("INSERT INTO laps VALUES (?,?,?,?,NULL,NULL,NULL,NULL,NULL,?,1,NULL,NULL)",
+                            (sid, rid, number, time, pit))
+        expected = {
+            "coverage_classifications": ["early:alpha:", "early:beta:", "session-1:rider:", "middle:alpha:", "middle:beta:"],
+            "coverage_laps": ["early:alpha:1", "early:alpha:2", "early:beta:1", "empty:alpha:1",
+                              "session-1:rider:1", "middle:beta:1", "middle:beta:2"],
+            "coverage_with": ["early", "session-1", "middle"],
+            "coverage_without": ["empty"],
+        }
+        calls = []
+
+        def capture(sql, params=()):
+            rows = self.query(sql, params)
+            calls.append((sql, tuple(params), len(rows)))
+            return rows
+
+        query_patch = patch.object(preview_api, "query", side_effect=capture)
+        query_patch.start()
+        self.addCleanup(query_patch.stop)
+        for prefix in ("", "/paddock"):
+            for metric, ids in expected.items():
+                records = []
+                for offset in [*range(0, len(ids), 2), 100]:
+                    with self.subTest(prefix=prefix, metric=metric, offset=offset):
+                        calls.clear()
+                        response = self.client.get(f"{prefix}/api/championship/source-evidence?season=2026&category=intermediate&metric={metric}&limit=2&offset={offset}")
+                        self.assertEqual(response.status_code, 200, response.text)
+                        body = response.json()
+                        self.assertEqual(body["total"], len(ids))
+                        self.assertEqual([row["id"] for row in body["records"]], ids[offset:offset + 2])
+                        self.assertEqual(len(calls), 2)
+                        self.assertEqual([call[2] for call in calls], [1, len(body["records"])])
+                        self.assertEqual(calls[0][1], (2026,))
+                        self.assertEqual(calls[1][1], (2026, offset, offset + 2))
+                        self.assertIn("ROW_NUMBER() OVER", calls[1][0])
+                        self.assertIn(calls[0][0].split(" AS total ", 1)[1], calls[1][0])
+                        records.extend(body["records"])
+                self.assertEqual(len({row["id"] for row in records}), len(ids))
+                self.assertTrue(all(row["class"] == "Moto2" and not row["derived"] and row["contributes"] for row in records))
+                if metric == "coverage_laps":
+                    self.assertEqual([row["lap_time"] for row in records[:3]], [None, "0.000", "bad"])
+                elif metric == "coverage_classifications":
+                    self.assertEqual([row["points"] for row in records], [None, -2, 11, 0, 3])
+                    self.assertEqual(records[0]["source_kind"], "external")
+            for metric in expected:
+                calls.clear()
+                empty = self.client.get(f"{prefix}/api/championship/source-evidence?season=1949&category=intermediate&metric={metric}&limit=2").json()
+                self.assertEqual((empty["total"], empty["records"]), (0, []))
+                self.assertEqual([call[2] for call in calls], [1, 0])
+
     def test_declared_race_parts_order_gp_provenance_despite_missing_dates_and_reversed_ids(self):
         self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
         self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")
