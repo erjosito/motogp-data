@@ -381,7 +381,149 @@ def sample_efficiency_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_top_rider_query(sql, conn=None, params=None):
+    if "AS total_pts" in sql and "r.full_name AS rider" in sql:
+        return pd.DataFrame([
+            dict(season_year=2026, rider=name, total_pts=points, race_pts=points,
+                 races=1, sprints=sprints, wins=1, podiums=1,
+                 source_count=count, point_count=count)
+            for name, points, sprints, count in [
+                ("Alice", 37, 1, 2), ("Bob", 0, 0, 1),
+                ("Cara", 20, 0, 1), ("Other", 10, 0, 1),
+            ]
+        ])
+    if "g.rider_season_group_id" in sql:
+        bindings = [value for name in ("Alice", "Bob", "Cara", "Other")
+                    for value in (name, name)]
+        rows = sample_efficiency_query(sql, params=[*bindings, 2026])
+        rows = rows[rows["rider_season_group_id"].eq(params[1])].copy()
+        rows["rider_season_group_id"] = params[0]
+        return rows
+    return sample_efficiency_query(sql, conn, params)
+
+
 class DashboardTests(unittest.TestCase):
+    def test_top_rider_sources_preserve_sql_alias_membership_metrics_and_exact_return(self):
+        self.read_sql.side_effect = sample_top_rider_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_top_riders")}
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "rider-season:" + json.dumps([2026, "Alice"])
+        app.selectbox(key="top_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(records["points"].tolist(), [25, 12])
+        self.assertEqual(set(records["rider_id"]), {"a", "b"})
+        self.assertEqual(set(records["rider"]), {"Alice", "ALICE "})
+        call = next(call for call in self.read_sql.call_args_list if "g.rider_season_group_id" in call.args[0])
+        self.assertEqual(call.kwargs["params"], [group, "Alice", 2026])
+        self.assertIn("JOIN (VALUES", call.args[0])
+        self.assertNotIn("c.points > 0", call.args[0])
+        for metric in ("wins", "podiums"):
+            app.selectbox(key="top_source_metric").set_value(metric).run()
+            self.assertFalse(app.exception)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(records["session_type"].tolist(), ["RAC"])
+            self.assertEqual(records["rider_id"].tolist(), ["a"])
+        app.selectbox(key="top_source_metric").set_value("efficiency").run()
+        app.selectbox(key="top_source_destination").set_value(("por-race", "a")).run()
+        app.button(key="top_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="top_source_group").value, group)
+        self.assertEqual(app.selectbox(key="top_source_metric").value, "efficiency")
+        self.assertEqual(app.selectbox(key="top_source_destination").value, ("por-race", "a"))
+
+    def test_top_rider_chart_group_selection_keeps_manual_choice_and_rejects_partial_sources(self):
+        incomplete = False
+
+        def query(sql, conn=None, params=None):
+            rows = sample_top_rider_query(sql, conn, params)
+            if "g.rider_season_group_id" in sql and incomplete:
+                rows = rows[rows["session_type"].ne("SPR")]
+            return rows
+
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+        group = "rider-season:" + json.dumps([2026, "Alice"])
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("top_efficiency_"):
+                self.assertTrue(any(group in list(trace.customdata[:, 0]) for trace in figure.data))
+                return {"selection": {"points": [{"customdata": [group]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_top_riders")}
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="top_source_group").value, group)
+            bob = "rider-season:" + json.dumps([2026, "Bob"])
+            app.selectbox(key="top_source_group").set_value(bob).run()
+            self.assertEqual(app.selectbox(key="top_source_group").value, bob)
+            records = next(table.value for table in app.dataframe if "session_id" in table.value)
+            self.assertEqual(records["points"].tolist(), [0])
+            app.selectbox(key="top_source_group").set_value(group).run()
+            incomplete = True
+            st.cache_data.clear()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("COUNT" in error.value for error in app.error))
+            self.assertFalse(any(widget.key == "top_source_destination" for widget in app.selectbox))
+
+    def test_top_rider_source_pages_keep_full_entry_counts_and_page_two_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_top_rider_query(sql, conn, params)
+            if "AS total_pts" in sql and "r.full_name AS rider" in sql:
+                alice = rows["rider"].eq("Alice")
+                rows.loc[alice, ["total_pts", "race_pts", "races", "wins", "podiums",
+                                 "source_count", "point_count"]] = [1287, 1275, 51, 51, 51, 52, 52]
+            if "g.rider_season_group_id" in sql and params[1] == "Alice":
+                original = rows[rows["session_type"].eq("RAC")].iloc[0].to_dict()
+                rows = pd.concat([rows, pd.DataFrame([
+                    dict(original, session_id=f"early-{index:03d}") for index in range(1, 51)
+                ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_top_riders")}
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "rider-season:" + json.dumps([2026, "Alice"])
+        app.selectbox(key="top_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 50)
+        self.assertEqual(records["points"].sum(), 1250)
+        app.number_input(key="top_source_destination_page").set_value(2).run()
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(records["points"].tolist(), [25, 12])
+        app.selectbox(key="top_source_destination").set_value(("por-race", "a")).run()
+        app.button(key="top_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="top_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="top_source_group").value, group)
+        self.assertEqual(app.selectbox(key="top_source_destination").value, ("por-race", "a"))
+        self.assertEqual(len(next(table.value for table in app.dataframe if "session_id" in table.value)), 2)
+
     def test_championship_sources_preserve_prefix_rider_ids_restarted_sessions_and_top_n_return(self):
         self.read_sql.side_effect = sample_championship_query
         app = self.start_app()

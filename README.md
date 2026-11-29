@@ -484,6 +484,14 @@ outside the plotted subset. Pit, slow and invalid recorded rows remain inputs;
 pace cleaning is not reapplied. Raw lap details and classification inputs are
 bounded to 50 rows per page and preserve comparison/page/selection on return.
 
+Cross-Year Top Riders Evolution markers and a keyboard selector expose exact
+SQL rider-name/season groups for wins, podiums and points efficiency. Counts,
+complete-group totals and nominal recorded-entry maxima are checked against
+the full raw RAC/SPR membership, with every rider UUID disclosed. Zero, negative,
+DNS and missing-score rows remain raw; partial grouped totals are not replaced
+with zero or reconstructed from official standings. Source pages and exact
+classification choices retain year/name/metric when returning to the report.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

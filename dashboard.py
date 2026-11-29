@@ -32,6 +32,7 @@ from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors
 from classic_championship_evidence import championship_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
+from classic_cross_rider_evidence import top_rider_efficiency_evidence
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -183,6 +184,7 @@ DEPENDENT_WIDGETS = (
     "gap_source_prefix", "gap_source_destination", "gap_source_destination_page",
     "position_source_prefix", "position_source_destination", "position_source_destination_page",
     "position_eligibility_page",
+    "top_source_group", "top_source_metric", "top_source_destination", "top_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -295,6 +297,8 @@ VIEW_FILTER_KEYS = (
     "_position_source_prefix_scope", "_position_source_prefix_chart",
     "_position_source_destination_page_scope", "_position_source_destination_page_chart",
     "_position_source_destination_chart", "_position_eligibility_scope",
+    "_top_source_scope", "_top_source_chart", "_top_source_destination_page_scope",
+    "_top_source_destination_page_chart", "_top_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -5244,7 +5248,8 @@ elif viz == "📈 Cross-Year":
                 COUNT(CASE WHEN s.session_type = 'RAC' AND c.position = 1 THEN 1 END) AS wins,
                 COUNT(CASE WHEN s.session_type = 'RAC' AND c.position <= 3 THEN 1 END) AS podiums,
                 COUNT(CASE WHEN s.session_type = 'RAC' THEN 1 END) AS races,
-                COUNT(CASE WHEN s.session_type = 'SPR' THEN 1 END) AS sprints
+                COUNT(CASE WHEN s.session_type = 'SPR' THEN 1 END) AS sprints,
+                COUNT(*) AS source_count, COUNT(c.points) AS point_count
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
@@ -5259,6 +5264,10 @@ elif viz == "📈 Cross-Year":
         rider_yr["pts_pct"] = points_efficiency(rider_yr["total_pts"], rider_yr["max_pts"])
         st.caption(t("recorded_efficiency_method"))
         rider_yr["Year"] = rider_yr["season_year"].astype(str)
+        rider_yr["rider_season_group_id"] = [
+            "rider-season:" + json.dumps([int(row.season_year), row.rider])
+            for row in rider_yr.itertuples(index=False)
+        ]
 
         # Pick top riders by total career wins
         career_wins = rider_yr.groupby("rider")["wins"].sum().nlargest(10).index.tolist()
@@ -5266,22 +5275,90 @@ elif viz == "📈 Cross-Year":
 
         # Wins per year
         fig = px.line(top, x="Year", y="wins", color="rider", markers=True,
-                      title=t("race_wins_per_season"), labels={"wins": t("wins")})
+                      title=t("race_wins_per_season"), labels={"wins": t("wins")},
+                      custom_data=["rider_season_group_id"])
         fig.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        win_selection = st.plotly_chart(fig, width="stretch", key=f"top_wins_{selected_category}",
+                                       on_select="rerun", selection_mode="points")
 
         # Points % per year
         fig2 = px.line(top, x="Year", y="pts_pct", color="rider", markers=True,
                        title=t("points_efficiency_pct_title"),
-                       labels={"pts_pct": t("points_pct")})
+                       labels={"pts_pct": t("points_pct")},
+                       custom_data=["rider_season_group_id"])
         fig2.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig2, width="stretch")
+        efficiency_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"top_efficiency_{selected_category}",
+            on_select="rerun", selection_mode="points")
 
         # Podiums per year
         fig3 = px.line(top, x="Year", y="podiums", color="rider", markers=True,
-                       title=t("podiums_per_season"), labels={"podiums": t("podiums")})
+                       title=t("podiums_per_season"), labels={"podiums": t("podiums")},
+                       custom_data=["rider_season_group_id"])
         fig3.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig3, width="stretch")
+        podium_selection = st.plotly_chart(
+            fig3, width="stretch", key=f"top_podiums_{selected_category}",
+            on_select="rerun", selection_mode="points")
+        groups = {row["rider_season_group_id"]: row for _, row in top.iterrows()}
+        source_scope = (selected_category, tuple(groups))
+        if st.session_state.get("_top_source_scope") != source_scope:
+            st.session_state["top_source_group"] = None
+            st.session_state["_top_source_scope"] = source_scope
+            st.session_state["_top_source_chart"] = {}
+        chart_state = dict(st.session_state.get("_top_source_chart", {}))
+        try:
+            for metric, selection in (
+                ("efficiency", efficiency_selection), ("wins", win_selection), ("podiums", podium_selection),
+            ):
+                selected = selected_chart_group(selection["selection"]["points"], list(groups))
+                if selected is None:
+                    chart_state.pop(metric, None)
+                elif chart_state.get(metric) != selected:
+                    st.session_state["top_source_group"] = selected
+                    st.session_state["top_source_metric"] = metric
+                    chart_state[metric] = selected
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        st.session_state["_top_source_chart"] = chart_state
+        if st.session_state.get("top_source_group") not in groups:
+            st.session_state["top_source_group"] = None
+        chosen = st.selectbox(
+            t("top_source_group"), list(groups), index=None, key="top_source_group",
+            format_func=lambda value: f"{int(groups[value]['season_year'])} · {groups[value]['rider']}",
+        )
+        if chosen is not None:
+            metric = st.selectbox(
+                t("metric_label"), ["efficiency", "wins", "podiums"], key="top_source_metric",
+                format_func=lambda value: t("points_pct" if value == "efficiency" else value),
+            )
+            parent = top[top["rider_season_group_id"].eq(chosen)]
+            raw = load_efficiency_source_rows(parent, int(groups[chosen]["season_year"]), selected_category)
+            try:
+                evidence = top_rider_efficiency_evidence(raw, parent)
+                race = raw["session_type"].eq("RAC")
+                wins = race & raw["position"].eq(1)
+                podiums = race & raw["position"].le(3)
+                if int(wins.sum()) != groups[chosen]["wins"] or int(podiums.sum()) != groups[chosen]["podiums"]:
+                    raise ValueError("Source wins/podiums do not match the selected SQL group")
+                displayed = groups[chosen]["pts_pct"]
+                actual = evidence["efficiency_pct"]
+                if not ((pd.isna(displayed) and pd.isna(actual)) or
+                        (pd.notna(displayed) and pd.notna(actual) and math.isclose(displayed, actual))):
+                    raise ValueError("Source efficiency does not match the displayed calculation")
+            except (TypeError, ValueError) as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            records = raw if metric == "efficiency" else raw[wins if metric == "wins" else podiums]
+            with st.expander(t("contributing_records"), expanded=True):
+                st.caption(t("classic_top_rider_evidence_method"))
+                st.caption(f"{t('source_rider_id')}: {', '.join(evidence['name_group_rider_ids'])}")
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "top_source_destination", scope=(source_scope, chosen, metric))
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "top_source_destination")
 
         # Summary table
         st.subheader(t("career_totals"))
