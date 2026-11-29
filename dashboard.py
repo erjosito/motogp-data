@@ -27,7 +27,7 @@ from category_scope import (
 from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
-from classic_reliability_evidence import reliability_contributors
+from classic_reliability_evidence import dnf_source_evidence, reliability_contributors
 from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors, team_progression_contributors
 from classic_championship_evidence import championship_contributors
@@ -179,6 +179,8 @@ DEPENDENT_WIDGETS = (
     "home_championship_source_destination", "home_championship_source_destination_page",
     "archive_source_class", "archive_source_year", "archive_source_destination",
     "archive_source_destination_page", "archive_source_lap", "archive_source_lap_page",
+    "dnf_source_year", "dnf_source_outcome", "dnf_source_destination", "dnf_source_destination_page",
+    "dnf_source_session", "dnf_source_session_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -305,6 +307,9 @@ VIEW_FILTER_KEYS = (
     "_archive_source_destination_page_scope", "_archive_source_destination_page_chart",
     "_archive_source_destination_chart", "_archive_source_lap_page_scope",
     "_archive_source_lap_page_chart", "_archive_source_lap_chart",
+    "_dnf_source_scope", "_dnf_source_chart", "_dnf_source_destination_page_scope",
+    "_dnf_source_destination_page_chart", "_dnf_source_destination_chart",
+    "_dnf_source_session_page_scope", "_dnf_source_session_page_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -468,7 +473,7 @@ def open_session_report(record):
         "_requested_event_id": str(record["event_id"]),
         "_requested_session_id": str(record["session_id"]),
         "_linked_session_scope": str(record["session_id"]),
-        "_requested_highlight": str(record["rider_id"]),
+        "_requested_highlight": str(record["rider_id"]) if pd.notna(record.get("rider_id")) else None,
     })
 
 
@@ -700,11 +705,14 @@ def render_session_record(record, key):
                   on_click=open_circuit_report,
                   args=(record["circuit_name"], record["circuit_place"], family,
                         int(record["season_year"]), actual_class))
-    query = urlencode({
+    params = {
         "view": "results", "season": int(record["season_year"]), "category": family,
         "class": actual_class, "event": str(record["event_id"]), "session": str(record["session_id"]),
-        "highlight": str(record["rider_id"]), "lang": lang,
-    })
+        "lang": lang,
+    }
+    if pd.notna(record.get("rider_id")):
+        params["highlight"] = str(record["rider_id"])
+    query = urlencode(params)
     st.link_button(t("open_race_paddock"), f"https://motogp-data.com/paddock/?{query}", disabled=not navigable)
 
 
@@ -1867,6 +1875,25 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def load_dnf_source_rows(year, family):
+    rows = premier_q("""
+        SELECT e.season_year, cl.status, e.event_id, s.session_id, s.session_type,
+            s.category, cl.rider_id, r.full_name AS rider, cl.points, cl.source_kind,
+            s.session_label, s.status AS session_status, e.short_name, e.circuit_name, e.circuit_place
+        FROM classifications cl JOIN sessions s ON cl.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        LEFT JOIN riders r ON cl.rider_id = r.rider_id
+        WHERE e.season_year = ? AND s.session_type = 'RAC'
+    """, [year], family=family)
+    sessions = premier_q("""
+        SELECT e.season_year, e.event_id, s.session_id, s.session_type, s.category,
+            s.session_label, s.status AS session_status, e.short_name, e.circuit_name, e.circuit_place
+        FROM sessions s JOIN events e ON s.event_id = e.event_id
+        WHERE e.season_year = ? AND s.session_type = 'RAC'
+    """, [year], family=family)
+    return rows, sessions
 
 
 def load_circuit_pace_source_rows(event_ids, year, rider, best_lap, family):
@@ -6631,11 +6658,18 @@ elif viz == "📈 Cross-Year":
 
         fig = go.Figure()
         fig.add_trace(go.Bar(x=dnf_rate["Year"], y=dnf_rate["dnf_pct"],
+                             customdata=[[value] for value in dnf_rate["Year"]],
                              name="DNF Rate %", marker_color="#e74c3c",
                              text=dnf_rate["dnf_pct"].astype(str) + "%", textposition="outside"))
         fig.update_layout(height=400, title=t("dnf_rate_title"),
                           yaxis_title=t("dnf_rate_yaxis"))
-        st.plotly_chart(fig, width="stretch")
+        source_scope = (selected_category, tuple(dnf["Year"].unique()))
+        if st.session_state.get("_dnf_source_scope") != source_scope:
+            st.session_state.update(dnf_source_year=None, dnf_source_outcome=None,
+                                    _dnf_source_scope=source_scope, _dnf_source_chart={})
+        rate_selection = st.plotly_chart(
+            fig, width="stretch", key=f"cross_dnf_rate_{source_scope}", on_select="rerun", selection_mode="points",
+        )
 
         # Avg DNFs per race
         races_per_yr = premier_q("""
@@ -6650,19 +6684,101 @@ elif viz == "📈 Cross-Year":
         avg_dnf["avg_dnf_per_race"] = (avg_dnf["cnt"] / avg_dnf["n_races"]).round(2)
 
         fig2 = px.line(avg_dnf, x="Year", y="avg_dnf_per_race", markers=True,
+                       custom_data=["Year"],
                        title=t("avg_dnf_per_race_title"),
                        labels={"avg_dnf_per_race": t("avg_dnf_per_race_label")})
         fig2.update_layout(height=350)
-        st.plotly_chart(fig2, width="stretch")
+        average_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"cross_dnf_average_{source_scope}", on_select="rerun", selection_mode="points",
+        )
 
         # Breakdown stacked bar
+        yr_totals["source_group"] = [
+            json.dumps([row.Year, row.outcome]) for row in yr_totals.itertuples()
+        ]
         fig3 = px.bar(yr_totals, x="Year", y="cnt", color="outcome", barmode="stack",
+                      custom_data=["source_group"],
                       title=t("race_outcomes_per_season"),
                       labels={"cnt": t("riders")},
                       color_discrete_map={"Finished": "#2ecc71", "DNF": "#e74c3c",
                                           "DNF Lap 1": "#e67e22", "DNS": "#95a5a6"})
         fig3.update_layout(height=420)
-        st.plotly_chart(fig3, width="stretch")
+        breakdown_selection = st.plotly_chart(
+            fig3, width="stretch", key=f"cross_dnf_breakdown_{source_scope}", on_select="rerun", selection_mode="points",
+        )
+        chart_state = st.session_state.setdefault("_dnf_source_chart", {})
+        for channel, selection, years in (
+            ("rate", rate_selection, dnf_rate["Year"].tolist()),
+            ("average", average_selection, avg_dnf["Year"].tolist()),
+        ):
+            try:
+                chosen = selected_chart_group(selection["selection"]["points"], years)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if chosen is None:
+                chart_state.pop(channel, None)
+            elif chart_state.get(channel) != chosen:
+                st.session_state["dnf_source_year"] = int(chosen)
+                st.session_state["dnf_source_outcome"] = None
+                chart_state[channel] = chosen
+        groups = {row.source_group: (int(row.Year), row.outcome) for row in yr_totals.itertuples()}
+        try:
+            chosen = selected_chart_group(breakdown_selection["selection"]["points"], groups)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            chart_state.pop("breakdown", None)
+        elif chart_state.get("breakdown") != chosen:
+            st.session_state["dnf_source_year"], st.session_state["dnf_source_outcome"] = groups[chosen]
+            chart_state["breakdown"] = chosen
+        source_years = sorted(set(dnf["season_year"]) | set(races_per_yr["season_year"]))
+        if st.session_state.get("dnf_source_year") not in source_years:
+            st.session_state["dnf_source_year"] = None
+        source_year = st.selectbox(t("season"), source_years, index=None, key="dnf_source_year")
+        outcomes = [None, *STATUS_MAP.values(), "Other"]
+        source_outcome = st.selectbox(
+            t("outcome"), outcomes, key="dnf_source_outcome",
+            format_func=lambda value: t("rel_source_all") if value is None else value,
+        )
+        if source_year is not None:
+            raw, sessions = load_dnf_source_rows(source_year, selected_category)
+            session_counts = races_per_yr.loc[races_per_yr["season_year"].eq(source_year), "n_races"]
+            expected_sessions = int(session_counts.iloc[0]) if not session_counts.empty else 0
+            try:
+                evidence = dnf_source_evidence(raw, sessions, dnf, expected_sessions, year=source_year)
+            except (TypeError, ValueError) as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            st.caption(t("cross_dnf_source_counts", non_finished=evidence["non_finished_count"],
+                         classified=evidence["classification_count"], retirement=evidence["retirement_count"],
+                         sessions=evidence["session_count"]))
+            with st.expander(t("contributing_records"), expanded=True):
+                st.caption(t("cross_dnf_source_method"))
+                records = evidence["classifications"].copy()
+                records["outcome_input"] = True if source_outcome is None else records["outcome"].eq(source_outcome)
+                if source_outcome is not None:
+                    st.caption(t("cross_dnf_outcome_count", count=int(records["outcome_input"].sum())))
+                records = page_source_records(
+                    records, "dnf_source_destination", scope=(source_scope, source_year, source_outcome),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "dnf_source_destination")
+            with st.expander(t("cross_dnf_session_inputs"), expanded=True):
+                sessions = page_source_records(
+                    evidence["sessions"], "dnf_source_session", scope=(source_scope, source_year),
+                    identity_columns=("session_id",),
+                )
+                st.dataframe(sessions, hide_index=True, width="stretch")
+                choices = {row.session_id: row for row in sessions.itertuples()}
+                if st.session_state.get("dnf_source_session") not in choices:
+                    st.session_state["dnf_source_session"] = None
+                chosen = st.selectbox(t("session"), list(choices), index=None, key="dnf_source_session")
+                if chosen is not None:
+                    record = sessions[sessions["session_id"].eq(chosen)].iloc[0]
+                    render_session_record(record, "dnf_source_session_record")
 
     # --- Pole Position Stats ---
     elif cross == t("cross_pole_stats"):

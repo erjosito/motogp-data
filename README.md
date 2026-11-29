@@ -586,6 +586,13 @@ These populations retain the original count predicates: standings have no
 and no scoring, pit or clean-time filter is added. Tables and exact-record
 controls remain bounded to 50 rows per page.
 
+Cross-Year DNF/Safety sources preserve its two distinct denominators. The
+non-Finished percentage includes DNS and Other among all RAC classifications;
+retirements-per-race counts OUTSTND/NOTFINISHFIRST divided by every RAC session.
+Session sources include cancelled and classification-empty races and navigate
+without inventing rider identities. Both populations have bounded source
+tables, exact actions and retained year/page/row state.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

@@ -4319,6 +4319,130 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(app.error)
             self.assertFalse(app.exception)
 
+    def test_cross_dnf_sources_keep_session_only_denominator_without_fake_rider(self):
+        def source_query(sql, conn=None, params=None):
+            rows = sample_reliability_query(
+                "SELECT e.season_year, r.full_name AS rider, cl.status", conn, [2025, 2026],
+            )
+            sessions = rows.drop_duplicates("session_id").drop(columns=["rider_id", "rider", "status", "points", "source_kind"])
+            sessions = pd.concat([sessions, pd.DataFrame([{
+                **sessions.iloc[-1].to_dict(), "session_id": "por-empty",
+            }])], ignore_index=True)
+            if "SELECT e.season_year, cl.status, COUNT(*) AS cnt" in sql:
+                return rows.groupby(["season_year", "status"], dropna=False).size().reset_index(name="cnt")
+            if "COUNT(DISTINCT s.session_id) AS n_races" in sql:
+                return sessions.groupby("season_year")["session_id"].nunique().reset_index(name="n_races")
+            if "SELECT e.season_year, cl.status, e.event_id" in sql:
+                return rows[rows["season_year"].eq(params[0])]
+            if "SELECT e.season_year, e.event_id, s.session_id" in sql:
+                return sessions[sessions["season_year"].eq(params[0])]
+            if "SELECT session_id, session_type" in sql:
+                metadata = sample_query(sql, conn, params).iloc[0].to_dict()
+                return pd.DataFrame([{**metadata, "session_id": identity} for identity in sessions["session_id"]])
+            if "SELECT c.position" in sql and params[1] == "por-empty":
+                return sample_reliability_query(sql, conn, params).iloc[:0]
+            return sample_reliability_query(sql, conn, params)
+
+        self.read_sql.side_effect = source_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {"viz_crossyear": {"cross_analysis": get_translator("en")("cross_dnf_safety")}}
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="dnf_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "non_finished_input" in table.value)
+        self.assertEqual(len(records), 9)
+        self.assertEqual(records["non_finished_input"].sum(), 9)
+        self.assertEqual(records["retirement_input"].sum(), 2)
+        native_plotly = st.plotly_chart
+
+        def select_other(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_dnf_breakdown_"):
+                return {"selection": {"points": [{"customdata": [json.dumps(["2026", "Other"])]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_other):
+            app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="dnf_source_outcome").value, "Other")
+        records = next(table.value for table in app.dataframe if "non_finished_input" in table.value)
+        self.assertEqual(len(records), 9)
+        self.assertEqual(records["outcome_input"].sum(), 6)
+        sessions = next(table.value for table in app.dataframe if "has_classification_input" in table.value)
+        self.assertEqual(len(sessions), 10)
+        self.assertFalse(sessions.set_index("session_id").loc["por-empty", "has_classification_input"])
+        app.selectbox(key="dnf_source_session").set_value("por-empty").run()
+        link = next(element for element in app.get("link_button") if "/paddock/" in element.proto.url)
+        self.assertNotIn("highlight=", link.proto.url)
+        app.button(key="dnf_source_session_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertTrue(any("SELECT c.position" in call.args[0] and call.kwargs.get("params") == [2026, "por-empty"]
+                            for call in self.read_sql.call_args_list))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="dnf_source_year").value, 2026)
+        self.assertEqual(app.selectbox(key="dnf_source_session").value, "por-empty")
+
+    def test_cross_dnf_marker_retains_page_two_classification_and_manual_year(self):
+        def source_query(sql, conn=None, params=None):
+            rows = sample_reliability_query(
+                "SELECT e.season_year, r.full_name AS rider, cl.status", conn, [2025, 2026],
+            )
+            template = rows[rows["session_id"].eq("por-race")].iloc[0].to_dict()
+            rows = pd.concat([rows, pd.DataFrame([
+                {**template, "rider_id": f"zz-{index:03d}"} for index in range(45)
+            ])], ignore_index=True)
+            sessions = rows.drop_duplicates("session_id").drop(columns=["rider_id", "rider", "status", "points", "source_kind"])
+            if "SELECT e.season_year, cl.status, COUNT(*) AS cnt" in sql:
+                return rows.groupby(["season_year", "status"], dropna=False).size().reset_index(name="cnt")
+            if "COUNT(DISTINCT s.session_id) AS n_races" in sql:
+                return sessions.groupby("season_year")["session_id"].nunique().reset_index(name="n_races")
+            if "SELECT e.season_year, cl.status, e.event_id" in sql:
+                return rows[rows["season_year"].eq(params[0])]
+            if "SELECT e.season_year, e.event_id, s.session_id" in sql:
+                return sessions[sessions["season_year"].eq(params[0])]
+            if "SELECT session_id, session_type" in sql:
+                metadata = sample_query(sql, conn, params).iloc[0].to_dict()
+                return pd.DataFrame([{**metadata, "session_id": identity} for identity in sessions["session_id"]])
+            return sample_reliability_query(sql, conn, params)
+
+        self.read_sql.side_effect = source_query
+        native_plotly = st.plotly_chart
+
+        def select_year(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_dnf_average_"):
+                return {"selection": {"points": [{"customdata": ["2026"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_year):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {"viz_crossyear": {"cross_analysis": get_translator("en")("cross_dnf_safety")}}
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="dnf_source_year").value, 2026)
+            app.number_input(key="dnf_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "non_finished_input" in table.value)
+            self.assertEqual(len(records), 4)
+            record = ("rel-6", "identity-a")
+            app.selectbox(key="dnf_source_destination").set_value(record).run()
+            app.button(key="dnf_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="dnf_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="dnf_source_destination").value, record)
+            app.selectbox(key="dnf_source_year").set_value(2025).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="dnf_source_year").value, 2025)
+            self.assertEqual(app.number_input(key="dnf_source_destination_page").value, 1)
+
     def test_reliability_year_sources_keep_complete_denominators_and_eligibility_return(self):
         self.read_sql.side_effect = sample_reliability_query
         app = self.start_app()
