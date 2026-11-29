@@ -1,6 +1,7 @@
 from copy import deepcopy
 from datetime import date
 from decimal import Decimal
+import hashlib
 import json
 import unittest
 from unittest.mock import MagicMock, patch
@@ -63,6 +64,116 @@ class StandingsImportTests(unittest.TestCase):
         data["events"][0]["date_end"] = "2026-11-29"
         with self.assertRaisesRegex(ValueError, "future or unknown"):
             standings.validate_snapshot(data)
+
+    def test_explicit_same_day_current_event_requires_matching_race_document(self):
+        data = fixture(2026)
+        data["checked_on"] = "2026-11-29"
+        data["events"][0].update(short_name="VAL", date_end="2026-11-29", status="CURRENT")
+        data["standings"]["file"] = data["standings"]["file"].replace("/POR/", "/VAL/")
+        with self.assertRaisesRegex(ValueError, "future or unknown"):
+            standings.validate_snapshot(data)
+        data["operator_current_event"] = {"event_id": "event", "note": "Operator requested event completion"}
+        standings.validate_snapshot(data)
+        for mutation in ("wrong_event", "future", "cancelled", "sprint", "empty", "no_note"):
+            with self.subTest(mutation=mutation):
+                invalid = deepcopy(data)
+                if mutation == "wrong_event":
+                    invalid["operator_current_event"]["event_id"] = "other"
+                elif mutation == "future":
+                    invalid["events"][0]["date_end"] = "2026-11-30"
+                elif mutation == "cancelled":
+                    invalid["events"][0]["status"] = "CANCELLED"
+                elif mutation == "sprint":
+                    invalid["standings"]["file"] = invalid["standings"]["file"].replace("/RAC/", "/SPR/")
+                elif mutation == "empty":
+                    invalid["standings"]["classification"] = []
+                    invalid["standings_available"] = False
+                else:
+                    invalid["operator_current_event"]["note"] = " "
+                with self.assertRaises(ValueError):
+                    standings.validate_snapshot(invalid)
+        self.assertFalse(data["is_final"])
+
+    def test_current_event_override_allows_only_supported_classes(self):
+        data = fixture(2026)
+        data["checked_on"] = "2026-11-29"
+        data["events"][0].update(short_name="VAL", date_end="2026-11-29", status="CURRENT")
+        data["operator_current_event"] = {"event_id": "event", "note": "Operator declaration"}
+        for category in ("Moto2", "Moto3"):
+            with self.subTest(category=category):
+                candidate = deepcopy(data)
+                candidate["category"] = candidate["source_category"]["name"] = category
+                candidate["standings"]["file"] = candidate["standings"]["file"].replace(
+                    "/POR/MotoGP/", f"/VAL/{category}/",
+                )
+                standings.validate_snapshot(candidate)
+                del candidate["operator_current_event"]
+                with self.assertRaises(ValueError):
+                    standings.validate_snapshot(candidate)
+
+    def test_historical_standings_refresh_preserves_race_snapshot_and_ownership(self):
+        data = fixture(2026)
+        data["checked_on"] = "2026-11-29"
+        data["category"] = data["source_category"]["name"] = "Moto2"
+        data["events"][0].update(short_name="VAL", date_end="2026-11-29", status="CURRENT")
+        data["standings"]["file"] = data["standings"]["file"].replace("/POR/MotoGP/", "/VAL/Moto2/")
+        data["operator_current_event"] = {"event_id": "event", "note": "Operator declaration"}
+        old = {
+            "year": 2026, "category": "Moto2", "season_id": "season",
+            "events": [{"race": "unchanged"}], "skipped_events": [],
+            "standings": deepcopy(data["standings"]), "standings_url": data["source_url"],
+            "standings_available": True, "fetched_at": "old",
+        }
+        old["standings"]["classification"][0]["points"] = 300
+        original = deepcopy(old)
+        conn = MagicMock()
+
+        def execute(query, *args):
+            cursor = MagicMock()
+            fingerprint = hashlib.sha256(json.dumps(
+                {key: value for key, value in old.items() if key != "fetched_at"},
+                ensure_ascii=True, sort_keys=True,
+            ).encode("utf-8")).hexdigest()
+            cursor.fetchone.return_value = (json.dumps(old), fingerprint) if query.startswith("SELECT source_payload") else None
+            cursor.fetchall.return_value = [("marc",)] if query == "SELECT rider_id FROM riders" else []
+            return cursor
+
+        conn.execute.side_effect = execute
+        def rows(snapshot):
+            entry = snapshot["standings"]["classification"][0]
+            return [("marc", 1, Decimal(str(entry["points"])), "honda", "Honda",
+                     snapshot.get("standings_url", snapshot.get("source_url")), json.dumps(entry))]
+
+        with patch.object(standings.season_lifecycle, "_standing_rows", side_effect=[rows(old), rows(data)]), \
+                patch.object(standings, "verify_standings"), \
+                patch.object(standings.season_lifecycle, "invalidate_changed_confirmation") as invalidate:
+            self.assertEqual(standings.persist_historical_standings(conn, data), "imported")
+        update = next(call for call in conn.execute.call_args_list if call.args[0].startswith("UPDATE historical_imports"))
+        stored = json.loads(update.args[3])
+        self.assertEqual(stored["events"], original["events"])
+        self.assertEqual(stored["standings_refresh"]["previous"]["standings"], original["standings"])
+        self.assertEqual(stored["standings_refresh"]["snapshot"], data)
+        self.assertEqual(stored["standings"], data["standings"])
+        self.assertNotIn("event_count", update.args[0])
+        invalidate.assert_called_once_with(conn, 2026, "Moto2")
+
+        for error in ("missing owner", "bad hash", "conflicting owner"):
+            with self.subTest(error=error):
+                def rejected_execute(query, *args):
+                    cursor = execute(query, *args)
+                    if query.startswith("SELECT source_payload"):
+                        if error == "missing owner":
+                            cursor.fetchone.return_value = None
+                        elif error == "bad hash":
+                            cursor.fetchone.return_value = (json.dumps(old), "0" * 64)
+                    elif query.startswith("SELECT source_hash") and error == "conflicting owner":
+                        cursor.fetchone.return_value = ("other owner",)
+                    return cursor
+                rejected = MagicMock()
+                rejected.execute.side_effect = rejected_execute
+                with self.assertRaises(ValueError):
+                    standings.persist_historical_standings(rejected, data)
+                rejected.cursor.assert_not_called()
 
     def test_historical_document_must_match_last_uncancelled_event(self):
         data = fixture()
@@ -176,6 +287,27 @@ class StandingsImportTests(unittest.TestCase):
         result = standings.fetch_snapshot(2026, source, today=date(2026, 11, 27))
         self.assertFalse(result["is_final"])
         self.assertEqual(calls, ["seasons", "events", "categories", "standings"])
+
+    def test_fetch_uses_declared_current_event_for_lower_class(self):
+        data = fixture(2026)
+        data["category"] = data["source_category"]["name"] = "Moto2"
+        data["events"][0].update(short_name="VAL", date_end="2026-11-29", status="CURRENT")
+        data["standings"]["file"] = data["standings"]["file"].replace("/POR/MotoGP/", "/VAL/Moto2/")
+        calls = []
+
+        def source(endpoint, params=None):
+            calls.append((endpoint, params))
+            return {"seasons": [data["season"]], "events": data["events"],
+                    "categories": [data["source_category"]], "standings": data["standings"]}[endpoint]
+
+        override = {"event_id": "event", "note": "Operator declaration"}
+        result = standings.fetch_snapshot(2026, source, today=date(2026, 11, 29),
+                                          category="Moto2", operator_current_event=override)
+        self.assertEqual(result["operator_current_event"], override)
+        self.assertEqual(calls[2], ("categories", {"eventUuid": "event"}))
+        with self.assertRaises(ValueError):
+            standings.fetch_snapshot(2026, source, today=date(2026, 11, 28),
+                                     category="Moto2", operator_current_event=override)
 
     def test_persistence_never_calls_race_loaders_or_overwrites_existing_profiles(self):
         data = fixture()
