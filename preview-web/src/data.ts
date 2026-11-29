@@ -15,7 +15,7 @@ export function confirmedFinal(lifecycle?: SeasonLifecycle) {
 }
 
 export function standingsLabel(lifecycle?: SeasonLifecycle) {
-  return confirmedFinal(lifecycle) ? 'Final standings' : 'Standings · finality unverified'
+  return confirmedFinal(lifecycle) ? 'Final standings' : 'Standings'
 }
 
 export function categoryTicks(series: ChartSeries[], maximum: number) {

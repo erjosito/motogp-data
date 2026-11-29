@@ -466,9 +466,9 @@ TRANSLATIONS = {
         "it": "Classifica ufficiale attuale (non finale)",
     },
     "official_unconfirmed_standings": {
-        "en": "Official standings (final snapshot unverified)",
-        "es": "Clasificación oficial (instantánea final sin verificar)",
-        "it": "Classifica ufficiale (istantanea finale non verificata)",
+        "en": "Official standings",
+        "es": "Clasificación oficial",
+        "it": "Classifica ufficiale",
     },
     "season_finality_confirmed": {
         "en": "Reviewed final-import confirmation matches this season/class snapshot. Championship finality does not establish complete race or timing archives.",
@@ -476,9 +476,9 @@ TRANSLATIONS = {
         "it": "La conferma verificata dell'importazione finale corrisponde a questa istantanea di stagione e categoria. La conclusione del campionato non garantisce archivi completi di gare o tempi.",
     },
     "season_finality_unknown": {
-        "en": "No matching reviewed final-import confirmation is available for this stored season/class standings snapshot. This does not indicate whether this season has ended. Race and timing archive coverage is assessed separately.",
-        "es": "No hay una confirmación revisada de importación final que coincida con esta instantánea almacenada de clasificación de temporada y categoría. Esto no indica si la temporada ha terminado. La cobertura de archivos de carreras y tiempos se evalúa por separado.",
-        "it": "Non è disponibile una conferma verificata dell'importazione finale per questa istantanea memorizzata della classifica di stagione e categoria. Questo non indica se la stagione è terminata. La copertura degli archivi di gare e tempi viene valutata separatamente.",
+        "en": "Standings reflect the stored season and class snapshot. Race and timing archive coverage is assessed separately.",
+        "es": "La clasificación refleja la instantánea almacenada de la temporada y categoría. La cobertura de carreras y tiempos se evalúa por separado.",
+        "it": "La classifica riflette l'istantanea memorizzata della stagione e categoria. La copertura degli archivi di gare e tempi viene valutata separatamente.",
     },
     "season_ended": {
         "en": "Season ended (operator confirmed)",
@@ -491,25 +491,25 @@ TRANSLATIONS = {
         "it": "Impossibile verificare lo stato della stagione: {reason}",
     },
     "official_standings_method": {
-        "en": "Imported official positions and points are authoritative, including official tie-breaking. Current standings are snapshots, not live or necessarily final. Progress charts use imported race points only.",
-        "es": "Las posiciones y puntos oficiales importados son la referencia, incluidos los desempates. La clasificación actual es una instantánea, no en directo ni necesariamente final. Los gráficos usan solo puntos de carreras importadas.",
-        "it": "Posizioni e punti ufficiali importati sono autorevoli, inclusi gli spareggi. La classifica attuale è un'istantanea, non in diretta né necessariamente finale. I grafici usano solo punti delle gare importate.",
+        "en": "Imported official positions and points preserve official tie-breaking. Standings are stored snapshots, not live. Progress charts use imported race points only.",
+        "es": "Las posiciones y puntos oficiales importados conservan los desempates oficiales. La clasificación es una instantánea almacenada, no en directo. Los gráficos usan solo puntos de carreras importadas.",
+        "it": "Posizioni e punti ufficiali importati conservano gli spareggi ufficiali. La classifica è un'istantanea memorizzata, non in diretta. I grafici usano solo punti delle gare importate.",
     },
     "official_points_verification_warning": {
-        "en": "The official final scores listed below increase down the official ranking. Period scoring rules or source discrepancies may explain this; verify the source before comparing points. Official positions and supplied scores are preserved unchanged. Derived gaps, title margins and points progression remain unavailable for the affected seasons.",
-        "es": "Los puntos finales oficiales que se muestran abajo aumentan al descender en la clasificación. Puede deberse a las reglas de la época o a discrepancias de la fuente; verifique la fuente antes de comparar puntos. Se conservan las posiciones y puntos suministrados sin cambios. Las diferencias, márgenes del título y progresiones de puntos siguen sin estar disponibles para las temporadas afectadas.",
-        "it": "I punteggi finali ufficiali elencati sotto aumentano scendendo nella classifica. Le regole dell'epoca o discrepanze della fonte possono spiegarlo; verificare la fonte prima di confrontare i punti. Posizioni e punteggi forniti sono conservati invariati. Distacchi, margini del titolo e progressioni di punti restano indisponibili per le stagioni interessate.",
+        "en": "The supplied scores below increase down the official ranking. Period scoring rules or source discrepancies may explain this. Official positions and supplied scores are preserved unchanged; derived gaps, title margins and points progression are unavailable for the affected seasons.",
+        "es": "Los puntos suministrados aumentan al descender en la clasificación oficial. Puede deberse a las reglas de la época o a discrepancias de la fuente. Se conservan las posiciones y puntos suministrados sin cambios; las diferencias, márgenes del título y progresiones de puntos no están disponibles para las temporadas afectadas.",
+        "it": "I punteggi forniti aumentano scendendo nella classifica ufficiale. Le regole dell'epoca o discrepanze della fonte possono spiegarlo. Posizioni e punteggi forniti sono conservati invariati; distacchi, margini del titolo e progressioni di punti non sono disponibili per le stagioni interessate.",
     },
     "source_points_verification": {
-        "en": "Source points (verification needed)",
-        "es": "Puntos de la fuente (requieren verificación)",
-        "it": "Punti della fonte (da verificare)",
+        "en": "Source points",
+        "es": "Puntos de la fuente",
+        "it": "Punti della fonte",
     },
     "standings_source": {"en": "Standings source", "es": "Fuente del campeonato", "it": "Fonte della classifica"},
     "historical_points_1970_350": {
-        "en": "1970 350cc: the official source reports 9 and 28 points for Agostini and Carruthers; independent historical standings report 90 and 58 counted points. Only the best six races counted. Other official entries remain unverified.",
-        "es": "350cc de 1970: la fuente oficial indica 9 y 28 puntos para Agostini y Carruthers; otras clasificaciones históricas indican 90 y 58 puntos computables. Solo contaban las seis mejores carreras. Las demás cifras oficiales siguen sin verificarse.",
-        "it": "350cc 1970: la fonte ufficiale riporta 9 e 28 punti per Agostini e Carruthers; altre classifiche storiche riportano 90 e 58 punti validi. Contavano solo le sei migliori gare. Gli altri dati ufficiali restano da verificare.",
+        "en": "1970 350cc: the official source reports 9 and 28 points for Agostini and Carruthers; independent historical standings report 90 and 58 counted points. Only the best six races counted. Other entries retain their official source scores.",
+        "es": "350cc de 1970: la fuente oficial indica 9 y 28 puntos para Agostini y Carruthers; otras clasificaciones históricas indican 90 y 58 puntos computables. Solo contaban las seis mejores carreras. Las demás cifras conservan los puntos de la fuente oficial.",
+        "it": "350cc 1970: la fonte ufficiale riporta 9 e 28 punti per Agostini e Carruthers; altre classifiche storiche riportano 90 e 58 punti validi. Contavano solo le sei migliori gare. Gli altri dati conservano i punteggi della fonte ufficiale.",
     },
     "alternative_standings_sources": {"en": "Alternative sources", "es": "Fuentes alternativas", "it": "Fonti alternative"},
     "historical_corrected_standings_method": {

@@ -93,7 +93,8 @@ class LifecyclePresentationTests(unittest.TestCase):
                 if data["is_final"]:
                     self.assertEqual(data["story"]["kind"], "close-finish")
                 else:
-                    self.assertIn("Finality has not been verified", data["story"]["summary"])
+                    self.assertIn("official source order", data["story"]["summary"])
+                    self.assertNotIn("verified", data["story"]["summary"])
 
     def test_season_ended_is_independent_of_standings_finality_and_availability(self):
         client = TestClient(preview_api.app)
@@ -989,7 +990,8 @@ class CategoryApiTests(unittest.TestCase):
         self.assertEqual(data["standings"][0]["wins"], 1)
         self.assertEqual(data["standings"][0]["number"], 21)
         self.assertIsNone(data["comeback"])
-        self.assertIn("not confirmed as a final", data["story"]["summary"])
+        self.assertIn("official source order", data["story"]["summary"])
+        self.assertNotIn("verified", data["story"]["summary"])
         self.assertTrue(data["external_sources_used"])
         premier = self.client.get("/api/championship?season=2026").json()
         self.assertEqual(premier["standings"][0]["points"], 10)
@@ -1053,7 +1055,7 @@ class CategoryApiTests(unittest.TestCase):
             self.assertIn("Period scoring or source discrepancies", data["points_warning"])
             self.assertEqual(data["story"]["metric_label"], "OFFICIAL RANK")
             self.assertEqual(data["story"]["metric"], 1)
-            self.assertEqual(data["story"]["metric_note"], "Official rank; finality has not been verified")
+            self.assertEqual(data["story"]["metric_note"], "Official rank")
             self.assertNotIn("verification", str(data["story"]))
             self.assertNotIn("discrepancies", str(data["story"]))
             self.assertNotIn("-19", str(data["story"]))

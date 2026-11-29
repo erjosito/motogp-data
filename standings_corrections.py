@@ -7,7 +7,7 @@ CORRECTIONS = {
         "note": (
             "1970 350cc: the official source reports 9 and 28 points for Agostini and "
             "Carruthers; independent historical standings report 90 and 58 counted points. "
-            "Only the best six races counted. Other official entries remain unverified."
+            "Only the best six races counted. Other entries retain their official source scores."
         ),
         "rows": (
             ("ea0101ee-6b38-4d39-a466-fa83d2e1b36f", 1, 9, 90),

@@ -72,7 +72,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
   const seasonLabel = (row: typeof data.seasons[number]) => `${row.season} / ${seasonCategory(row.category, row.season)}`
   const careerPoint = (row: typeof data.seasons[number], metric?: EvidenceScope['metric'], expected?: number): PointDetail => ({
     title: `${rider.rider} · ${seasonLabel(row)}`,
-    description: `${expected ?? row.position ?? 'Unavailable'} ${metric ? metric.replaceAll('_', ' ') : 'championship rank'} in this source scope. ${confirmedFinal(row.lifecycle) ? 'Championship finality confirmed.' : 'Championship finality unverified.'}`,
+    description: `${expected ?? row.position ?? 'Unavailable'} ${metric ? metric.replaceAll('_', ' ') : 'championship rank'} in this source scope.`,
     links: [{ label: 'Open season championship', href: profilePath(params, {
       view: 'championship', rider: rider.rider_id, season: String(row.season), category: row.category,
     }) }],
@@ -97,7 +97,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
   })
   const finalRanks = new Map<string, number>()
   for (const row of ranked) {
-    const label = `P${row.position}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`
+    const label = `P${row.position}`
     finalRanks.set(label, (finalRanks.get(label) ?? 0) + 1)
   }
   return <>
@@ -116,7 +116,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
         {!data.titles.length && <p>Explore results and championship positions below.</p>}
       </div><div className="comeback-score">
         <span className="eyebrow">{statisticText(heroLabel)}</span><div className="recovery-value">{titleHero || totals.gp_appearances ? totals[heroMetric] : ranked.length}</div>
-        <p>{titleHero ? titlesConfirmed ? 'Confirmed final rank-one season/class results' : 'Rank-one records; finality not fully verified' : !totals.gp_appearances ? 'Season/class championship positions' : 'Grand Prix'}</p><div className="mini-stats"><div><strong>{new Set(data.seasons.map((row) => row.season)).size}</strong><span>seasons</span></div>
+        <p>{titleHero ? titlesConfirmed ? 'Confirmed final rank-one season/class results' : 'Rank-one season/class records' : !totals.gp_appearances ? 'Season/class championship positions' : 'Grand Prix'}</p><div className="mini-stats"><div><strong>{new Set(data.seasons.map((row) => row.season)).size}</strong><span>seasons</span></div>
           <div><strong>{new Set(data.seasons.map((row) => row.category)).size}</strong><span>category families</span></div></div>
         {!titleHero && totals.gp_appearances > 0 && <button className="text-button" onClick={() => setEvidence({ metric: heroMetric === 'titles' ? 'gp_appearances' : heroMetric, expected: totals[heroMetric] })}>Explore contributing records</button>}
       </div></div>
@@ -143,7 +143,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
           { id: rider.rider_id, name: 'Wins', type: 'bar', colors: riderStyle(rider.rider_id).token === '--cp-text-soft' ? '--cp-text' : undefined, x: racing.map(seasonLabel), y: racing.map((row) => row.gp_wins) },
           { id: 'other-podiums', name: 'Other podiums', type: 'bar', colors: '--cp-text-muted', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_podiums - row.gp_wins) },
         ] : [{ id: rider.rider_id, name: 'GP appearances', type: 'bar', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_appearances) }]} /> : <DrillPlot details={[ranked.map((row) => careerPoint(row))]} theme={theme} height={420} yTitle="Official championship rank" rank valueUnit="rank" series={[
-          { id: rider.rider_id, name: rider.rider, type: 'scatter', x: ranked.map((row) => `${seasonLabel(row)}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`), y: ranked.map((row) => row.position) },
+          { id: rider.rider_id, name: rider.rider, type: 'scatter', x: ranked.map(seasonLabel), y: ranked.map((row) => row.position) },
         ]} />}
       </section>
       <section className="panel" data-rider-chart="signature"><div className="section-heading"><div><p className="eyebrow">THE SIGNATURE</p>
@@ -163,15 +163,14 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       </section>
     </div>
     <DetailSection title="season-by-season record" note={`${data.seasons.length} season/class records`}><div className="section-heading"><div><p className="eyebrow">CHAPTER BY CHAPTER</p><h2>The season record</h2><p>Open any season to explore the title fight.</p></div></div>
-      <p className="panel-note">Ranks reflect the available standings snapshot. Rows without a "verified final" badge have not been independently verified as final.
-        This snapshot verification status does not mean the season is still running.</p>
+      <p className="panel-note">Ranks reflect the available standings snapshots.</p>
       <div className="table-scroll"><table><thead><tr><th>Season / class</th><th>Standings rank</th><th>GP wins</th><th>GP podiums</th>
         <th title="First-place finishes in available supported Q2 sessions, not complete historical or penalty-adjusted grid poles">Q2 poles</th></tr></thead>
         <tbody>{[...data.seasons].reverse().map((row) => <tr key={`${row.season}-${row.category}`}>
           <td><a href={profilePath(params, { view: 'championship', season: String(row.season), category: row.category })}>{seasonLabel(row)} <ArrowUpRight size={12} /></a></td>
           <td className="numeric" title={row.position == null ? 'Standings rank unavailable'
             : confirmedFinal(row.lifecycle) ? 'This exact standings snapshot has been reviewed as final'
-            : 'Final snapshot verification pending; season completion is a separate status'}>
+            : 'Rank in the stored standings snapshot'}>
             {row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · verified final' : ''}`}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP wins`} onClick={() => setEvidence({ metric: 'gp_wins', season: row.season, category: row.category, expected: row.gp_wins })}>{row.gp_wins}</button> : '\u2014'}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP podiums`} onClick={() => setEvidence({ metric: 'gp_podiums', season: row.season, category: row.category, expected: row.gp_podiums })}>{row.gp_podiums}</button> : '\u2014'}</td>
@@ -364,9 +363,9 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   const narrative = official && !final && ['close-finish', 'tie-break'].includes(data.story.kind) ? {
     ...data.story, headline: `${leader.rider}: officially ranked first.`,
     accent: 'Official standings, in source order.',
-    summary: 'Official positions and scores are preserved. Finality has not been verified.',
+    summary: 'Official positions and scores are preserved in source order.',
     metric_label: 'OFFICIAL RANK', metric: leader.position,
-    metric_note: 'Official rank; finality unverified',
+    metric_note: 'Official rank',
   } : data.story
   const storyRider = featured && marc ? marc : leader
   const last = data.rounds.at(-1)
@@ -393,8 +392,8 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
           <span className="eyebrow">{statisticText(narrative.metric_label)}</span>
           <div className="recovery-value">{narrative.metric}<ArrowUpRight size={35} aria-hidden="true" /></div>
           <p>{official && !final && narrative.metric_label === 'OFFICIAL RANK'
-            ? 'Official rank; finality unverified' : statisticText(narrative.metric_note)}</p>
-          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? 'final rank' : 'rank · finality unverified'}</span></div><div><strong>{featured && marc ? marc.points : leader.points}</strong><span>points</span></div></div>
+            ? 'Official rank' : statisticText(narrative.metric_note)}</p>
+          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? 'final rank' : 'standings rank'}</span></div><div><strong>{featured && marc ? marc.points : leader.points}</strong><span>points</span></div></div>
         </div>
       </div>
       {featured && story && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
@@ -442,8 +441,8 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
       </DetailSection>
     </div>
     {official && leader.source_url && <SourceNote><p><a href={leader.source_url} target="_blank" rel="noreferrer">{season} · official championship source</a></p></SourceNote>}
-    <SourceNote><p>Championship finality is {final ? 'confirmed for the matching reviewed standings snapshot' : 'not verified'}.
-      It does not establish complete race or timing archives, or certify independently corrected scores.</p>
+    <SourceNote><p>{final ? 'Finality is confirmed for the matching reviewed standings snapshot.' : 'Standings reflect the stored source snapshot.'}
+      {' '}Season completion does not establish complete race or timing archives, or certify independently corrected scores.</p>
       {final && data.lifecycle?.evidence && <p><a href={data.lifecycle.evidence.url} target="_blank" rel="noreferrer">Finality evidence</a> ·
         {data.lifecycle.evidence.review_note} · reviewed {data.lifecycle.evidence.confirmed_at}</p>}</SourceNote>
   </>

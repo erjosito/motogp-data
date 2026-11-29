@@ -173,7 +173,7 @@ describe('category selector and navigation', () => {
       expect(html).toContain('not complete historical or penalty-adjusted')
     })
 
-    it('separates standings snapshot verification from season completion in the season record', () => {
+    it('shows stored season ranks without presenting results as pending verification', () => {
       const season = { season: 2026, category: 'premier' as const, gp_appearances: 10, gp_wins: 1, gp_podiums: 2,
         sprint_wins: 0, sprint_appearances: 0, position: 2, points: 150, is_final: true, source_url: null }
       const data: RiderProfile = {
@@ -187,12 +187,11 @@ describe('category selector and navigation', () => {
       const html = renderToStaticMarkup(<RiderProfileContent data={data} params={new URLSearchParams()} theme="dark" />)
       const table = html.slice(html.indexOf('<h2>The season record'), html.indexOf('class="page-notes'))
       expect(table).toContain('<th>Standings rank</th>')
-      expect(table).toContain('have not been independently verified as final')
-      expect(table).toContain('does not mean the season is still running')
-      expect(table.match(/verification pending; season completion is a separate status">P2<\/td>/g)).toHaveLength(3)
+      expect(table).toContain('Ranks reflect the available standings snapshots.')
+      expect(table.match(/Rank in the stored standings snapshot">P2<\/td>/g)).toHaveLength(3)
       expect(table.match(/>P2 · verified final<\/td>/g)).toHaveLength(1)
       expect(table).toContain('title="Standings rank unavailable">—</td>')
-      expect(table).not.toContain('finality unverified')
+      expect(table).not.toMatch(/unverified|verification pending|not fully verified/i)
     })
   })
 
@@ -253,7 +252,7 @@ describe('category selector and navigation', () => {
         const updated = renderToStaticMarkup(<ChampionshipContent data={{
           ...data, season: 2032, is_final: false, lifecycle,
         }} category="350cc" theme={theme} />)
-        expect(updated).toContain(lifecycle?.status === 'official_final' ? '2032 · Final standings' : '2032 · Standings · finality unverified')
+        expect(updated).toContain(lifecycle?.status === 'official_final' ? '2032 · Final standings' : '2032 · Standings')
         expect(updated.includes('>CHAMPION</span>')).toBe(lifecycle?.status === 'official_final')
         for (const points of [9, 28, 46]) expect(updated).toContain(`class="strong numeric">${points}</td>`)
         expect(updated).toContain('does not establish complete race or timing archives')
@@ -263,7 +262,8 @@ describe('category selector and navigation', () => {
       ...data, season: 2026, season_activity: 'ended', lifecycle: { status: 'unknown', evidence: null },
     }} category="350cc" theme="dark" />)
     expect(ended).toContain('2026 · Season ended (operator confirmed)')
-    expect(ended).toContain('Championship finality is not verified')
+    expect(ended).toContain('Standings reflect the stored source snapshot.')
+    expect(ended).not.toMatch(/finality unverified|finality is not verified|verification pending/i)
     expect(ended).not.toContain('>CHAMPION</span>')
     const emptyEnded = renderToStaticMarkup(<ChampionshipContent data={{
       ...data, season: 2026, season_activity: 'ended', standings: [],
@@ -277,7 +277,7 @@ describe('category selector and navigation', () => {
     const data: Championship = {
       season: 1970, category: '350cc', standings_source: 'official', is_final: true,
       official_points_inconsistent: true, points_warning: 'Unresolved official source discrepancy',
-      points_correction: { note: 'Two independently sourced corrections; other totals remain unverified.',
+      points_correction: { note: 'Two independently sourced corrections; other totals retain their source scores.',
         source_url: 'https://en.wikipedia.org/wiki/1970_Grand_Prix_motorcycle_racing_season',
         corroborating_url: 'https://www.lequipe.fr/Moto/1970/moto-350cc-classement.html' },
       external_sources_used: false, rounds: [], gp_results: 0, weekends: 0,

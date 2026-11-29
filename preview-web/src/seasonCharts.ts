@@ -72,7 +72,7 @@ function suppliedScores(data: Championship): [SeasonChart, SeasonChart] {
   const riders = data.standings.slice(0, 10)
   const corrected = Boolean(data.points_correction)
   const note = corrected
-    ? 'Official ranks with two independently sourced point corrections; other totals remain unverified.'
+    ? 'Official ranks with two independently sourced point corrections; other totals retain their source scores.'
     : 'Source ranks and supplied scores are shown unchanged.'
   const pointsLabel = corrected ? 'Reported points' : 'Supplied points'
   const bars = pointsBars(data)

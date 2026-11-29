@@ -251,7 +251,7 @@ def season_story(data: dict) -> dict:
                 "Official positions and supplied scores are preserved unchanged."
             ),
             "metric_label": "OFFICIAL RANK", "metric": leader["position"],
-            "metric_note": "Official champion rank" if final else "Official rank; finality has not been verified",
+            "metric_note": "Official champion rank" if final else "Official rank",
             "context_url": None,
         }
     summary = (
@@ -268,7 +268,7 @@ def season_story(data: dict) -> dict:
         "accent": "The points tell the story.",
         "summary": summary,
         "metric_label": "POINTS AT THE TOP", "metric": leader["points"],
-        "metric_note": ("Official final total" if final else "Official standings; finality unverified") if official else "From imported GP + Sprint classifications",
+        "metric_note": ("Official final total" if final else "Official standings") if official else "From imported GP + Sprint classifications",
         "context_url": None,
     }
     marc_dominance = (data.get("category", "premier") == "premier" and season == 2025
@@ -291,8 +291,8 @@ def season_story(data: dict) -> dict:
         if second and gap == 0:
             story.update(headline="Equal points.", accent="Official ranks, unchanged.",
                          metric_label="POINTS BETWEEN THE TOP TWO", metric=0,
-                         metric_note="Official source order is preserved; finality has not been verified")
-        story["summary"] += " Finality has not been verified; these standings are not confirmed as a final championship result."
+                         metric_note="Official source order is preserved")
+        story["summary"] += " The standings preserve the official source order."
         return story
 
     comeback = data["comeback"]
@@ -308,7 +308,7 @@ def season_story(data: dict) -> dict:
         )
         if official:
             story["summary"] += (" The curve uses imported race points; the table preserves confirmed final official standings."
-                                if final else " The curve uses imported race points; finality of the official standings has not been verified.")
+                                if final else " The curve uses imported race points; the table preserves the official standings snapshot.")
     elif marc_dominance:
         story.update(
             kind="dominance",
@@ -469,7 +469,7 @@ def build_rider_profile(rider: dict, races: list[dict], standings: list[dict],
         summary = f"{best['gp_wins']} GP wins in {best['season']}: the strongest winning season."
     elif titles:
         summary = ("A career defined by confirmed championship-winning seasons."
-                   if len(confirmed_titles) == len(titles) else "A career defined by rank-one championship records; finality has not been verified for every snapshot.")
+                   if len(confirmed_titles) == len(titles) else "A career defined by rank-one championship records.")
     else:
         summary = "The seasons, results and championship positions that tell this rider's story."
     for venue in venues.values():
