@@ -54,6 +54,20 @@ complete historical or penalty-adjusted grid poles). Supported coverage begins i
 missing evidence displays an em dash. Cell tooltips identify the rider's available
 Q2 event count, and the page-bottom methodology explains partial coverage.
 
+`GET /api/riders/{rider_id}/race-evidence` exposes the recorded rows behind profile
+counts. `metric` accepts `gp_wins` (default), `gp_podiums` (including wins),
+`gp_other_podiums`, `gp_appearances`, `sprint_wins`, or `sprint_appearances`.
+Optional `season`, family `category`, canonical `class`, `event`, `session`, and
+`circuit` filter the same records. The response is `{metric, total, limit, offset,
+records}`; `limit` is 1–100 (default 50), and `offset` is nonnegative. Results
+retain event/session IDs, actual class, circuit key, position, points, status and
+source kind, with external evidence URL when available. They use the profile's
+finished-session and modern scoring rules; historical missing points stay null.
+Totals describe the filtered stored records, not certified career completeness.
+Venue totals retain their existing name grouping and include `circuits` breakdowns
+by physical circuit key; missing circuit names have a null key. Event, session
+and analysis metadata also expose circuit keys or actual classes where available.
+
 Career profiles use a reusable identity card with individually reviewed
 biography facts where collected. Face portraits are omitted for every rider,
 including riders with approved photos; there are no initials tiles, placeholder

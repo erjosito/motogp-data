@@ -16,11 +16,11 @@ from fastapi.staticfiles import StaticFiles
 
 from sql_connection import connect_to_sql
 from category_scope import (
-    CATEGORY_FAMILIES, category_sql, normalize_category, official_points_inconsistent,
+    CATEGORY_FAMILIES, canonical_category, category_sql, normalize_category, official_points_inconsistent,
     recorded_q2_poles,
 )
 from rider_profiles import read_enrichment
-from circuit_catalog import circuit_details, projected_outline
+from circuit_catalog import circuit_details, circuit_key, projected_outline
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number, read_number
 from standings_corrections import corrected_standings
@@ -30,6 +30,17 @@ app = FastAPI(title="MotoGP Preview API", docs_url="/api/docs", openapi_url="/ap
 api = APIRouter()
 logger = logging.getLogger(__name__)
 MARC_ID = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
+PROFILE_RACE_FILTER = """
+    s.status = 'FINISHED' AND s.session_type IN ('RAC','SPR')
+    AND (e.season_year < 1990 OR EXISTS (
+        SELECT 1 FROM dbo.vw_effective_classifications scored
+        WHERE scored.session_id = s.session_id AND scored.points > 0
+    ))
+"""
+
+
+def event_circuit_key(name, place):
+    return circuit_key(name, place or "") if name else None
 
 
 def selected_class(category: str, column: str = "s.category") -> str:
@@ -378,10 +389,17 @@ def build_rider_profile(rider: dict, races: list[dict], standings: list[dict],
         season["gp_wins"] += position == 1
         season["gp_podiums"] += position is not None and 1 <= position <= 3
         venue_name = race["circuit_name"] or race["event_name"]
-        venue = venues.setdefault(venue_name, {"venue": venue_name, "appearances": 0, "wins": 0, "podiums": 0})
+        venue = venues.setdefault(venue_name, {"venue": venue_name, "appearances": 0, "wins": 0, "podiums": 0, "circuits": {}})
         venue["appearances"] += 1
         venue["wins"] += position == 1
         venue["podiums"] += position is not None and 1 <= position <= 3
+        circuit = event_circuit_key(race["circuit_name"], race.get("circuit_place"))
+        detail = venue["circuits"].setdefault(circuit, {
+            "circuit_key": circuit, "appearances": 0, "wins": 0, "podiums": 0,
+        })
+        detail["appearances"] += 1
+        detail["wins"] += position == 1
+        detail["podiums"] += position is not None and 1 <= position <= 3
     for row in standings:
         family = rider_category(row["category"])
         if family is None:
@@ -428,6 +446,8 @@ def build_rider_profile(rider: dict, races: list[dict], standings: list[dict],
                    if len(confirmed_titles) == len(titles) else "A career defined by rank-one championship records; finality has not been verified for every snapshot.")
     else:
         summary = "The seasons, results and championship positions that tell this rider's story."
+    for venue in venues.values():
+        venue["circuits"] = sorted(venue["circuits"].values(), key=lambda row: row["circuit_key"] or "")
     return {
         "rider": rider, "headline": headline, "summary": summary, "totals": {**totals, "titles": len(titles)},
         "seasons": career, "titles": titles, "best_season": best,
@@ -524,16 +544,12 @@ def rider_profile(rider_id: str):
     """, (rider_id,))
     if not riders:
         raise HTTPException(404, "Rider not found.")
-    races = query("""
+    races = query(f"""
         SELECT e.season_year AS season, s.category, s.session_type, c.position,
-               e.circuit_name, e.event_name
+               e.circuit_name, e.circuit_place, e.event_name
         FROM dbo.vw_effective_classifications c
         JOIN sessions s ON s.session_id = c.session_id JOIN events e ON e.event_id = s.event_id
-        WHERE c.rider_id = ? AND s.status = 'FINISHED' AND s.session_type IN ('RAC','SPR')
-            AND (e.season_year < 1990 OR EXISTS (
-                SELECT 1 FROM dbo.vw_effective_classifications scored
-                WHERE scored.session_id = s.session_id AND scored.points > 0
-            ))
+        WHERE c.rider_id = ? AND {PROFILE_RACE_FILTER}
         ORDER BY e.season_year, s.category, s.session_id
     """, (rider_id,))
     raw_standings = query("""
@@ -562,6 +578,101 @@ def rider_profile(rider_id: str):
     if not profile["seasons"]:
         raise HTTPException(404, "No Grand Prix career evidence is available for this rider.")
     return profile
+
+
+@api.get("/api/riders/{rider_id}/race-evidence")
+def rider_race_evidence(
+    rider_id: str, metric: str = "gp_wins",
+    season: int | None = Query(default=None, ge=1949, le=3000),
+    category: str | None = None, actual_class: str | None = Query(default=None, alias="class"),
+    event: str | None = None, session: str | None = None, circuit: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    metrics = {
+        "gp_wins": "s.session_type = 'RAC' AND c.position = 1",
+        "gp_podiums": "s.session_type = 'RAC' AND c.position BETWEEN 1 AND 3",
+        "gp_other_podiums": "s.session_type = 'RAC' AND c.position BETWEEN 2 AND 3",
+        "gp_appearances": "s.session_type = 'RAC'",
+        "sprint_wins": "s.session_type = 'SPR' AND c.position = 1",
+        "sprint_appearances": "s.session_type = 'SPR'",
+    }
+    if metric not in metrics:
+        raise HTTPException(422, "Unsupported rider race metric.")
+    if category is not None:
+        selected_class(category)
+    if actual_class is not None:
+        try:
+            if canonical_category(actual_class) != actual_class:
+                raise ValueError("Class must be canonical")
+        except ValueError:
+            raise HTTPException(422, "Unsupported canonical class.")
+        if category is not None and rider_category(actual_class) != category:
+            raise HTTPException(422, "Class does not belong to category family.")
+    if not query("SELECT rider_id FROM riders WHERE rider_id = ?", (rider_id,)):
+        raise HTTPException(404, "Rider not found.")
+
+    family_scope = " OR ".join(f"({selected_class(family)})" for family in CATEGORY_FAMILIES)
+    predicates = ["c.rider_id = ?", PROFILE_RACE_FILTER, metrics[metric], f"({family_scope})"]
+    params = [rider_id]
+    if season is not None:
+        predicates.append("e.season_year = ?")
+        params.append(season)
+    if category is not None:
+        predicates.append(selected_class(category))
+    if actual_class is not None:
+        predicates.append("LOWER(REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')) = ?")
+        params.append(normalize_category(actual_class))
+    for value, column in ((event, "e.event_id"), (session, "s.session_id")):
+        if value is not None:
+            predicates.append(f"{column} = ?")
+            params.append(value)
+    if circuit is not None:
+        candidates = query("""
+            SELECT DISTINCT e.event_id, e.circuit_name, e.circuit_place
+            FROM events e JOIN sessions s ON s.event_id = e.event_id
+            JOIN dbo.vw_effective_classifications c ON c.session_id = s.session_id
+            WHERE c.rider_id = ?
+        """, (rider_id,))
+        event_ids = [row["event_id"] for row in candidates
+                     if event_circuit_key(row["circuit_name"], row["circuit_place"]) == circuit]
+        if not event_ids:
+            return {"metric": metric, "total": 0, "limit": limit, "offset": offset, "records": []}
+        if len(event_ids) > 2000:
+            raise HTTPException(422, "Circuit scope has too many events; narrow the request.")
+        predicates.append(f"e.event_id IN ({','.join('?' for _ in event_ids)})")
+        params.extend(event_ids)
+
+    source = f"""
+        FROM dbo.vw_effective_classifications c
+        JOIN sessions s ON s.session_id = c.session_id
+        JOIN events e ON e.event_id = s.event_id
+        LEFT JOIN dbo.external_classifications external_result
+            ON external_result.session_id = c.session_id AND external_result.rider_id = c.rider_id
+        LEFT JOIN dbo.external_candidates candidate ON candidate.candidate_id = external_result.candidate_id
+        WHERE {' AND '.join(f'({predicate})' for predicate in predicates)}
+    """
+    total = query(f"SELECT COUNT(*) AS total {source}", tuple(params))[0]["total"]
+    records = query(f"""
+        SELECT * FROM (
+            SELECT e.season_year AS season, s.category, e.event_id, e.event_name, e.short_name,
+                   e.date_end, e.circuit_name, e.circuit_place, s.session_id, s.session_type,
+                   s.session_label, s.session_number, s.session_date, s.status AS session_status,
+                   c.rider_id, c.position, c.points, c.status, c.team_id, c.constructor_id,
+                   c.constructor_name, c.rider_number, c.source_kind,
+                   CASE WHEN c.source_kind IN ('external', 'official-api+external')
+                        THEN candidate.evidence_url ELSE NULL END AS source_url,
+                   ROW_NUMBER() OVER (ORDER BY e.season_year, e.date_end, e.event_id, s.session_date,
+                                      s.session_id, c.rider_id) AS evidence_row
+            {source}
+        ) evidence WHERE evidence_row > ? AND evidence_row <= ?
+        ORDER BY evidence_row
+    """, tuple([*params, offset, offset + limit]))
+    for record in records:
+        record.pop("evidence_row")
+        record["class"] = canonical_category(record.pop("category"))
+        record["category"] = rider_category(record["class"])
+        record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
+    return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
 
 
 @api.get("/api/riders/{rider_id}/enrichment")
@@ -642,8 +753,8 @@ def rider_portrait_image(rider_id: str, width: int, season: int = Query(ge=1949,
 @api.get("/api/events")
 def events(season: int = Query(ge=1949, le=3000), category: str = "premier"):
     scope = selected_class(category)
-    return query(f"""
-        SELECT e.event_id, e.short_name, e.event_name, e.circuit_name,
+    rows = query(f"""
+        SELECT e.event_id, e.short_name, e.event_name, e.circuit_name, e.circuit_place,
                e.country_name, e.date_end
         FROM events e WHERE e.season_year = ? AND EXISTS (
             SELECT 1 FROM sessions s WHERE s.event_id = e.event_id AND {scope}
@@ -652,6 +763,9 @@ def events(season: int = Query(ge=1949, le=3000), category: str = "premier"):
                 ) OR EXISTS (SELECT 1 FROM laps l WHERE l.session_id = s.session_id))
         ) ORDER BY e.date_end, e.short_name
     """, (season,))
+    for row in rows:
+        row["circuit_key"] = event_circuit_key(row["circuit_name"], row["circuit_place"])
+    return rows
 
 
 @api.get("/api/events/{event_id}/sessions")
@@ -659,8 +773,8 @@ def sessions(event_id: str, category: str = "premier"):
     scope = selected_class(category)
     if not query("SELECT event_id FROM events WHERE event_id = ?", (event_id,)):
         raise HTTPException(404, "Grand Prix not found.")
-    return query(f"""
-        SELECT s.session_id, s.session_type, s.session_label, s.session_date,
+    rows = query(f"""
+        SELECT s.session_id, s.event_id, s.category, s.session_type, s.session_number, s.session_label, s.session_date,
                s.weather, s.air_temp, s.ground_temp
         FROM sessions s WHERE s.event_id = ? AND {scope}
             AND s.status = 'FINISHED' AND (EXISTS (
@@ -668,6 +782,9 @@ def sessions(event_id: str, category: str = "premier"):
             ) OR EXISTS (SELECT 1 FROM laps l WHERE l.session_id = s.session_id))
         ORDER BY s.session_date, s.session_number
     """, (event_id,))
+    for row in rows:
+        row["class"] = canonical_category(row["category"])
+    return rows
 
 
 @api.get("/api/championship")
@@ -785,12 +902,15 @@ def analysis(session_id: str, category: str = "premier"):
     metadata = query(f"""
         SELECT s.session_id, s.session_label, s.session_type, s.session_date,
                s.weather, s.air_temp, s.ground_temp, e.event_id, e.short_name,
-               e.event_name, e.circuit_name, e.country_name, e.season_year, s.category
+               e.event_name, e.circuit_name, e.circuit_place, e.country_name, e.season_year, s.category,
+               s.session_number
         FROM sessions s JOIN events e ON e.event_id = s.event_id
         WHERE s.session_id = ? AND {scope}
     """, (session_id,))
     if not metadata:
         raise HTTPException(404, "Session not found.")
+    metadata[0]["class"] = canonical_category(metadata[0]["category"])
+    metadata[0]["circuit_key"] = event_circuit_key(metadata[0]["circuit_name"], metadata[0]["circuit_place"])
     results = query("""
         SELECT c.*, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number,
                t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
