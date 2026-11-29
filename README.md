@@ -407,6 +407,10 @@ The GP and date of the latest imported result are shown explicitly; missing GPs
 can affect standings. **Data coverage** retains the historical
 database statistics and coverage charts. Navigation and filters are preserved
 when switching between English, Spanish, and Italian.
+Explicit timing links initially select every requested rider with eligible
+samples, rather than applying the native top-five/eight/three defaults. Manual
+subsets and empty selections remain intact on rerun and report return; unlinked
+reports retain their existing defaults and Speed Trap's empty-means-all behavior.
 
 Classic labels an official standings table **final** only when the shared
 reviewed final-import confirmation matches its exact season, source class and

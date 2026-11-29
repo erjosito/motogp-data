@@ -202,6 +202,11 @@ def reset_analysis_selection(state, scope):
         state["_analysis_scope"] = scope
 
 
+def initialize_timing_riders(key, options, default):
+    initial = options if "_requested_rider_ids" in st.session_state else default
+    st.session_state.setdefault(key, list(initial))
+
+
 def season_category(family, year):
     labels = CATEGORY_FAMILIES[family]
     transition = {"premier": 2002, "intermediate": 2010, "lightweight": 2012}
@@ -2157,7 +2162,7 @@ elif viz == "🏎 Lap Times":
         st.info(t("no_lap_data")); st.stop()
     all_r = sorted(clean["rider"].unique())
     default = [r for r in class_df["rider"].tolist() if r in all_r][:5] if not class_df.empty else all_r[:5]
-    st.session_state.setdefault("lap_r", [r for r in default if r in all_r])
+    initialize_timing_riders("lap_r", all_r, [r for r in default if r in all_r])
     sel = st.multiselect(t("riders"), all_r, key="lap_r")
     if sel:
         f = clean[clean["rider"].isin(sel)]
@@ -2223,7 +2228,8 @@ elif viz == "📍 Position Battle":
         top5 = [r for r in class_df["rider"].tolist() if r in all_r][:5]
     else:
         top5 = all_r[:5]
-    sel = st.multiselect(t("riders"), all_r, default=top5, key="pos_r")
+    initialize_timing_riders("pos_r", all_r, top5)
+    sel = st.multiselect(t("riders"), all_r, key="pos_r")
     if sel:
         fig = px.line(pos_df[pos_df["rider"].isin(sel)], x="lap_number", y="pos",
                       color="rider", markers=True, title=t("position_per_lap"),
@@ -2248,7 +2254,8 @@ elif viz == "📊 Lap Distribution":
 
     all_r = sorted(clean["rider"].unique())
     default = [r for r in class_df["rider"].tolist() if r in all_r][:8] if not class_df.empty else all_r[:8]
-    sel = st.multiselect(t("riders"), all_r, default=default, key="dist_r")
+    initialize_timing_riders("dist_r", all_r, default)
+    sel = st.multiselect(t("riders"), all_r, key="dist_r")
 
     if not sel:
         st.info(t("select_rider")); st.stop()
@@ -2377,7 +2384,8 @@ elif viz == "🛞 Tyre Degradation":
     v = clean[clean["lap_number"] > 1].copy()
     all_r = sorted(v["rider"].unique())
     default = [r for r in class_df["rider"].tolist() if r in all_r][:5] if not class_df.empty else all_r[:3]
-    sel = st.multiselect(t("riders"), all_r, default=[r for r in default if r in all_r], key="tyre_r")
+    initialize_timing_riders("tyre_r", all_r, [r for r in default if r in all_r])
+    sel = st.multiselect(t("riders"), all_r, key="tyre_r")
     if sel:
         f = v[v["rider"].isin(sel)].copy()
         f["stint_lap"] = f.groupby(["rider", "run_number"]).cumcount() + 1
@@ -2529,8 +2537,8 @@ elif viz == "⚡ Speed Trap":
 
     all_r = sorted(v["rider"].unique())
     default = [r for r in class_df["rider"].tolist() if r in all_r][:8] if not class_df.empty else all_r[:8]
-    sel = st.multiselect(t("riders_leave_empty"), all_r,
-                         default=[r for r in default if r in all_r], key="spd_r")
+    initialize_timing_riders("spd_r", all_r, [r for r in default if r in all_r])
+    sel = st.multiselect(t("riders_leave_empty"), all_r, key="spd_r")
 
     vf = v[v["rider"].isin(sel)] if sel else v
 
