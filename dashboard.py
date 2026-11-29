@@ -180,6 +180,9 @@ DEPENDENT_WIDGETS = (
     "dist_lap_source_destination", "dist_lap_source_destination_page",
     "dist_sector_source_destination", "dist_sector_source_destination_page",
     "degradation_source_destination", "degradation_source_destination_page",
+    "gap_source_prefix", "gap_source_destination", "gap_source_destination_page",
+    "position_source_prefix", "position_source_destination", "position_source_destination_page",
+    "position_eligibility_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -287,6 +290,11 @@ VIEW_FILTER_KEYS = (
     "_dist_sector_source_destination_chart",
     "_degradation_source_destination_page_scope", "_degradation_source_destination_page_chart",
     "_degradation_source_destination_chart",
+    "_gap_source_prefix_scope", "_gap_source_prefix_chart",
+    "_gap_source_destination_page_scope", "_gap_source_destination_page_chart", "_gap_source_destination_chart",
+    "_position_source_prefix_scope", "_position_source_prefix_chart",
+    "_position_source_destination_page_scope", "_position_source_destination_page_chart",
+    "_position_source_destination_chart", "_position_eligibility_scope",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -508,6 +516,38 @@ def lap_selection_record(selection, records):
     except ValueError as error:
         st.error(t("navigation_error", reason=str(error)))
         st.stop()
+
+
+def timing_prefix_key(rider, lap):
+    return json.dumps([rider, int(lap)])
+
+
+def select_timing_prefix(selection, values, key, *, scope):
+    groups = {
+        timing_prefix_key(row.rider, row.lap_number): row
+        for row in values.itertuples(index=False) if pd.notna(row.value)
+    }
+    if st.session_state.get(f"_{key}_scope") != scope:
+        st.session_state[key] = None
+        st.session_state[f"_{key}_scope"] = scope
+        st.session_state.pop(f"_{key}_chart", None)
+    try:
+        selected = selected_chart_group(selection["selection"]["points"], list(groups))
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    if selected is None:
+        st.session_state.pop(f"_{key}_chart", None)
+    elif st.session_state.get(f"_{key}_chart") != selected:
+        st.session_state[key] = selected
+        st.session_state[f"_{key}_chart"] = selected
+    if st.session_state.get(key) not in groups:
+        st.session_state[key] = None
+    chosen = st.selectbox(
+        t("timing_source_point"), list(groups), index=None, key=key,
+        format_func=lambda value: f"{groups[value].rider} · {t('lap')} {groups[value].lap_number} · {groups[value].value:g}",
+    )
+    return groups[chosen] if chosen is not None else None
 
 
 def render_lap_details(records, key, chart_record=None):
@@ -2199,18 +2239,36 @@ elif viz == "🏎 Lap Times":
             caption=t("classic_lap_evidence_method"),
         )
         if len(sel) > 1 and sel_session.session_type in ("RAC", "SPR"):
-            timing = race_elapsed(laps_df[laps_df["rider"].isin(sel)])
+            gap_inputs = laps_df[laps_df["rider"].isin(sel)]
+            timing = race_elapsed(gap_inputs)
             cum = timing.pivot(index="lap_number", columns="rider", values="elapsed")
             cum = cum.where(cum.notna().all(axis=1), axis=0)
             gap = cum.sub(cum.min(axis=1), axis=0).reset_index().melt(
                 id_vars="lap_number", var_name="rider", value_name="gap")
             st.caption(t("race_timing_limits"))
+            gap["prefix_key"] = [
+                timing_prefix_key(row.rider, row.lap_number) for row in gap.itertuples(index=False)
+            ]
             fig2 = px.line(gap, x="lap_number", y="gap", color="rider",
                            title=t("cumulative_gap"),
-                           labels={"lap_number": t("lap"), "gap": t("gap") + " (s)"})
+                           labels={"lap_number": t("lap"), "gap": t("gap") + " (s)"},
+                           custom_data=["prefix_key"])
             fig2.update_layout(height=400)
             fig2.update_traces(connectgaps=False)
-            st.plotly_chart(fig2, width="stretch")
+            selection = st.plotly_chart(
+                fig2, width="stretch", key=f"cumulative_gap_{sel_session.session_id}_{tuple(sel)}",
+                on_select="rerun", selection_mode="points",
+            )
+            prefix = select_timing_prefix(
+                selection, gap.rename(columns={"gap": "value"}), "gap_source_prefix",
+                scope=(str(sel_session.session_id), tuple(sel)),
+            )
+            if prefix is not None:
+                render_lap_sources(
+                    gap_inputs[gap_inputs["lap_number"].le(prefix.lap_number)], "gap_source_destination",
+                    scope=(str(sel_session.session_id), tuple(sel), prefix.lap_number),
+                    caption=t("classic_gap_evidence_method"), expanded=True,
+                )
         elif len(sel) > 1:
             st.info(t("race_timing_only"))
 
@@ -2244,16 +2302,46 @@ elif viz == "📍 Position Battle":
     initialize_timing_riders("pos_r", all_r, top5)
     sel = st.multiselect(t("riders"), all_r, key="pos_r")
     if sel:
-        fig = px.line(pos_df[pos_df["rider"].isin(sel)], x="lap_number", y="pos",
+        position_points = pos_df[pos_df["rider"].isin(sel)].copy()
+        position_points["prefix_key"] = [
+            timing_prefix_key(row.rider, row.lap_number) for row in position_points.itertuples(index=False)
+        ]
+        fig = px.line(position_points, x="lap_number", y="pos",
                       color="rider", markers=True, title=t("position_per_lap"),
-                      labels={"lap_number": t("lap"), "pos": t("position")})
+                      labels={"lap_number": t("lap"), "pos": t("position")},
+                      custom_data=["prefix_key"])
         max_pos_val = int(pos_df[pos_df["rider"].isin(sel)]["pos"].max())
         fig.update_traces(connectgaps=False)
         fig.update_layout(height=500,
                           yaxis=dict(autorange=False, dtick=1, range=[max_pos_val + 0.5, 0.5], tick0=1),
                           xaxis=dict(dtick=1, tick0=0),
                           hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"position_comparison_{sel_session.session_id}_{tuple(sel)}",
+            on_select="rerun", selection_mode="points",
+        )
+        prefix = select_timing_prefix(
+            selection, position_points.rename(columns={"pos": "value"}), "position_source_prefix",
+            scope=(str(sel_session.session_id), tuple(sel)),
+        )
+        if prefix is not None:
+            st.caption(t("classic_position_evidence_method"))
+            pages = max(1, (len(class_df) + 49) // 50)
+            eligibility_scope = (str(sel_session.session_id), prefix.lap_number)
+            if st.session_state.get("_position_eligibility_scope") != eligibility_scope:
+                st.session_state["position_eligibility_page"] = 1
+                st.session_state["_position_eligibility_scope"] = eligibility_scope
+            if st.session_state.get("position_eligibility_page") not in range(1, pages + 1):
+                st.session_state["position_eligibility_page"] = 1
+            page = st.number_input(t("position_eligibility_page"), min_value=1, max_value=pages,
+                                   key="position_eligibility_page", disabled=pages == 1)
+            st.caption(t("source_page_count", page=page, pages=pages, total=len(class_df)))
+            st.dataframe(class_df.iloc[(page - 1) * 50:page * 50], hide_index=True, width="stretch")
+            render_lap_sources(
+                laps_df[laps_df["lap_number"].le(prefix.lap_number)], "position_source_destination",
+                scope=(str(sel_session.session_id), prefix.lap_number),
+                caption=t("classic_position_prefix_inputs"), expanded=True,
+            )
 
 
 # =====================================================================

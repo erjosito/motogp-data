@@ -1324,6 +1324,135 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(set(records["rider_id"]), {"rider-1", "rider-2"})
             self.assertTrue(records["run_number"].notna().all())
 
+    def test_gap_and_rank_points_expose_full_raw_prefixes_not_one_lap_identity(self):
+        def timing_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["rider-1", "rider-2", "rider-3"]
+            if "l.lap_number, l.lap_time" in sql:
+                for rider in (1, 2, 3):
+                    rows.loc[rows["rider_id"].eq(f"rider-{rider}"), "lap_time"] = (
+                        "1:45.000" if rider == 3 else "1:40.000")
+                pit = rows["rider_id"].eq("rider-1") & rows["lap_number"].eq(2)
+                rows.loc[pit, "lap_time"] = "2:30.000"
+                rows.loc[pit, "is_pit"] = True
+            return rows
+
+        self.read_sql.side_effect = timing_query
+        app = self.start_race_analysis()
+        app.multiselect(key="lap_r").set_value(["Sample Rider 1", "Sample Rider 2"]).run()
+        native_plotly = st.plotly_chart
+        prefix = json.dumps(["Sample Rider 1", 3])
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("cumulative_gap_"):
+                self.assertEqual(figure.data[0].customdata[-1].tolist(), [prefix])
+                self.assertEqual(figure.data[0].y[-1], 50)
+                return {"selection": {"points": [{"customdata": [prefix]}]}}
+            if kwargs.get("key", "").startswith("position_comparison_"):
+                self.assertEqual(figure.data[0].customdata[-1].tolist(), [prefix])
+                self.assertEqual(figure.data[0].y[-1], 3)
+                return {"selection": {"points": [{"customdata": [prefix]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="gap_source_prefix").value, prefix)
+            records = [table.value for table in app.dataframe if "lap_number" in table.value.columns][-1]
+            self.assertEqual(len(records), 6)
+            self.assertEqual(set(records["rider_id"]), {"rider-1", "rider-2"})
+            self.assertEqual(records["lap_sec"].sum(), 650)
+            raw = ("por-race", "rider-1", 2)
+            app.selectbox(key="gap_source_destination").set_value(raw).run()
+            details = [table.value for table in app.dataframe if "lap_number" in table.value.columns][-1]
+            self.assertTrue(details.iloc[0]["is_pit"])
+            self.assertEqual(details.iloc[0]["lap_time"], "2:30.000")
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="gap_source_prefix").value, prefix)
+            self.assertEqual(app.selectbox(key="gap_source_destination").value, raw)
+            app.radio(key="view_nav_race").set_value("viz_position").run()
+            app.multiselect(key="pos_r").set_value(["Sample Rider 1"]).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="position_source_prefix").value, prefix)
+            records = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+            self.assertEqual(len(records), 9)
+            self.assertEqual(set(records["rider_id"]), {"rider-1", "rider-2", "rider-3"})
+            self.assertEqual(records["lap_sec"].sum(), 965)
+            eligibility = next(table.value for table in app.dataframe if "total_laps" in table.value.columns)
+            self.assertEqual(eligibility["rider_id"].tolist(), ["rider-1", "rider-2", "rider-3"])
+            first_lap = json.dumps(["Sample Rider 1", 1])
+            app.selectbox(key="position_source_prefix").set_value(first_lap).run()
+            records = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+            self.assertEqual(len(records), 3)
+            first_input = ("por-race", "rider-2", 1)
+            app.selectbox(key="position_source_destination").set_value(first_input).run()
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="pos_r").value, ["Sample Rider 1"])
+            self.assertEqual(app.selectbox(key="position_source_prefix").value, first_lap)
+            self.assertEqual(app.selectbox(key="position_source_destination").value, first_input)
+
+    def test_position_prefix_bounds_51_eligibility_and_lap_inputs_and_restores_both_pages(self):
+        def large_timing_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "SELECT c.position" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=f"Rank Rider {index:03d}", rider_id=f"rider-{index:03d}",
+                         position=index, total_laps=1)
+                    for index in range(1, 52)
+                ])
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=f"Rank Rider {index:03d}", rider_id=f"rider-{index:03d}",
+                         lap_number=1, lap_time=f"{(100 + index) // 60}:{(100 + index) % 60:02d}.000")
+                    for index in range(1, 52)
+                ])
+            return rows
+
+        self.read_sql.side_effect = large_timing_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_race"] = "viz_position"
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        app.multiselect(key="pos_r").set_value(["Rank Rider 001"]).run()
+        prefix = json.dumps(["Rank Rider 001", 1])
+        app.selectbox(key="position_source_prefix").set_value(prefix).run()
+        self.assertFalse(app.exception)
+        eligibility = next(table.value for table in app.dataframe if "total_laps" in table.value.columns)
+        laps = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+        self.assertEqual(len(eligibility), 50)
+        self.assertEqual(len(laps), 50)
+        self.assertEqual(len(app.selectbox(key="position_source_destination").options), 50)
+        app.number_input(key="position_eligibility_page").set_value(2).run()
+        app.number_input(key="position_source_destination_page").set_value(2).run()
+        eligibility = next(table.value for table in app.dataframe if "total_laps" in table.value.columns)
+        laps = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+        self.assertEqual(eligibility["rider_id"].tolist(), ["rider-051"])
+        self.assertEqual(laps["rider_id"].tolist(), ["rider-051"])
+        self.assertEqual(len(app.selectbox(key="position_source_destination").options), 1)
+        raw = ("por-race", "rider-051", 1)
+        app.selectbox(key="position_source_destination").set_value(raw).run()
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="position_source_prefix").value, prefix)
+        self.assertEqual(app.number_input(key="position_eligibility_page").value, 2)
+        self.assertEqual(app.number_input(key="position_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="position_source_destination").value, raw)
+
     def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)

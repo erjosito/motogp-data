@@ -476,6 +476,14 @@ preserved, not interpreted as tyre age or proof of tyre replacements.
 Recorded tyre labels, raw lap identities, bounded pages and exact selection
 remain available through circuit-report return.
 
+Lap Times cumulative-gap and Position Battle points select derived timing
+comparisons, not fabricated raw lap identities. Gap sources include every
+selected rider-name timing prefix; rank sources include all loaded timing
+prefixes and the complete classification total-laps eligibility inputs, even
+outside the plotted subset. Pit, slow and invalid recorded rows remain inputs;
+pace cleaning is not reapplied. Raw lap details and classification inputs are
+bounded to 50 rows per page and preserve comparison/page/selection on return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.
