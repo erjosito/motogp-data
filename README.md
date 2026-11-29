@@ -628,6 +628,13 @@ all-input mode exposes the complete career ranking cohort. Original NULLs,
 aliases and unfinished-session inputs remain; counts are validated before
 bounded exact actions and source return. Raw SQL batches stay below 2,100 binds.
 
+Cross-Year Circuit Pace sources preserve the original per-session/name minimum
+of parsed winner-classification best-lap times and non-pit lap times. Separate
+classification and lap minimum flags keep classification-only fallbacks from
+being presented as raw laps. Missing/invalid raw times remain visible in input
+cohorts; bounded exact classification/lap actions retain circuit selections,
+source group, page and row on return.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

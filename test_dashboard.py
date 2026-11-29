@@ -334,6 +334,37 @@ def sample_pole_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_cross_pace_query(sql, conn=None, params=None):
+    if "s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time" in sql:
+        base = dict(
+            season_year=2026, date_end="2026-11-22", circuit_name="Sample Circuit",
+            circuit_place="Sample City", event_id="por", short_name="POR", category="MotoGP",
+            session_type="RAC", session_label="Race", session_status="FINISHED", position=1,
+            points=25, status="INSTND", source_kind="official-api", t1=None, t2=None, t3=None,
+            t4=None, speed_kmh=None, is_pit=False, tyre=None,
+        )
+        return pd.DataFrame([
+            *[dict(base, session_id="por-race", rider_id="a", rider="Winner",
+                   best_lap_time="1:40.000", lap_number=lap,
+                   lap_time="1:39.000" if lap == 1 else None if lap == 54 else "1:41.000")
+              for lap in range(1, 55)],
+            dict(base, session_id="por-fallback", rider_id="b", rider="Fallback Winner",
+                 best_lap_time="1:38.000", lap_number=None, lap_time=None, is_pit=None),
+        ])
+    if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+        return pd.DataFrame([dict(
+            event_id="por", circuit_name="Sample Circuit", circuit_place="Sample City",
+            country_name="Sample Country", season_year=2026,
+        )])
+    rows = sample_grid_query(sql, conn, params)
+    if "SELECT e.circuit_name, e.short_name" in sql:
+        rows = rows[rows["season_year"].eq(2026)].copy()
+        rows["circuit_name"] = "Sample Circuit"
+        rows["circuit_place"] = "Sample City"
+        rows["session_id"] = "por-race"
+    return rows
+
+
 def sample_reliability_query(sql, conn=None, params=None):
     if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
         rows = pd.DataFrame([
@@ -1759,6 +1790,77 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn("s.status='FINISHED'", sql)
             self.assertNotIn("c.points >", sql)
         self.assertIsNone(calls[0][1][3])
+
+    def test_cross_pace_sources_keep_classification_only_fallback_without_fake_lap(self):
+        self.read_sql.side_effect = sample_cross_pace_query
+        native_plotly = st.plotly_chart
+        group = json.dumps([
+            "por-fallback", 2026, "2026-11-22", circuit_key("Sample Circuit", "Sample City"), "Fallback Winner",
+        ])
+
+        def select_fallback(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_pace_points_"):
+                self.assertEqual(sorted(float(value) for trace in figure.data for value in trace.y), [98, 99])
+                return {"selection": {"points": [{"customdata": [group]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_fallback):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_circuit_pace")},
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="cross_pace_source_group").value, group)
+            records = app.dataframe[0].value
+            self.assertEqual(records["rider_id"].tolist(), ["b"])
+            self.assertTrue(records["classification_minimum_input"].all())
+            self.assertFalse(any(item.key == "cross_pace_source_lap" for item in app.selectbox))
+            self.assertFalse(any("lap_number" in item.value for item in app.dataframe))
+
+    def test_cross_pace_raw_lap_page_two_navigation_retains_exact_raw_inputs(self):
+        self.read_sql.side_effect = sample_cross_pace_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_circuit_pace")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = json.dumps([
+            "por-race", 2026, "2026-11-22", circuit_key("Sample Circuit", "Sample City"), "Winner",
+        ])
+        app.selectbox(key="cross_pace_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        laps = next(item.value for item in app.dataframe if "lap_number" in item.value)
+        self.assertEqual(len(laps), 50)
+        self.assertEqual(laps["lap_minimum_input"].sum(), 1)
+        self.assertFalse(laps["classification_minimum_input"].any())
+        app.number_input(key="cross_pace_source_lap_page").set_value(2).run()
+        laps = next(item.value for item in app.dataframe if "lap_number" in item.value)
+        self.assertEqual(len(laps), 4)
+        self.assertTrue(laps["lap_time"].isna().any())
+        record = ("por-race", "a", 54)
+        app.selectbox(key="cross_pace_source_lap").set_value(record).run()
+        app.button(key="cross_pace_source_lap_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="cross_pace_source_lap_page").value, 2)
+        self.assertEqual(app.selectbox(key="cross_pace_source_lap").value, record)
+        app.button(key="cross_pace_source_lap_record_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.multiselect(key="pc").value, [circuit_key("Sample Circuit", "Sample City")])
+        self.assertEqual(app.number_input(key="cross_pace_source_lap_page").value, 2)
+        self.assertEqual(app.selectbox(key="cross_pace_source_lap").value, record)
 
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))

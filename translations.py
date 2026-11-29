@@ -301,6 +301,11 @@ TRANSLATIONS = {
     },
     "gain_source_all": {"en": "All eligibility, ranking and density inputs", "es": "Todas las entradas de elegibilidad, ranking y densidad", "it": "Tutti gli input di idoneità, graduatoria e densità"},
     "pole_source_all": {"en": "All career ranking inputs", "es": "Todas las entradas del ranking histórico", "it": "Tutti gli input della graduatoria storica"},
+    "cross_pace_source_method": {
+        "en": "Original race-winner classification best-lap values and every non-pit lap input to this session/name minimum. Classification and lap minimum flags are separate: a classification fallback is not a recorded lap. Invalid or missing raw times remain visible; classification-only points have no lap identity.",
+        "es": "Mejores vueltas de resultados originales de ganadores y todas las vueltas sin entrada a boxes usadas en el mínimo de sesión/nombre. Las marcas de mínimo de resultados y vueltas son distintas: una referencia del resultado no es una vuelta registrada. Se conservan tiempos ausentes o inválidos; un punto solo de resultado no tiene identidad de vuelta.",
+        "it": "Migliori giri dei risultati originali dei vincitori e tutti i giri senza pit usati nel minimo sessione/nome. I flag di minimo dei risultati e dei giri sono distinti: il valore del risultato non è un giro registrato. Restano visibili tempi assenti o invalidi; un punto solo da risultato non ha identità di giro.",
+    },
     "pole_source_method": {
         "en": "Exact original Q2 rank-one inputs from the existing qualifying era. Rider markers retain their separate SQL year/name/constructor groups; constructor sources include every contributing name group. All-input mode exposes the career ranking cohort. NULL constructors, aliases and unfinished-session records remain inputs; unfinished sessions cannot be opened as race classifications.",
         "es": "Entradas originales exactas de primeros puestos Q2 de la época existente. Los puntos por piloto conservan grupos SQL separados de año/nombre/constructor; los de constructor incluyen todos los nombres. El modo completo muestra el ranking histórico. Constructores nulos, alias y sesiones no finalizadas se conservan; estas últimas no se abren como resultados.",

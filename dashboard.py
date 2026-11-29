@@ -189,6 +189,8 @@ DEPENDENT_WIDGETS = (
     "competitiveness_source_destination", "competitiveness_source_destination_page",
     "gain_source_group", "gain_source_destination", "gain_source_destination_page",
     "pole_source_group", "pole_source_destination", "pole_source_destination_page",
+    "cross_pace_source_group", "cross_pace_source_destination", "cross_pace_source_destination_page",
+    "cross_pace_source_lap", "cross_pace_source_lap_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -328,6 +330,10 @@ VIEW_FILTER_KEYS = (
     "_gain_source_destination_page_chart", "_gain_source_destination_chart",
     "_pole_source_scope", "_pole_source_chart", "_pole_source_destination_page_scope",
     "_pole_source_destination_page_chart", "_pole_source_destination_chart",
+    "_cross_pace_source_scope", "_cross_pace_source_chart",
+    "_cross_pace_source_destination_page_scope", "_cross_pace_source_destination_page_chart",
+    "_cross_pace_source_destination_chart", "_cross_pace_source_lap_page_scope",
+    "_cross_pace_source_lap_page_chart", "_cross_pace_source_lap_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -7327,13 +7333,17 @@ elif viz == "📈 Cross-Year":
 
         pace = premier_q("""
             SELECT e.season_year, e.date_end, e.circuit_name, e.circuit_place,
-                s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time
+                s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time,
+                e.event_id, e.short_name, s.category, s.session_type, s.session_label,
+                s.status AS session_status, c.rider_id, c.position, c.points, c.status, c.source_kind,
+                l.lap_number, l.t1, l.t2, l.t3, l.t4, l.speed_kmh, l.is_pit, l.tyre
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
             LEFT JOIN laps l ON l.session_id=s.session_id AND l.rider_id=c.rider_id AND l.is_pit=0
             WHERE s.session_type = 'RAC' AND c.position = 1""")
         if not pace.empty:
+            raw_pace = pace.copy()
             pace["sec"] = pd.concat([
                 pd.to_numeric(pace["best_lap_time"].apply(lap_to_sec)),
                 pd.to_numeric(pace["lap_time"].apply(lap_to_sec)),
@@ -7350,9 +7360,16 @@ elif viz == "📈 Cross-Year":
             ["session_id", "season_year", "date_end", "circuit", "circuit_name", "rider"],
             dropna=False, as_index=False,
         )["sec"].min().sort_values(["date_end", "session_id"])
+        pace["_source_group"] = [
+            json.dumps([row.session_id, int(row.season_year),
+                        None if pd.isna(row.date_end) else str(row.date_end), row.circuit,
+                        None if pd.isna(row.rider) else row.rider])
+            for row in pace.itertuples()
+        ]
         circuit_names = pace.drop_duplicates("circuit").set_index("circuit")["circuit_name"].to_dict()
         circuits = sorted(circuit_names, key=lambda key: circuit_names[key])
-        sc = st.multiselect(t("circuits_multiselect"), circuits, default=circuits[:5],
+        sc = st.multiselect(t("circuits_multiselect"), circuits,
+                            default=None if "pc" in st.session_state else circuits[:5],
                             format_func=circuit_names.get, key="pc")
         if sc:
             for circuit in sc:
@@ -7363,11 +7380,69 @@ elif viz == "📈 Cross-Year":
             selected_pace = pace[pace["circuit"].isin(sc)].copy()
             selected_pace["circuit"] = selected_pace["circuit"].map(circuit_names)
             fig = px.scatter(selected_pace, x="season_year", y="sec",
-                             color="circuit", hover_data=["rider", "date_end"],
+                             color="circuit", hover_data=["rider", "date_end"], custom_data=["_source_group"],
                              title=t("winner_best_lap_by_year"),
                              labels={"season_year": t("year"), "sec": t("lap_s"),
                                      "circuit": t("circuit")})
             fig.update_layout(height=500, xaxis_tickformat="d")
-            st.plotly_chart(fig, width="stretch")
+            source_scope = (selected_category, tuple(sc), tuple(selected_pace["_source_group"]))
+            if st.session_state.get("_cross_pace_source_scope") != source_scope:
+                st.session_state.update(cross_pace_source_group=None, _cross_pace_source_scope=source_scope,
+                                        _cross_pace_source_chart=None)
+            selection = st.plotly_chart(
+                fig, width="stretch", key=f"cross_pace_points_{source_scope}",
+                on_select="rerun", selection_mode="points",
+            )
+            groups = {row["_source_group"]: row for _, row in pace[pace["circuit"].isin(sc)].iterrows()}
+            try:
+                chosen = selected_chart_group(selection["selection"]["points"], groups)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if chosen is None:
+                st.session_state.pop("_cross_pace_source_chart", None)
+            elif st.session_state.get("_cross_pace_source_chart") != chosen:
+                st.session_state["cross_pace_source_group"] = chosen
+                st.session_state["_cross_pace_source_chart"] = chosen
+            if st.session_state.get("cross_pace_source_group") not in groups:
+                st.session_state["cross_pace_source_group"] = None
+            with st.expander(t("contributing_records"), expanded=True):
+                st.caption(t("cross_pace_source_method"))
+                chosen = st.selectbox(
+                    t("metric"), list(groups), index=None, key="cross_pace_source_group",
+                    format_func=lambda value: (
+                        f"{groups[value]['season_year']} · {groups[value]['circuit_name']} · "
+                        f"{groups[value]['rider']} · {groups[value]['session_id']}"
+                    ),
+                )
+                if chosen is not None:
+                    point = groups[chosen]
+                    records = raw_pace[
+                        raw_pace["session_id"].eq(point["session_id"])
+                        & raw_pace["season_year"].eq(point["season_year"])
+                        & raw_pace["date_end"].fillna("").astype(str).eq(
+                            "" if pd.isna(point["date_end"]) else str(point["date_end"]))
+                        & (raw_pace["rider"].eq(point["rider"]) | (raw_pace["rider"].isna() & pd.isna(point["rider"])))
+                    ].copy()
+                    records["classification_best_sec"] = pd.to_numeric(records["best_lap_time"].apply(lap_to_sec))
+                    records["lap_sec"] = pd.to_numeric(records["lap_time"].apply(lap_to_sec))
+                    records["classification_minimum_input"] = records["classification_best_sec"].eq(point["sec"])
+                    records["lap_minimum_input"] = records["lap_sec"].eq(point["sec"])
+                    classifications = records.drop(columns=[
+                        "lap_number", "lap_time", "lap_sec", "t1", "t2", "t3", "t4",
+                        "speed_kmh", "is_pit", "tyre", "lap_minimum_input",
+                    ]).drop_duplicates(["session_id", "rider_id"])
+                    classifications = page_source_records(
+                        classifications, "cross_pace_source_destination", scope=(source_scope, chosen),
+                    )
+                    st.dataframe(classifications, hide_index=True, width="stretch")
+                    if not classifications.empty:
+                        render_session_actions(classifications, "cross_pace_source_destination")
+                    lap_inputs = records[records["lap_number"].notna()].copy()
+                    if not lap_inputs.empty:
+                        render_lap_sources(
+                            lap_inputs, "cross_pace_source_lap", scope=(source_scope, chosen),
+                            caption=t("cross_pace_source_method"), expanded=True,
+                        )
 
 render_number_artwork_credits()
