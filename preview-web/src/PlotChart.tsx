@@ -37,6 +37,12 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
   const container = useRef<HTMLDivElement>(null)
   const [error, setError] = useState(false)
   const [compact, setCompact] = useState(false)
+  const pointCallback = useRef(onPoint)
+  useEffect(() => { pointCallback.current = onPoint }, [onPoint])
+  useEffect(() => {
+    const element = container.current
+    return () => { if (element) Plotly.purge(element) }
+  }, [])
   useEffect(() => {
     const element = container.current
     if (!element) return
@@ -125,10 +131,32 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     }).then((plot) => {
       if (!active) return
       setError(false)
-      if (onPoint) plot.on('plotly_click', (event: PlotMouseEvent) => {
-        const point = event.points[0]
-        if (point && Number.isInteger(point.curveNumber) && Number.isInteger(point.pointNumber)) {
-          onPoint(point.curveNumber, point.pointNumber)
+      plot.removeAllListeners('plotly_click')
+      plot.on('plotly_click', (event: PlotMouseEvent) => {
+        const candidates = event.points.filter((point) => Number.isInteger(point.curveNumber) && Number.isInteger(point.pointNumber))
+        let selected = candidates.length === 1 ? candidates[0] : undefined
+        if (candidates.length > 1 && Number.isFinite(event.event?.clientX) && Number.isFinite(event.event?.clientY)) {
+          // Unified hover reports several traces, not necessarily the clicked marker.
+          let closest = Infinity
+          for (const candidate of candidates) {
+            const fullData: unknown = Reflect.get(candidate, 'fullData')
+            if (!fullData || typeof fullData !== 'object' || !('uid' in fullData) || typeof fullData.uid !== 'string') continue
+            const uid = fullData.uid
+            const trace = Array.from(element.querySelectorAll('.scatterlayer .trace')).find((node) => node.classList.contains(`trace${uid}`))
+            const marker = Array.from(trace?.querySelectorAll('.point') ?? []).find((node) => {
+              const datum: unknown = Reflect.get(node, '__data__')
+              return datum != null && typeof datum === 'object' && 'i' in datum && datum.i === candidate.pointNumber
+            })
+            if (!marker) continue
+            const bounds = marker.getBoundingClientRect()
+            if (!bounds.width || !bounds.height) continue
+            const distance = Math.hypot(bounds.x + bounds.width / 2 - event.event.clientX,
+              bounds.y + bounds.height / 2 - event.event.clientY)
+            if (distance < closest) { closest = distance; selected = candidate }
+          }
+        }
+        if (selected) {
+          pointCallback.current?.(selected.curveNumber, selected.pointNumber)
         }
       })
     }).catch((failure: unknown) => {
@@ -137,9 +165,8 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     })
     return () => {
       active = false
-      Plotly.purge(element)
     }
-  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, compact, annotations, onPoint])
+  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, compact, annotations])
   return <>
     {error && <p role="alert">This chart could not be rendered. The values remain available in the tables.</p>}
     <div ref={container} style={{ width: '100%', height }} />
