@@ -513,6 +513,12 @@ It preserves actual class, nullable points, source kind and exact entity IDs;
 podiums include wins. Each selected contributor can open its exact classification,
 the corresponding year/class circuit scope, or a contextual Paddock race link.
 These native records do not depend on the provisional HTTP evidence endpoints.
+Circuit winner bars likewise expose their current name-group classifications,
+with a keyboard equivalent and wins/podium contributor selectors. Multiple
+rider IDs within an existing display-name group remain visible; selecting a
+single source row, not a rider-name lookup, determines the race action.
+These are real contributing classification rows for the current circuit scope,
+not timing/qualifying inputs or a new finished-session/scoring methodology.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
