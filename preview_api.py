@@ -1033,14 +1033,20 @@ def timing_evidence(
     sector: int | None = Query(default=None, ge=1, le=4),
     limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
 ):
-    metrics = {"paddock_timed_laps", "paddock_sector_best", "paddock_sector_benchmark", "classic_clean_laps"}
+    metrics = {"paddock_timed_laps", "paddock_sector_best", "paddock_sector_benchmark",
+               "classic_clean_laps", "classic_sector_best", "classic_sector_benchmark",
+               "classic_sector_distribution"}
+    sector_metrics = {"paddock_sector_best", "paddock_sector_benchmark", "classic_sector_best",
+                      "classic_sector_benchmark", "classic_sector_distribution"}
     if metric not in metrics:
         raise HTTPException(422, "Unsupported timing evidence metric.")
-    if sector is not None and metric not in ("paddock_sector_best", "paddock_sector_benchmark"):
+    if sector is not None and metric not in sector_metrics:
         raise HTTPException(422, "Sector scope requires a sector metric.")
-    if metric == "classic_clean_laps" and (exclude_pit != 1 or exclude_slow != 1):
+    if metric == "classic_sector_distribution" and sector is None:
+        raise HTTPException(422, "Sector is required for Classic sector distribution.")
+    if metric.startswith("classic_") and (exclude_pit != 1 or exclude_slow != 1):
         raise HTTPException(422, "Classic clean laps always exclude pit and slow laps.")
-    if metric == "paddock_sector_benchmark" and riders is not None:
+    if metric in ("paddock_sector_benchmark", "classic_sector_benchmark") and riders is not None:
         raise HTTPException(422, "The sector benchmark includes all session riders.")
     selected = None if riders is None else set(riders.split(",")) if riders else set()
     if selected is not None and ("" in selected or len(selected) > 100):
@@ -1067,7 +1073,7 @@ def timing_evidence(
         LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = l.session_id AND c.rider_id = l.rider_id
         WHERE l.session_id = ? ORDER BY l.rider_id, l.lap_number
     """, (session_id,))
-    classic = metric == "classic_clean_laps"
+    classic = metric.startswith("classic_")
     usable = []
     for row in rows:
         value = classic_lap_seconds(row["lap_time"]) if classic else seconds(row["lap_time"])
@@ -1090,18 +1096,46 @@ def timing_evidence(
             medians = {rider_id: statistics.median(values) for rider_id, values in times.items()}
             usable = [row for row in usable if math.floor(row["lap_seconds"] * 1000 + 0.5) * 100
                       <= medians[row["rider_id"]] * 115]
-    if metric in ("paddock_sector_best", "paddock_sector_benchmark"):
+    if metric in ("classic_sector_best", "classic_sector_benchmark", "classic_sector_distribution"):
+        groups = defaultdict(set)
+        for row in usable:
+            groups[row["rider"]].add(row["rider_id"])
+        if selected is not None and any(ids & selected and not ids <= selected for ids in groups.values()):
+            raise HTTPException(422, "Select all rider IDs sharing the Classic display-name group.")
+        for row in usable:
+            values = [classic_lap_seconds(row[key]) for key in ("t1", "t2", "t3", "t4")]
+            row["_sector_values"] = [value if value is not None and not math.isnan(value) else None for value in values]
+            row["sectors"] = [value if value is not None and math.isfinite(value) else None
+                              for value in row["_sector_values"]]
+            row["sector_nonfinite"] = [
+                None if value is None or math.isfinite(value)
+                else "positive_infinity" if value > 0 else "negative_infinity"
+                for value in row["_sector_values"]
+            ]
+            row["name_group_rider_ids"] = sorted(groups[row["rider"]])
+        if metric == "classic_sector_distribution":
+            usable = [row for row in usable if row["_sector_values"][sector - 1] is not None]
+    if metric in ("paddock_sector_best", "paddock_sector_benchmark", "classic_sector_best", "classic_sector_benchmark"):
+        def sector_group(row):
+            if metric == "classic_sector_best":
+                return row["rider"]
+            if metric == "paddock_sector_best":
+                return row["rider_id"]
+            return None
+
         best = {}
         for row in usable:
-            group = row["rider_id"] if metric == "paddock_sector_best" else None
-            for index, value in enumerate(row["sectors"], 1):
+            group = sector_group(row)
+            values = row["_sector_values"] if classic else row["sectors"]
+            for index, value in enumerate(values, 1):
                 if value is not None and (sector is None or sector == index):
                     key = (group, index)
                     best[key] = min(best.get(key, value), value)
         contributions = []
         for row in usable:
-            group = row["rider_id"] if metric == "paddock_sector_best" else None
-            indexes = [index for index, value in enumerate(row["sectors"], 1)
+            group = sector_group(row)
+            values = row["_sector_values"] if classic else row["sectors"]
+            indexes = [index for index, value in enumerate(values, 1)
                        if value is not None and (group, index) in best and value == best[(group, index)]]
             if indexes:
                 row["contributing_sectors"] = indexes
@@ -1109,6 +1143,8 @@ def timing_evidence(
         usable = contributions
     if selected is not None:
         usable = [row for row in usable if row["rider_id"] in selected]
+    for row in usable:
+        row.pop("_sector_values", None)
     return {"metric": metric, "session": context, "total": len(usable), "limit": limit, "offset": offset,
             "records": usable[offset:offset + limit]}
 

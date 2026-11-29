@@ -137,6 +137,14 @@ empty value selecting none; benchmark metrics always use all riders.
 strictly-less-than-115% rule. Timing records are not interpolated. The full
 session is read before filtering and pagination so medians and bests remain
 faithful even when only some riders or one page are requested.
+`classic_sector_best` and `classic_sector_benchmark` return the tied minima of
+Classic's sector heatmap; `classic_sector_distribution` returns its non-null
+sector samples and requires `sector`. Classic groups by display name, so records
+disclose `name_group_rider_ids`; a selected name collision must include every ID
+in that session or the request is rejected. This is not a rider identity merge.
+Non-finite parsed values retain their original text and are identified in
+`sector_nonfinite` rather than emitted as invalid JSON numbers. Evidence is
+session-scoped: multi-session name collisions require separate validation.
 
 Career profiles use a reusable identity card with individually reviewed
 biography facts where collected. Face portraits are omitted for every rider,

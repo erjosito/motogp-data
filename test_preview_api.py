@@ -925,6 +925,35 @@ class CategoryApiTests(unittest.TestCase):
         boundary = self.client.get("/api/sessions/session-0/timing-evidence?metric=classic_clean_laps").json()
         self.assertEqual([row["lap_number"] for row in boundary["records"]], [1, 2, 6])
 
+    def test_classic_sector_evidence_discloses_name_groups_and_nonfinite_values(self):
+        for rider, name in (("id1", "Shared Name"), ("id2", "Shared Name"), ("id3", "Other")):
+            self.db.execute("INSERT INTO riders VALUES (?, ?, NULL)", (rider, name))
+        for rider, t1, t2, t3, t4 in (("id1", "7", "inf", "-inf", "nan"),
+                                      ("id2", "2", "inf", "2", None),
+                                      ("id3", "3", "9", "3", "4")):
+            self.db.execute("INSERT INTO laps VALUES ('session-0',?,1,'100',?,?,?,?,NULL,0,1,NULL,NULL)",
+                            (rider, t1, t2, t3, t4))
+        for prefix in ("", "/paddock"):
+            base = prefix + "/api/sessions/session-0/timing-evidence?"
+            self.assertEqual(self.client.get(base + "metric=classic_sector_best&sector=1&riders=id1").status_code, 422)
+            result = self.client.get(base + "metric=classic_sector_best&sector=1&riders=id1,id2").json()
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["records"][0]["rider_id"], "id2")
+            self.assertEqual(result["records"][0]["name_group_rider_ids"], ["id1", "id2"])
+            self.assertEqual(result["records"][0]["contributing_sectors"], [1])
+            infinity = self.client.get(base + "metric=classic_sector_best&sector=2&riders=id1,id2").json()
+            self.assertEqual(infinity["total"], 2)
+            self.assertEqual(infinity["records"][0]["sector_nonfinite"][1], "positive_infinity")
+            self.assertIsNone(infinity["records"][0]["sectors"][1])
+            negative = self.client.get(base + "metric=classic_sector_benchmark&sector=3").json()
+            self.assertEqual(negative["total"], 1)
+            self.assertEqual(negative["records"][0]["sector_nonfinite"][2], "negative_infinity")
+            distribution = self.client.get(base + "metric=classic_sector_distribution&sector=4").json()
+            self.assertEqual([row["rider_id"] for row in distribution["records"]], ["id3"])
+            self.assertEqual(self.client.get(base + "metric=classic_sector_distribution").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=classic_sector_benchmark&riders=id1").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=classic_sector_best&riders=").json()["total"], 0)
+
     def test_unsupported_keys_are_rejected_before_database_access(self):
         with patch.object(preview_api, "query") as query:
             for endpoint in ["/seasons", "/events?season=2026", "/events/gp/sessions",
