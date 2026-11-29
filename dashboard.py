@@ -28,6 +28,7 @@ from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import dnf_source_evidence, reliability_contributors
+from classic_coverage_evidence import coverage_source_sql
 from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors, team_progression_contributors
 from classic_championship_evidence import championship_contributors
@@ -200,6 +201,11 @@ DEPENDENT_WIDGETS = (
     "dominance_source_year", "dominance_source_mode",
     "dominance_source_destination", "dominance_source_destination_page",
     "dominance_source_standing_destination", "dominance_source_standing_page",
+    "home_coverage_source_group", "home_coverage_source_page",
+    "home_coverage_source_destination", "home_coverage_source_event", "home_coverage_source_event_class",
+    "home_coverage_source_lap",
+    "comparison_coverage_source_group", "comparison_coverage_source_page",
+    "comparison_coverage_source_destination",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -359,6 +365,9 @@ VIEW_FILTER_KEYS = (
     "_dominance_source_destination_page_scope", "_dominance_source_destination_page_chart",
     "_dominance_source_destination_chart", "_dominance_source_standing_page_scope",
     "_dominance_source_standing_page_chart",
+    "_home_coverage_source_scope", "_home_coverage_source_chart",
+    "_home_coverage_source_page_scope", "_comparison_coverage_source_scope",
+    "_comparison_coverage_source_chart", "_comparison_coverage_source_page_scope",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1950,6 +1959,100 @@ def load_archive_source_rows(year, category, metric):
     """, [year, category])
 
 
+def coverage_source_choice(choices, metric, *, family, years=(), filter_label=False, label=None,
+                           count=None, title):
+    group = json.dumps([family, metric, list(years), filter_label, label])
+    choices[group] = dict(metric=metric, family=family, years=tuple(years), filter_label=filter_label,
+                          label=label, count=count, title=title)
+    return group
+
+
+def render_coverage_sources(choices, channels, key):
+    scope = tuple(choices)
+    if st.session_state.get(f"_{key}_scope") != scope:
+        st.session_state[f"{key}_group"] = None
+        st.session_state[f"_{key}_scope"] = scope
+        st.session_state[f"_{key}_chart"] = {}
+    chart_state = st.session_state.setdefault(f"_{key}_chart", {})
+    for channel, selection in channels:
+        try:
+            chosen = selected_chart_group(selection["selection"]["points"], choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            chart_state.pop(channel, None)
+        elif chart_state.get(channel) != chosen:
+            st.session_state[f"{key}_group"] = chosen
+            chart_state[channel] = chosen
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("coverage_source_method"))
+        if st.session_state.get(f"{key}_group") not in choices:
+            st.session_state[f"{key}_group"] = None
+        chosen = st.selectbox(t("metric"), list(choices), index=None, key=f"{key}_group",
+                              format_func=lambda value: choices[value]["title"])
+        if chosen is None:
+            return
+        source = choices[chosen]
+        filters = {name: source[name] for name in ("years", "filter_label", "label")}
+        sql, params, identity = coverage_source_sql(source["metric"], **filters)
+        total = int(premier_q(sql, params, family=source["family"]).iloc[0]["source_total"])
+        if source["count"] is not None and total != int(source["count"]):
+            st.error(t("navigation_error", reason="Source count does not match the displayed coverage population"))
+            st.stop()
+        page_scope = (chosen, total)
+        if st.session_state.get(f"_{key}_page_scope") != page_scope:
+            st.session_state[f"{key}_page"] = 1
+            st.session_state[f"_{key}_page_scope"] = page_scope
+            for suffix in ("destination", "event", "event_class", "lap"):
+                st.session_state.pop(f"{key}_{suffix}", None)
+        pages = max(1, math.ceil(total / 50))
+        if st.session_state.get(f"{key}_page") not in range(1, pages + 1):
+            st.session_state[f"{key}_page"] = 1
+        page = st.number_input(t("source_page"), min_value=1, max_value=pages,
+                               key=f"{key}_page", step=1, disabled=pages == 1)
+        st.caption(t("source_page_count", page=page, pages=pages, total=total))
+        if not total:
+            return
+        sql, params, identity = coverage_source_sql(source["metric"], **filters, offset=(page - 1) * 50)
+        records = premier_q(sql, params, family=source["family"])
+        if (len(records) != min(50, total - (page - 1) * 50)
+                or not records["source_total"].eq(total).all()
+                or records[list(identity)].isna().any().any()
+                or records.duplicated(list(identity)).any()):
+            st.error(t("navigation_error", reason="Coverage source page has changed or has invalid physical identities"))
+            st.stop()
+        records = records.drop(columns="source_total")
+        st.dataframe(records, hide_index=True, width="stretch")
+        if "lap_number" in records:
+            render_lap_details(records, f"{key}_lap")
+        elif "session_id" in records:
+            if "rider_id" not in records:
+                records = records.assign(rider_id=None)
+            render_session_actions(records, f"{key}_destination")
+        elif "event_id" in records:
+            events = {row.event_id: row for row in records.itertuples()}
+            if st.session_state.get(f"{key}_event") not in events:
+                st.session_state[f"{key}_event"] = None
+            event = st.selectbox(t("grand_prix_label"), list(events), index=None, key=f"{key}_event",
+                                 format_func=lambda value: f"{events[value].season_year} · {events[value].short_name} · {value}")
+            if event is not None:
+                record = events[event]
+                classes = premier_q("SELECT DISTINCT category FROM sessions WHERE event_id=? ORDER BY category",
+                                    [event], family=source["family"])["category"].tolist()
+                class_key = f"{key}_event_class"
+                if st.session_state.get(class_key) not in classes:
+                    st.session_state[class_key] = None
+                actual = st.selectbox(t("category"), classes, index=None, key=class_key)
+                if actual is None:
+                    return
+                st.button(t("explore_season_report"), key=f"{key}_open_season", on_click=open_season_report,
+                          args=(record.season_year, actual))
+                st.button(t("open_circuit_report"), key=f"{key}_circuit", on_click=open_circuit_report,
+                          args=(record.circuit_name, record.circuit_place, source["family"],
+                                record.season_year, canonical_category(actual)))
+
+
 def render_dominance_sources(champ, sources, family, channels):
     scope = (family, tuple((int(year), source["champion"]) for year, source in sources.items()))
     choices = {json.dumps([int(year), mode]): (int(year), mode)
@@ -2528,6 +2631,7 @@ if highlight and not class_df.empty:
 
 if comparison_categories and len(comparison_categories) > 1:
     comparisons = []
+    comparison_sources = {}
     for family in comparison_categories:
         counts = premier_q("""
             SELECT e.season_year AS Year, COUNT(DISTINCT s.session_id) AS Sessions,
@@ -2537,21 +2641,34 @@ if comparison_categories and len(comparison_categories) > 1:
         """, family=family)
         counts = with_season_category(counts, "Year", family)
         counts = counts.rename(columns={t("category"): "Category"})
+        counts["_coverage_source"] = [
+            coverage_source_choice(
+                comparison_sources, "races", family=family, years=(int(row.Year),),
+                count=row.Races, title=f"{row.Category} · {row.Year} · {t('imported_race_sessions')}",
+            ) for row in counts.itertuples()
+        ]
+        for row in counts.itertuples():
+            coverage_source_choice(
+                comparison_sources, "sessions", family=family, years=(int(row.Year),),
+                count=row.Sessions, title=f"{row.Category} · {row.Year} · {t('home_sessions_count')}",
+            )
         comparisons.append(counts)
     counts = pd.concat(comparisons, ignore_index=True)
     st.subheader(t("category_comparison"))
     st.caption(t("category_comparison_help", category=category_label(selected_category)))
     if not counts.empty:
         counts["Year"] = counts["Year"].astype(str)
-        st.plotly_chart(
+        comparison_selection = st.plotly_chart(
             px.bar(counts, x="Year", y="Races", color="Category", barmode="group",
+                   custom_data=["_coverage_source"],
                    labels={"Races": t("imported_race_sessions"), "Category": t("category")}),
-            width="stretch",
+            width="stretch", key="comparison_coverage_chart", on_select="rerun", selection_mode="points",
         )
-        st.dataframe(counts.rename(columns={
+        st.dataframe(counts.drop(columns="_coverage_source").rename(columns={
             "Year": t("year"), "Category": t("category"),
             "Sessions": t("home_sessions_count"), "Races": t("imported_race_sessions"),
         }), hide_index=True, width="stretch")
+        render_coverage_sources(comparison_sources, [("races", comparison_selection)], "comparison_coverage_source")
 
 
 # =====================================================================
@@ -2718,6 +2835,16 @@ if viz == "🏠 Home":
     c4.metric(t("home_riders_count"), int(s.n_riders))
     c5.metric(t("home_laps_count"), f"{int(s.n_laps):,}")
     c6.metric(t("home_circuits_count"), int(s.n_circuits))
+    coverage_sources = {}
+    coverage_channels = []
+    for metric, count, title in [
+        ("events", s.n_events, t("home_gp_count")), ("sessions", s.n_sessions, t("home_sessions_count")),
+        ("classifications", s.n_classifications, t("classifications")), ("laps", s.n_laps, t("home_laps_count")),
+        ("participants", s.n_riders, t("home_riders_count")), ("teams", s.n_teams, t("team")),
+        ("seasons", s.n_seasons, t("metric_seasons")), ("circuits", s.n_circuits, t("home_circuits_count")),
+        ("countries", s.n_countries, t("countries_visited")),
+    ]:
+        coverage_source_choice(coverage_sources, metric, family=selected_category, count=count, title=title)
 
     st.divider()
 
@@ -2732,12 +2859,20 @@ if viz == "🏠 Home":
             "GROUP BY season_year ORDER BY season_year"
         )
         evts_yr["Year"] = evts_yr["Year"].astype(str)
+        evts_yr["_coverage_source"] = [
+            coverage_source_choice(coverage_sources, "events", family=selected_category, years=(int(row.Year),),
+                                   count=row.Events, title=f"{row.Year} · {t('home_gp_count')}")
+            for row in evts_yr.itertuples()
+        ]
         fig = px.bar(evts_yr, x="Year", y="Events", text="Events",
+                     custom_data=["_coverage_source"],
                      color="Events", color_continuous_scale="Blues")
         fig.update_layout(height=350, coloraxis_showscale=False,
                           yaxis=dict(range=[0, evts_yr["Events"].max() * 1.2]))
         fig.update_traces(textposition="outside")
-        st.plotly_chart(fig, width="stretch")
+        coverage_channels.append(("events", st.plotly_chart(
+            fig, width="stretch", key="home_coverage_events", on_select="rerun", selection_mode="points",
+        )))
         st.caption(t("races_coverage_explanation"))
 
     with col_right:
@@ -2751,6 +2886,15 @@ if viz == "🏠 Home":
         """)
         data_cov["Year"] = data_cov["Year"].astype(str)
         data_cov["No Sectors"] = data_cov["Laps"] - data_cov["With_Sectors"]
+        lap_choices = {metric: [
+            coverage_source_choice(
+                coverage_sources, metric, family=selected_category, years=(int(row["Year"]),),
+                count=row[column], title=f"{row['Year']} · {title}",
+            ) for _, row in data_cov.iterrows()
+        ] for metric, column, title in [
+            ("laps", "Laps", t("lap_entries")), ("sectors_t1", "With_Sectors", t("coverage_source_t1")),
+            ("without_t1", "No Sectors", t("coverage_source_without_t1")),
+        ]}
         fig = px.bar(data_cov, x="Year",
                      y=["With_Sectors", "No Sectors"],
                      title=t("laps_sector_per_season"),
@@ -2761,14 +2905,21 @@ if viz == "🏠 Home":
                           yaxis=dict(range=[0, max(1, data_cov["Laps"].max()) * 1.2]
                                      if not data_cov.empty else [0, 1]),
                           legend=dict(orientation="h", yanchor="bottom", y=1.02))
+        for trace in fig.data:
+            trace.customdata = [[group] for group in lap_choices[
+                "sectors_t1" if trace.name == "With_Sectors" else "without_t1"
+            ]]
         # Add text labels for total laps
         fig.add_trace(go.Scatter(
             x=data_cov["Year"], y=data_cov["Laps"],
             mode="text", text=data_cov["Laps"].astype(str),
             textposition="top center", textfont=dict(size=10),
             showlegend=False,
+            customdata=[[group] for group in lap_choices["laps"]],
         ))
-        st.plotly_chart(fig, width="stretch")
+        coverage_channels.append(("laps", st.plotly_chart(
+            fig, width="stretch", key="home_coverage_laps", on_select="rerun", selection_mode="points",
+        )))
         st.caption(t("laps_coverage_explanation"))
 
     st.divider()
@@ -2786,12 +2937,24 @@ if viz == "🏠 Home":
             GROUP BY r.full_name ORDER BY Wins DESC
         """)
         if not wins.empty:
+            wins["_coverage_source"] = [
+                coverage_source_choice(
+                    coverage_sources, "rider_wins", family=selected_category, filter_label=True,
+                    label=None if pd.isna(row.Rider) else row.Rider, count=row.Wins,
+                    title=f"{row.Rider} · {t('wins')}",
+                ) for row in wins.itertuples()
+            ]
+            coverage_source_choice(coverage_sources, "rider_wins", family=selected_category,
+                                   title=t("coverage_source_ranking"))
             fig = px.bar(wins, x="Rider", y="Wins", text="Wins",
+                         custom_data=["_coverage_source"],
                          color="Wins", color_continuous_scale="YlOrRd")
             fig.update_layout(height=350, coloraxis_showscale=False, xaxis_tickangle=-45,
                               yaxis=dict(range=[0, wins["Wins"].max() * 1.2]))
             fig.update_traces(textposition="outside")
-            st.plotly_chart(fig, width="stretch")
+            coverage_channels.append(("rider_wins", st.plotly_chart(
+                fig, width="stretch", key="home_coverage_rider_wins", on_select="rerun", selection_mode="points",
+            )))
 
     with col_b:
         st.subheader(t("constructors_wins"))
@@ -2806,10 +2969,22 @@ if viz == "🏠 Home":
             GROUP BY COALESCE(c.constructor_name, t.constructor) ORDER BY Wins DESC
         """)
         if not const_wins.empty:
+            const_wins["_coverage_source"] = [
+                coverage_source_choice(
+                    coverage_sources, "constructor_wins", family=selected_category, filter_label=True,
+                    label=row.Constructor, count=row.Wins, title=f"{row.Constructor} · {t('wins')}",
+                ) for row in const_wins.itertuples()
+            ]
+            coverage_source_choice(coverage_sources, "constructor_wins", family=selected_category,
+                                   count=const_wins["Wins"].sum(), title=t("constructors_wins"))
             fig = px.pie(const_wins, values="Wins", names="Constructor",
+                         custom_data=["_coverage_source"],
                          color_discrete_sequence=px.colors.qualitative.Set2)
             fig.update_layout(height=350)
-            st.plotly_chart(fig, width="stretch")
+            coverage_channels.append(("constructor_wins", st.plotly_chart(
+                fig, width="stretch", key="home_coverage_constructor_wins",
+                on_select="rerun", selection_mode="points",
+            )))
 
     st.divider()
 
@@ -2823,6 +2998,13 @@ if viz == "🏠 Home":
             GROUP BY country_name, season_year ORDER BY Races DESC
         """)
         countries = with_season_category(countries, "Year", selected_category)
+        for (country, category), rows in countries.groupby(["Country", t("category")], dropna=False):
+            coverage_source_choice(
+                coverage_sources, "country_events", family=selected_category,
+                years=tuple(sorted(int(year) for year in rows["Year"].unique())), filter_label=True,
+                label=None if pd.isna(country) else country, count=rows["Races"].sum(),
+                title=f"{country} · {category} · {t('home_gp_count')}",
+            )
         countries = countries.groupby(["Country", t("category")], dropna=False)["Races"].sum().reset_index()
         countries = countries.sort_values("Races", ascending=False)
         st.dataframe(countries, width="stretch", hide_index=True, height=300)
@@ -2844,12 +3026,22 @@ if viz == "🏠 Home":
                 COUNT(*) AS Count
             FROM sessions GROUP BY session_type ORDER BY Count DESC
         """)
+        sess_types["_coverage_source"] = [
+            coverage_source_choice(
+                coverage_sources, "sessions", family=selected_category, filter_label=True,
+                label=None if pd.isna(row.Type) else row.Type, count=row.Count,
+                title=f"{row.Type} · {t('home_sessions_count')}",
+            ) for row in sess_types.itertuples()
+        ]
         fig = px.bar(sess_types, x="Label", y="Count", text="Count",
+                     custom_data=["_coverage_source"],
                      color="Label", color_discrete_sequence=px.colors.qualitative.Pastel)
         fig.update_layout(height=300, showlegend=False,
                           yaxis=dict(range=[0, sess_types["Count"].max() * 1.2]))
         fig.update_traces(textposition="outside")
-        st.plotly_chart(fig, width="stretch")
+        coverage_channels.append(("session_types", st.plotly_chart(
+            fig, width="stretch", key="home_coverage_session_types", on_select="rerun", selection_mode="points",
+        )))
         st.markdown(t("session_types_explainer"))
 
     st.divider()
@@ -2981,17 +3173,34 @@ if viz == "🏠 Home":
         dq["Has PDF Data"] = dq["Laps"].apply(lambda x: "✅" if x > 1000 else ("⚠️" if x > 0 else "❌"))
 
         fig = go.Figure()
+        quality_choices = {metric: [
+            coverage_source_choice(
+                coverage_sources, metric, family=selected_category, years=(int(row["Year"]),),
+                count=row[column], title=f"{row['Year']} · {label}",
+            ) for _, row in dq.iterrows()
+        ] for metric, column, label in [
+            ("classifications", "Classifications", t("classifications")),
+            ("laps", "Laps", t("lap_entries")),
+            ("sectors_t1", "Sectors", t("coverage_source_t1")),
+            ("events", "Events", t("home_gp_count")),
+            ("sessions", "Sessions", t("home_sessions_count")),
+        ]}
         fig.add_trace(go.Bar(x=dq["Year"], y=dq["Classifications"], name=t("classifications"),
+                             customdata=[[group] for group in quality_choices["classifications"]],
                              marker_color="#3498db"))
         fig.add_trace(go.Bar(x=dq["Year"], y=dq["Laps"], name=t("lap_entries"),
+                             customdata=[[group] for group in quality_choices["laps"]],
                              marker_color="#2ecc71"))
         fig.add_trace(go.Bar(x=dq["Year"], y=dq["Sectors"], name=t("sector_entries"),
+                             customdata=[[group] for group in quality_choices["sectors_t1"]],
                              marker_color="#f39c12"))
         fig.update_layout(height=400, barmode="group",
                           title=t("data_coverage_by_year"),
                           yaxis_title=t("records"),
                           hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        coverage_channels.append(("quality", st.plotly_chart(
+            fig, width="stretch", key="home_coverage_quality", on_select="rerun", selection_mode="points",
+        )))
 
         # Summary table
         display = dq[["Year", "Events", "Sessions", "Classifications", "Laps", "Sectors",
@@ -2999,6 +3208,7 @@ if viz == "🏠 Home":
         display = with_season_category(display, "Year", selected_category)
         st.dataframe(display, width="stretch", hide_index=True)
 
+    render_coverage_sources(coverage_sources, coverage_channels, "home_coverage_source")
     st.divider()
     st.caption(t("data_source")) #.pulselive.com + resources.motogp.com (official timing PDFs)")
 

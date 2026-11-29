@@ -586,6 +586,16 @@ These populations retain the original count predicates: standings have no
 and no scoring, pit or clean-time filter is added. Tables and exact-record
 controls remain bounded to 50 rows per page.
 
+Home global coverage cards, annual/type/winner charts and country/diagnostic
+tables have complete counted-population sources fetched using SQL count and
+50-row OFFSET pages, never an all-time lap download. Distinct cards expose the
+original counted keys (participant UUID union, team/year, season, circuit name,
+country name), not invented single-race identities. The T1 diagnostic is
+separate from Archive's four-sector gate; raw pit, missing-time, unfinished and
+unscored inputs remain. Winner sources preserve SQL label groups and complete
+top-10 ranking inputs. Comparison sources retain family/year session and RAC
+counts. Exact lap/session/event controls retain the selected source and page.
+
 Cross-Year DNF/Safety sources preserve its two distinct denominators. The
 non-Finished percentage includes DNS and Other among all RAC classifications;
 retirements-per-race counts OUTSTND/NOTFINISHFIRST divided by every RAC session.

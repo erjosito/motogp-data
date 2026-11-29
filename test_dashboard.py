@@ -4783,6 +4783,161 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
+    def test_home_event_sources_require_recorded_class_and_retain_exact_circuit_context(self):
+        events = pd.DataFrame([
+            dict(event_id=event, season_year=2026, short_name=event.upper(),
+                 circuit_name="Sample Circuit", circuit_place="Sample City", country_name="Portugal")
+            for event in ("a", "b", "por")
+        ])
+
+        def query(sql, conn=None, params=None):
+            if "coverage_population" in sql:
+                return events.assign(source_total=3) if "OFFSET ?" in sql else pd.DataFrame({"source_total": [3]})
+            if "SELECT DISTINCT category FROM sessions WHERE event_id=?" in sql:
+                return pd.DataFrame({"category": [" MotoGP™ "]})
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                return events
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        group = json.dumps(["premier", "events", [], False, None])
+        app.selectbox(key="home_coverage_source_group").set_value(group).run()
+        self.assertFalse(app.error)
+        app.selectbox(key="home_coverage_source_event").set_value("por").run()
+        self.assertFalse(any(button.key == "home_coverage_source_circuit" for button in app.button))
+        app.selectbox(key="home_coverage_source_event_class").set_value(" MotoGP™ ").run()
+        app.button(key="home_coverage_source_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="circuit_selection").value, circuit_key("Sample Circuit", "Sample City"))
+        self.assertEqual(app.session_state["_circuit_class"], "MotoGP")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="home_coverage_source_group").value, group)
+        self.assertEqual(app.selectbox(key="home_coverage_source_event").value, "por")
+        self.assertEqual(app.selectbox(key="home_coverage_source_event_class").value, " MotoGP™ ")
+
+    def test_comparison_session_sources_keep_family_and_no_invented_rider_highlight(self):
+        def query(sql, conn=None, params=None):
+            if "coverage_population" in sql:
+                if "OFFSET ?" not in sql:
+                    return pd.DataFrame({"source_total": [2]})
+                return pd.DataFrame([
+                    dict(source_total=2, session_id=session, event_id="por", season_year=2026,
+                         short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City",
+                         category=" Moto2™ ", session_type="RAC", session_label="Race",
+                         session_status="FINISHED")
+                    for session in ("por-race", "zz-race")
+                ])
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
+        group = json.dumps(["intermediate", "sessions", [2026], False, None])
+        app.selectbox(key="comparison_coverage_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        app.selectbox(key="comparison_coverage_source_destination").set_value(("por-race", "None")).run()
+        url = next(button.url for button in app.link_button if "session=por-race" in button.url)
+        self.assertEqual(parse_qs(urlsplit(url).query)["class"], ["Moto2"])
+        self.assertNotIn("highlight", parse_qs(urlsplit(url).query))
+        app.button(key="comparison_coverage_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_category").value, "intermediate")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.multiselect(key="scope_categories").value, ["premier", "intermediate"])
+        self.assertEqual(app.selectbox(key="comparison_coverage_source_group").value, group)
+        self.assertEqual(app.selectbox(key="comparison_coverage_source_destination").value, ("por-race", "None"))
+
+    def test_home_coverage_sql_page_retains_raw_lap_classification_return_and_t1_only_selection(self):
+        drift = False
+        raw = pd.DataFrame([
+            dict(session_id="por-race", rider_id="a", lap_number=number,
+                 lap_time=None if number == 52 else "invalid", t1="1.000" if number == 51 else None,
+                 t2=None, t3=None, t4=None, is_pit=True, rider="Sample Rider 1",
+                 event_id="por", season_year=2026, short_name="POR", circuit_name="Sample Circuit",
+                 circuit_place="Sample City", category="MotoGP", session_type="RAC",
+                 session_label="Race", session_status="FINISHED")
+            for number in range(1, 53)
+        ])
+
+        def query(sql, conn=None, params=None):
+            sql = " ".join(sql.split())
+            if "coverage_population" in sql:
+                self.assertIn("SELECT l.*", sql)
+                self.assertNotIn("is_pit=", sql)
+                self.assertNotIn("s.status='FINISHED'", sql)
+                selected = raw[raw["t1"].notna()] if "l.t1 IS NOT NULL" in sql else raw
+                total = len(selected) + int(drift)
+                if "OFFSET ?" not in sql:
+                    return pd.DataFrame({"source_total": [total]})
+                self.assertIn("FETCH NEXT 50 ROWS ONLY", sql)
+                offset = params[-1]
+                return selected.iloc[offset:offset + 50].assign(source_total=total)
+            if "AS n_events" in sql:
+                rows = sample_query(sql, conn, params)
+                rows["n_laps"] = 52
+                return rows
+            if "AS With_Sectors" in sql:
+                return pd.DataFrame({"Year": [2026], "Laps": [52], "With_Sectors": [1]})
+            if "AS Sectors FROM events" in sql:
+                return pd.DataFrame(dict(Year=[2026], Events=[3], Sessions=[3],
+                                         Classifications=[9], Laps=[52], Sectors=[1]))
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        self.assertFalse(app.exception)
+        group = json.dumps(["premier", "laps", [2026], False, None])
+        app.selectbox(key="home_coverage_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error, [item.value for item in app.error])
+        self.assertEqual(app.selectbox(key="home_coverage_source_group").value, group)
+        app.number_input(key="home_coverage_source_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(records["lap_number"].tolist(), [51, 52])
+        self.assertTrue(records["is_pit"].all())
+        self.assertTrue(records["t2"].isna().all())
+        record = ("por-race", "a", 52)
+        app.selectbox(key="home_coverage_source_lap").set_value(record).run()
+        app.button(key="home_coverage_source_lap_record_open").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="home_view").value, "home_coverage")
+        self.assertEqual(app.number_input(key="home_coverage_source_page").value, 2)
+        self.assertEqual(app.selectbox(key="home_coverage_source_group").value, group)
+        self.assertEqual(app.selectbox(key="home_coverage_source_lap").value, record)
+        native_plotly = st.plotly_chart
+        sector_group = json.dumps(["premier", "sectors_t1", [2026], False, None])
+
+        def select_t1(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key") == "home_coverage_laps":
+                return {"selection": {"points": [{"customdata": [sector_group]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_t1):
+            app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(records["lap_number"].tolist(), [51])
+        self.assertTrue(records["t2"].isna().all())
+        drift = True
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("displayed coverage population" in item.value for item in app.error))
+
     def test_dominance_sources_separate_standings_scores_from_full_race_rates_and_return(self):
         incomplete = False
 
