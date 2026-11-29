@@ -41,6 +41,7 @@ def sample_query(sql, conn=None, params=None):
             dict(circuit_name="Circuito de Jerez - Ángel Nieto" if params == ["jerez"] else "Montjuïc",
                  short_name="SPA", circuit_place="Sample City",
                  country_name="Spain", season_year=year, rider=f"Sample Rider {position}",
+                 category="MotoGP",
                  constructor="Sample Bike", team_name="Sample Team",
                  position=position, points=26 - position, best_lap_time=None, top_speed=None)
             for year in [2025, 2026] for position in [1, 2, 3]
@@ -149,7 +150,7 @@ def sample_query(sql, conn=None, params=None):
     if "AS Constructor, COUNT(*) AS Wins" in sql:
         return pd.DataFrame({"Constructor": ["Sample Bike"], "Wins": [3]})
     if "SELECT country_name AS Country" in sql:
-        return pd.DataFrame({"Country": ["Sample Country"], "Races": [3]})
+        return pd.DataFrame({"Country": ["Sample Country"], "Year": [2026], "Races": [3]})
     if "COUNT(*) AS Count FROM sessions" in sql:
         return pd.DataFrame({"Type": ["RAC"], "Label": ["Race"], "Count": [3]})
     if "AS Sectors FROM events" in sql:
@@ -953,11 +954,168 @@ class DashboardTests(unittest.TestCase):
         app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
         self.assertFalse(app.exception)
         comparison = app.dataframe[0].value
-        self.assertEqual(set(comparison["Category"]), {"MotoGP / 500cc", "Moto2 / 250cc"})
+        self.assertEqual(set(comparison["Category"]), {"MotoGP", "Moto2"})
         app.selectbox(key="sb_category").set_value("intermediate").run()
         self.assertEqual(app.multiselect(key="scope_categories").value, ["premier", "intermediate"])
         app.radio(key="home_view").set_value("home_championship").run()
         self.assertEqual(app.selectbox(key="sb_category").value, "premier")
+
+    def test_comparison_tables_use_season_classes_instead_of_lineage_labels(self):
+        years = [2001, 2002, 2009, 2010, 2011, 2012]
+
+        def coverage_query(sql, conn=None, params=None):
+            if "COUNT(DISTINCT CASE WHEN s.session_type" in sql:
+                return pd.DataFrame({"Year": years, "Sessions": [1] * 6, "Races": [1] * 6})
+            if "SELECT country_name AS Country" in sql:
+                return pd.DataFrame({"Country": ["Sample Country"] * 6, "Year": years, "Races": [1] * 6})
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = coverage_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.multiselect(key="scope_categories").set_value(["premier", "intermediate", "lightweight"]).run()
+        expected = {
+            2001: {"500cc", "250cc", "125cc"}, 2002: {"MotoGP", "250cc", "125cc"},
+            2009: {"MotoGP", "250cc", "125cc"}, 2010: {"MotoGP", "Moto2", "125cc"},
+            2011: {"MotoGP", "Moto2", "125cc"}, 2012: {"MotoGP", "Moto2", "Moto3"},
+        }
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            column = get_translator(language)("category")
+            comparison = app.dataframe[0].value
+            for year, categories in expected.items():
+                self.assertEqual(set(comparison.loc[
+                    comparison[get_translator(language)("year")].eq(str(year)), column]), categories)
+            country = next(table.value for table in app.dataframe if "Country" in table.value)
+            self.assertEqual(dict(zip(country[column], country["Races"])), {"MotoGP": 5, "500cc": 1})
+            coverage = next(table.value for table in app.dataframe if "Sector Coverage %" in table.value)
+            self.assertEqual(set(coverage[column]), {"MotoGP"})
+            self.assertTrue(all("/" not in value for table in app.dataframe if column in table.value
+                                for value in table.value[column]))
+
+    def test_circuit_winner_table_exposes_actual_class_and_preserves_detail_scope(self):
+        def circuit_query(sql, conn=None, params=None):
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                self.assertIn("s.category", sql)
+                if category_sql("intermediate") in sql:
+                    classes = [(2009, "250cc"), (2010, " Moto2™ ")]
+                else:
+                    classes = [(2001, "500cc"), (2002, "MotoGP™")]
+                return pd.DataFrame([dict(
+                    circuit_name="Jerez", short_name="SPA", circuit_place="Jerez", country_name="Spain",
+                    season_year=year, category=category, rider=f"Winner {year}", constructor="Bike",
+                    team_name="Team", position=1, points=25, best_lap_time=None, top_speed=None,
+                ) for year, category in classes])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = circuit_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
+        for family, expected in [("premier", {2001: "500cc", 2002: "MotoGP"}),
+                                 ("intermediate", {2009: "250cc", 2010: "Moto2"})]:
+            app.selectbox(key="sb_category").set_value(family).run()
+            for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+                app.selectbox(key="language").select(label).run()
+                self.assertFalse(app.exception)
+                column = get_translator(language)("category")
+                winners = next(table.value for table in app.dataframe if "Winner" in table.value)
+                self.assertEqual(dict(zip(winners["Year"], winners[column])), expected)
+                self.assertEqual(winners["Winner"].tolist(), [f"Winner {year}" for year in expected])
+                self.assertEqual(next(metric.value for metric in app.metric
+                                      if metric.label == get_translator(language)("races_in_db")), "2")
+
+    def test_official_tables_in_comparison_views_preserve_source_class_labels(self):
+        from category_scope import canonical_category
+
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        render = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "show_official_standings")
+        for language in ("en", "es", "it"):
+            translator = get_translator(language)
+            display = Mock()
+            namespace = {"st": display, "t": translator, "canonical_category": canonical_category,
+                         "comparison_categories": ["premier", "intermediate"],
+                         "final_points_need_verification": lambda rows: False}
+            exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+            for year, source, expected in [(2001, "500cc", "500cc"), (2002, " MotoGP™ ", "MotoGP"),
+                                           (2009, "250cc", "250cc"), (2010, "Moto2", "Moto2")]:
+                with self.subTest(language=language, year=year):
+                    standings = pd.DataFrame([dict(
+                        position=1, rider="Winner", points=90, constructor="Bike",
+                        category=source, is_final=True, source_url=None,
+                    )])
+                    namespace["show_official_standings"](standings, year, lifecycle_status="unknown")
+                    table = display.dataframe.call_args.args[0]
+                    self.assertEqual(table[translator("category")].tolist(), [expected])
+                    self.assertEqual(table[translator("points")].tolist(), [90])
+                    self.assertEqual(standings["category"].tolist(), [source])
+
+    def test_cross_year_tables_label_seasons_and_split_career_class_totals(self):
+        chart = "cross_top_riders"
+
+        def history_query(sql, conn=None, params=None):
+            if "SELECT cs.position" in sql:
+                if chart == "cross_bump_chart":
+                    return pd.DataFrame()
+                return pd.DataFrame([dict(
+                    position=rank, rider=f"Rider {rank}", points=200 - rank * 25,
+                    constructor="Bike", is_final=True, source_url=None,
+                ) for rank in (1, 2, 3)])
+            if "COUNT(*) AS poles" in sql:
+                return pd.DataFrame([dict(season_year=2013, rider="Rider 1", constructor="Bike", poles=2)])
+            if "AS Team" in sql:
+                return pd.DataFrame([dict(season_year=year, Team="Team", total_pts=100, wins=2,
+                                         podiums=3, riders=2) for year in (2001, 2002)])
+            if "c.position, c.gap_first" in sql:
+                return pd.DataFrame([dict(season_year=year, short_name="SPA", rider=f"Rider {rank}",
+                                         position=rank, gap_first="" if rank == 1 else f"+{rank}.000")
+                                     for year in (2001, 2002) for rank in range(1, 6)])
+            if "SELECT e.season_year, r.full_name AS rider" in sql:
+                return pd.DataFrame([dict(
+                    season_year=year, rider=f"Rider {rank}", pts=200 - rank * 25,
+                    race_pts=200 - rank * 25, total_pts=200 - rank * 25,
+                    races=10, sprints=0, wins=4 - rank, podiums=8 - rank,
+                ) for year in (2001, 2002) for rank in (1, 2, 3)])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = history_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
+        translator = get_translator("en")
+
+        def choose_chart(label, *args, **kwargs):
+            return translator(chart) if label == translator("chart_label") else native_selectbox(label, *args, **kwargs)
+
+        cases = [
+            ("cross_top_riders", "Wins", {"500cc", "MotoGP"}),
+            ("cross_team_evolution", "Wins", {"500cc", "MotoGP"}),
+            ("cross_pole_stats", "Poles", {"MotoGP"}),
+            ("cross_race_competitiveness", "Different Winners", {"500cc", "MotoGP"}),
+            ("cross_championship_concentration", "Champion", {"500cc", "MotoGP"}),
+            ("cross_season_dominance", "Margin", {"500cc", "MotoGP"}),
+            ("cross_bump_chart", "Pos", {"MotoGP"}),
+        ]
+        with patch("streamlit.selectbox", side_effect=choose_chart):
+            app.run()
+            app.multiselect(key="scope_categories").set_value(["premier", "intermediate"]).run()
+            for chart, identifying_column, expected in cases:
+                with self.subTest(chart=chart):
+                    st.cache_data.clear()
+                    app.run()
+                    self.assertFalse(app.exception)
+                    table = next(table.value for table in app.dataframe if identifying_column in table.value)
+                    self.assertEqual(set(table["Category"]), expected)
+                    if chart == "cross_top_riders":
+                        first = table[table["Rider"].eq("Rider 1")]
+                        self.assertEqual(first["Wins"].tolist(), [3, 3])
+                        self.assertEqual(first["Seasons"].tolist(), [1, 1])
+                    if chart == "cross_team_evolution":
+                        self.assertEqual(table["Wins"].tolist(), [2, 2])
+                        self.assertEqual(table["Points"].tolist(), [100, 100])
 
     def test_circuit_details_match_names_not_reused_grand_prix_codes(self):
         record = {"id": "jerez", "name": "Circuito de Jerez - Ángel Nieto"}
@@ -1499,7 +1657,8 @@ class DashboardTests(unittest.TestCase):
                 with self.subTest(language=language, year=year, status=status):
                     display = Mock()
                     namespace = {"st": display, "t": translator,
-                                 "final_points_need_verification": lambda rows: False}
+                                 "final_points_need_verification": lambda rows: False,
+                                 "comparison_categories": None}
                     exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
                     standings = pd.DataFrame([dict(
                         position=1, rider="Rider", points=90, constructor="Bike",
