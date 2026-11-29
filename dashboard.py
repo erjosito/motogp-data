@@ -185,6 +185,8 @@ DEPENDENT_WIDGETS = (
     "bump_source_destination", "bump_source_destination_page",
     "champion_source_class", "champion_source_year",
     "champion_source_destination", "champion_source_destination_page",
+    "competitiveness_source_year", "competitiveness_source_metric",
+    "competitiveness_source_destination", "competitiveness_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -317,6 +319,9 @@ VIEW_FILTER_KEYS = (
     "_bump_source_scope", "_bump_source_chart", "_bump_source_destination_page_scope",
     "_bump_source_destination_page_chart", "_bump_source_destination_chart",
     "_champion_source_destination_page_scope", "_champion_source_destination_page_chart",
+    "_competitiveness_source_scope", "_competitiveness_source_chart",
+    "_competitiveness_source_destination_page_scope", "_competitiveness_source_destination_page_chart",
+    "_competitiveness_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -6913,7 +6918,9 @@ elif viz == "📈 Cross-Year":
 
         comp = premier_q("""
             SELECT e.season_year, e.short_name, r.full_name AS rider,
-                c.position, c.gap_first
+                c.position, c.gap_first, e.event_id, s.session_id, c.rider_id, s.category,
+                s.session_type, s.session_label, s.status AS session_status, c.status, c.points,
+                c.source_kind, e.circuit_name, e.circuit_place
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -6941,26 +6948,93 @@ elif viz == "📈 Cross-Year":
                 "Avg Gap to P5 (s)": round(gap_5th, 2) if gap_5th else None,
             })
         cdf = pd.DataFrame(rows)
+        source_scope = (selected_category, tuple(cdf["Year"]))
+        if st.session_state.get("_competitiveness_source_scope") != source_scope:
+            st.session_state.update(
+                competitiveness_source_year=None, competitiveness_source_metric="winners",
+                _competitiveness_source_scope=source_scope, _competitiveness_source_chart={},
+            )
+        cdf["_source_group"] = [json.dumps([year, "winners"]) for year in cdf["Year"]]
 
         # Different winners per season
         fig = px.bar(cdf, x="Year", y="Different Winners", text="Different Winners",
+                     custom_data=["_source_group"],
                      title=t("different_winners_per_season"),
                      color="Different Winners", color_continuous_scale="Viridis")
         fig.update_layout(height=380, coloraxis_showscale=False)
         fig.update_traces(textposition="outside")
-        st.plotly_chart(fig, width="stretch")
+        winner_selection = st.plotly_chart(
+            fig, width="stretch", key=f"cross_competitiveness_winners_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Average gaps trend
         gap_melt = cdf.melt(id_vars="Year",
                             value_vars=["Avg Gap to P2 (s)", "Avg Gap to P3 (s)", "Avg Gap to P5 (s)"],
                             var_name="Gap to", value_name="Seconds")
+        gap_metrics = {
+            "Avg Gap to P2 (s)": "gap_p2", "Avg Gap to P3 (s)": "gap_p3", "Avg Gap to P5 (s)": "gap_p5",
+        }
+        gap_melt["_source_group"] = [
+            json.dumps([row.Year, gap_metrics[row["Gap to"]]]) for _, row in gap_melt.iterrows()
+        ]
         fig2 = px.line(gap_melt, x="Year", y="Seconds", color="Gap to", markers=True,
+                       custom_data=["_source_group"],
                        title=t("avg_winner_gap_title"),
                        labels={"Seconds": t("avg_gap_s")})
         fig2.update_layout(height=400, hovermode="x unified")
-        st.plotly_chart(fig2, width="stretch")
+        gap_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"cross_competitiveness_gaps_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
-        st.dataframe(with_season_category(cdf, "Year", selected_category), width="stretch", hide_index=True)
+        st.dataframe(with_season_category(cdf.drop(columns="_source_group"), "Year", selected_category),
+                     width="stretch", hide_index=True)
+        chart_choices = {
+            json.dumps([year, metric]): (int(year), metric)
+            for year in cdf["Year"] for metric in ("winners", *gap_metrics.values())
+        }
+        chart_state = st.session_state.setdefault("_competitiveness_source_chart", {})
+        for channel, selection in (("winners", winner_selection), ("gaps", gap_selection)):
+            try:
+                chosen = selected_chart_group(selection["selection"]["points"], chart_choices)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if chosen is None:
+                chart_state.pop(channel, None)
+            elif chart_state.get(channel) != chosen:
+                st.session_state["competitiveness_source_year"], st.session_state["competitiveness_source_metric"] = chart_choices[chosen]
+                chart_state[channel] = chosen
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("competitiveness_source_method"))
+            source_years = sorted(comp["season_year"].unique())
+            if st.session_state.get("competitiveness_source_year") not in source_years:
+                st.session_state["competitiveness_source_year"] = None
+            source_year = st.selectbox(
+                t("season"), source_years, index=None, key="competitiveness_source_year",
+            )
+            metrics = {"winners": t("different_winners_per_season"), **{
+                value: label for label, value in gap_metrics.items()
+            }}
+            source_metric = st.selectbox(
+                t("metric"), list(metrics), key="competitiveness_source_metric", format_func=metrics.get,
+            )
+            if source_year is not None:
+                records = comp[comp["season_year"].eq(source_year)].copy()
+                records["winner_input"] = records["position"].eq(1)
+                for position in (2, 3, 5):
+                    records[f"gap_p{position}_input"] = records["position"].eq(position) & records["gap_sec"].notna()
+                records["metric_input"] = records[
+                    "winner_input" if source_metric == "winners" else f"{source_metric}_input"
+                ]
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "competitiveness_source_destination", scope=(source_scope, source_year, source_metric),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "competitiveness_source_destination")
 
     # --- Season Dominance Index ---
     elif cross == t("cross_season_dominance"):

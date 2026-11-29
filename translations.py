@@ -294,6 +294,11 @@ TRANSLATIONS = {
         "es": "Elige categoría y año para consultar todos los registros de la celda, incluidos campeones compartidos y etiquetas originales. Las celdas vacías no tienen registros. Usa los controles de registro; no hay navegación por toque en el mapa.",
         "it": "Scegli categoria e anno per esaminare tutti i record della cella, inclusi vincitori condivisi ed etichette originali. Le celle vuote non hanno record. Usa i controlli dei record; la navigazione toccando la mappa non è disponibile.",
     },
+    "competitiveness_source_method": {
+        "en": "Complete original RAC position ≤5 inputs for the selected year. Winner flags identify race-count and distinct-name inputs; gap flags mark non-missing parsed P2/P3/P5 values used by the existing means. Other rows and missing gaps remain visible. Aggregate points do not identify one classification.",
+        "es": "Entradas RAC originales con posición ≤5 del año elegido. Las marcas de ganador indican recuentos de carreras y nombres distintos; las de diferencia indican valores P2/P3/P5 analizados y presentes usados en las medias. Se conservan otras filas y diferencias ausentes. Un punto agregado no identifica un registro.",
+        "it": "Input RAC originali con posizione ≤5 dell'anno scelto. I flag dei vincitori identificano conteggi di gare e nomi distinti; quelli dei distacchi indicano valori P2/P3/P5 analizzati e presenti usati nelle medie. Restano visibili altre righe e distacchi assenti. Un punto aggregato non identifica un singolo record.",
+    },
     "constructor_eras_method": {
         "en": "Share of imported race-winner records by decade, separately for each actual class. Unknown constructors remain in the denominator; other constructors are grouped without losing wins. These are recorded victories, not official constructor titles or guaranteed full-calendar totals.",
         "es": "Proporción de registros importados de ganadores por década, separada por categoría real. Los constructores desconocidos permanecen en el denominador; los demás se agrupan sin perder victorias. Son victorias registradas, no títulos oficiales de constructores ni totales garantizados del calendario.",

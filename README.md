@@ -607,6 +607,13 @@ is unchanged; it is not a new finality review. Bounded standing sources provide
 exact season/rider actions and retain era, orientation, class, year, page and row.
 Heatmap cell-click navigation is not claimed.
 
+Race Competitiveness sources expose the complete original RAC position-at-most-5
+query rows for each year. Winner and parsed-gap flags identify inputs to the
+existing race counts, distinct display-name counts and P2/P3/P5 means without
+dropping missing gaps or other positions. Year/metric markers and keyboard
+controls provide bounded exact classification/circuit actions and retained
+source state; existing zero/missing-gap calculations remain unchanged.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

@@ -359,6 +359,37 @@ def sample_championship_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_competitiveness_query(sql, conn=None, params=None):
+    if "c.position, c.gap_first, e.event_id" in sql:
+        return pd.DataFrame([
+            dict(season_year=2026, short_name="USA", rider=name, position=position,
+                 gap_first=gap, event_id="usa", session_id=session, rider_id=identity,
+                 category="MotoGP", session_type="RAC", session_label="Race",
+                 session_status="FINISHED", status="INSTND", points=None,
+                 source_kind="official-api", circuit_name="Sample Circuit", circuit_place="Sample City")
+            for session, identity, name, position, gap in [
+                ("usa-race-1", "a", "Shared Name", 1, None),
+                ("usa-race-2", "b", "Shared Name", 1, None),
+                ("usa-race-1", "c", "Runner", 2, "0.000"),
+                ("usa-race-2", "c", "Runner", 2, "1.000"),
+                ("usa-race-1", "d", "Third", 3, None),
+                ("usa-race-1", "e", "Fifth", 5, "3.000"),
+            ]
+        ])
+    if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+        return pd.DataFrame([dict(
+            event_id="usa", circuit_name="Sample Circuit", circuit_place="Sample City",
+            country_name="Sample Country", season_year=2026,
+        )])
+    rows = sample_championship_query(sql, conn, params)
+    if "SELECT e.circuit_name, e.short_name" in sql:
+        rows = rows[rows["season_year"].eq(2026)].copy()
+        rows["circuit_name"] = "Sample Circuit"
+        rows["circuit_place"] = "Sample City"
+        rows["session_id"] = "usa-race-2"
+    return rows
+
+
 def sample_team_query(sql, conn=None, params=None):
     if "SELECT t.team_name AS Team, r.full_name AS Rider" in sql:
         return pd.DataFrame([
@@ -1432,6 +1463,83 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.number_input(key="bump_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="bump_source_destination").value, record)
+
+    def test_competitiveness_sources_preserve_name_counts_and_full_gap_inputs(self):
+        self.read_sql.side_effect = sample_competitiveness_query
+        native_plotly = st.plotly_chart
+
+        def select_gap(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_competitiveness_gaps_"):
+                return {"selection": {"points": [{"customdata": [json.dumps(["2026", "gap_p2"])]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_gap):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_race_competitiveness")},
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            summary = app.dataframe[0].value
+            self.assertEqual(summary["Races"].tolist(), [2])
+            self.assertEqual(summary["Different Winners"].tolist(), [1])
+            self.assertEqual(summary["Avg Gap to P2 (s)"].tolist(), [0.5])
+            records = app.dataframe[1].value
+            self.assertEqual(len(records), 6)
+            self.assertEqual(records["winner_input"].sum(), 2)
+            self.assertEqual(records["metric_input"].sum(), 2)
+            self.assertEqual(records.loc[records["metric_input"], "gap_sec"].tolist(), [0, 1])
+            self.assertTrue(records["points"].isna().all())
+            self.assertEqual(records["gap_p3_input"].sum(), 0)
+            app.selectbox(key="competitiveness_source_metric").set_value("winners").run()
+            self.assertEqual(app.selectbox(key="competitiveness_source_metric").value, "winners")
+            self.assertEqual(app.dataframe[1].value["metric_input"].sum(), 2)
+            self.assertEqual(len(app.dataframe[1].value), 6)
+
+    def test_competitiveness_page_two_exact_classification_and_circuit_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_competitiveness_query(sql, conn, params)
+            if "c.position, c.gap_first, e.event_id" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.concat([rows, pd.DataFrame([
+                    {**template, "session_id": f"early-{index:03d}"} for index in range(51)
+                ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_race_competitiveness")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="competitiveness_source_year").set_value(2026).run()
+        app.selectbox(key="competitiveness_source_metric").set_value("gap_p5").run()
+        app.number_input(key="competitiveness_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(len(app.dataframe[1].value), 7)
+        record = ("usa-race-2", "c")
+        app.selectbox(key="competitiveness_source_destination").set_value(record).run()
+        app.button(key="competitiveness_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="competitiveness_source_metric").value, "gap_p5")
+        self.assertEqual(app.number_input(key="competitiveness_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="competitiveness_source_destination").value, record)
+        app.button(key="competitiveness_source_destination_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="circuit_selection").value, circuit_key("Sample Circuit", "Sample City"))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="competitiveness_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="competitiveness_source_destination").value, record)
 
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
