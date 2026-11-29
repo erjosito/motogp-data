@@ -99,7 +99,7 @@ describe('category selector and navigation', () => {
       const html = renderToStaticMarkup(<RiderProfileContent data={data} params={new URLSearchParams('clawpilotTheme=dark')} theme="dark" />)
       expect(html.match(/data-rider-chart=/g)).toHaveLength(2)
       expect(html).toContain('>TITLES</span>')
-      expect(html).toContain('view=championship&amp;season=1970&amp;category=350cc&amp;clawpilotTheme=dark')
+      expect(html).toContain('clawpilotTheme=dark&amp;view=championship&amp;season=1970&amp;category=350cc')
       expect(html).toContain('The championship finishing record')
       expect(html).not.toContain('0 recorded GP wins')
       expect(html).not.toContain('verification required')

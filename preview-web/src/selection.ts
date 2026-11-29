@@ -24,10 +24,25 @@ export function selectedView(params: URLSearchParams) {
 }
 
 export function profilePath(current: URLSearchParams, values: Record<string, string>) {
-  const next = new URLSearchParams(values)
-  const theme = current.get('clawpilotTheme')
-  if (theme) next.set('clawpilotTheme', theme)
+  const next = reportParams(current)
+  if ((values.category && values.category !== current.get('category')) ||
+      (values.season && values.season !== current.get('season'))) {
+    for (const key of ['event', 'session', 'highlight', 'lap']) next.delete(key)
+  }
+  for (const [key, value] of Object.entries(values)) next.set(key, value)
   return `?${next}`
+}
+
+const reportKeys = ['view', 'season', 'category', 'rider', 'event', 'session',
+  'riders', 'exclude_pit', 'exclude_slow', 'highlight', 'clawpilotTheme'] as const
+
+export function reportParams(current: URLSearchParams) {
+  const next = new URLSearchParams()
+  for (const key of reportKeys) {
+    const value = current.get(key)
+    if (value != null) next.set(key, value)
+  }
+  return next
 }
 
 export function selectedCategory(value: string | null): Category | null {
@@ -44,9 +59,10 @@ export function categoryPath(path: string, category: Category) {
 export function selectionParams(current: URLSearchParams, values: Record<string, string | null>) {
   const next = new URLSearchParams(current)
   const updates = { ...values }
-  if ('category' in values) Object.assign(updates, { season: null, event: null, session: null })
-  else if ('season' in values) Object.assign(updates, { event: null, session: null })
-  else if ('event' in values && !('session' in values)) updates.session = null
+  if ('category' in values) Object.assign(updates, { season: null, class: null, event: null, session: null, highlight: null, lap: null }, values)
+  else if ('season' in values) Object.assign(updates, { class: null, event: null, session: null, highlight: null, lap: null }, values)
+  else if ('event' in values) Object.assign(updates, { session: null, highlight: null, lap: null }, values)
+  else if ('session' in values) Object.assign(updates, { highlight: null, lap: null }, values)
   for (const [key, value] of Object.entries(updates)) {
     if (value == null) next.delete(key)
     else next.set(key, value)

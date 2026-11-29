@@ -22,7 +22,9 @@ describe('category selection', () => {
     expect(selectedView(new URLSearchParams('view=riders&season=1967'))).toBe('riders')
     expect(selectedView(new URLSearchParams('view=laps&session=race'))).toBe('laps')
     const link = profilePath(new URLSearchParams('view=laps&session=old&clawpilotTheme=dark'), { view: 'championship', category: '350cc', season: '1970' })
-    expect(link).toBe('?view=championship&category=350cc&season=1970&clawpilotTheme=dark')
+    expect(new URLSearchParams(link.slice(1)).get('view')).toBe('championship')
+    expect(new URLSearchParams(link.slice(1)).get('session')).toBeNull()
+    expect(new URLSearchParams(link.slice(1)).get('clawpilotTheme')).toBe('dark')
   })
   it('defaults only an absent category and rejects unsupported or inherited keys', () => {
     expect(selectedCategory(null)).toBe('premier')
@@ -73,5 +75,21 @@ describe('category selection', () => {
     expect(url.searchParams.get('session')).toBe('race')
     expect(url.searchParams.get('clawpilotTheme')).toBe('dark')
     expect(navigationPath(new URLSearchParams(), 'laps')).toContain('category=premier')
+  })
+
+  it('preserves source comparison scope on rider links without admitting return URLs', () => {
+    const source = new URLSearchParams('view=laps&category=premier&season=2026&event=gp&session=q2&riders=one,two&exclude_pit=0&exclude_slow=1&clawpilotTheme=dark&return=https://example.com')
+    const target = new URLSearchParams(profilePath(source, { view: 'riders', rider: 'one' }).slice(1))
+    for (const key of ['category', 'season', 'event', 'session', 'riders', 'exclude_pit', 'exclude_slow', 'clawpilotTheme']) {
+      expect(target.get(key)).toBe(source.get(key))
+    }
+    expect(target.get('rider')).toBe('one')
+    expect(target.has('return')).toBe(false)
+    const season = new URLSearchParams(profilePath(source, { view: 'championship', category: '50cc', season: '1969' }).slice(1))
+    expect(season.has('session')).toBe(false)
+    expect(season.has('event')).toBe(false)
+    expect(season.get('riders')).toBe('one,two')
+    expect(selectionParams(source, { category: '50cc', season: '1969' }).get('season')).toBe('1969')
+    expect(selectionParams(source, { session: 'race' }).has('lap')).toBe(false)
   })
 })

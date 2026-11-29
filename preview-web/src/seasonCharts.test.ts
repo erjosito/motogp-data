@@ -180,7 +180,7 @@ describe('evidence-led season chart pairs', () => {
     expect(charts[1].series[0].showValues).toBe(true)
     const html = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: '50cc', theme: 'dark' }))
     expect(html).toContain('class="score-comparison"')
-    expect(html).toContain('<h3>Angel Nieto</h3><strong>76</strong>')
+    expect(html).toContain('rider=Angel+Nieto">Angel Nieto</a></h3><strong>76</strong>')
     expect(data).toEqual(before)
     const modern = seasonCharts({ ...data, season: 2015 }).charts
     expect(modern[0].kind).toBe('scatter')

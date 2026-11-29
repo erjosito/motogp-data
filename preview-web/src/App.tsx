@@ -18,6 +18,7 @@ import ResultStory from './ResultStory'
 import { PageNotes, SourceNote } from './PageNotes'
 import type { SeasonChart } from './seasonCharts'
 import './App.css'
+import { useReportNavigation } from './reportNavigation'
 
 const Chart = lazy(() => import('./PlotChart'))
 const classicUrl = import.meta.env.VITE_CLASSIC_URL || 'https://motogp-data.com'
@@ -214,7 +215,7 @@ function SeasonChartPanel({ chart, theme }: { chart: SeasonChart; theme: string 
       <span className="quiet-badge chart-type">{chart.kind === 'bridge' ? 'Recovery bridge' : chart.kind}</span></div>
     {chart.kind === 'comparison' ? <div className="score-comparison">{chart.series.map((series) =>
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
-        <span className="eyebrow">P{series.y[0]}</span><h3>{series.name}</h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? 'point' : 'points'}</span>
+        <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? 'point' : 'points'}</span>
       </div>)}</div> : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
       valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
@@ -337,7 +338,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   </>
 }
 
-function ResultTable({ data, category }: { data: Analysis; category: Category }) {
+function ResultTable({ data, category, highlight }: { data: Analysis; category: Category; highlight?: string | null }) {
   const [search, setSearch] = useState('')
   const results = data.results.filter((rider) => `${rider.rider} ${rider.team ?? ''}`.toLowerCase().includes(search.toLowerCase()))
   const times = data.laps.filter((lap) => !lap.is_pit && lap.lap_seconds != null).map((lap) => lap.lap_seconds!)
@@ -358,7 +359,7 @@ function ResultTable({ data, category }: { data: Analysis; category: Category })
     </div>
       {!data.results.length ? <DataState resource={{ error: null, retry: () => {} }} empty="No classification is available for this session." /> : <div className="table-scroll">
         <table className="results-table"><thead><tr><th>Pos</th><th>Rider / team</th><th>Laps</th><th>Time</th><th>Gap</th><th>Best lap</th><th>Top speed (km/h)</th><th>Pts</th><th>Status</th></tr></thead>
-          <tbody>{results.map((rider) => <tr key={rider.rider_id}>
+          <tbody>{results.map((rider) => <tr key={rider.rider_id} className={rider.rider_id === highlight ? 'featured-row' : undefined}>
             <td><span className={`position ${(rider.position ?? 99) <= 3 ? 'top-position' : ''}`}>{rider.position == null ? '—' : String(rider.position).padStart(2, '0')}</span></td>
             <td><RiderName rider={rider} linked /><small>{rider.team ?? rider.constructor ?? 'Unavailable'}</small>{rider.source_kind !== 'official-api' && <SourceNote><p>{rider.rider}: {rider.source_kind === 'external' ? 'External archive classification' : 'Official classification · externally augmented'}</p></SourceNote>}</td>
             <td className="numeric">{rider.total_laps ?? '—'}</td><td className="numeric">{rider.time_text || '—'}</td><td className="numeric muted">{rider.gap_first || '—'}</td>
@@ -390,7 +391,7 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
       <p className="panel-note">Included recorded times under the current filters: {scope}. Samples may contain different laps; this is not matched-lap or causal pace superiority.</p>
       <div className="timing-labels">{samples.map((sample) => <div key={sample.rider.rider_id}
         style={{ borderLeftColor: `var(${riderStyle(sample.rider.rider_id).token})` }}>
-        <RiderName rider={sample.rider} /><span>{sample.values.length} timed laps{sample.laps.length ? ` · lap-number span ${Math.min(...sample.laps.map((lap) => lap.lap_number))}–${Math.max(...sample.laps.map((lap) => lap.lap_number))}` : ''}</span>
+        <RiderName rider={sample.rider} linked /><span>{sample.values.length} timed laps{sample.laps.length ? ` · lap-number span ${Math.min(...sample.laps.map((lap) => lap.lap_number))}–${Math.max(...sample.laps.map((lap) => lap.lap_number))}` : ''}</span>
         <strong>Median {lapTime(sample.median)}</strong></div>)}</div>
       {series.some((line) => line.x.length) ? <Plot series={series} yTitle="Lap time (seconds)" theme={theme} timing height={420} annotations={annotations} /> : <p className="panel-note" role="status">No laps match these riders and filters.</p>}
     </section>
@@ -398,7 +399,7 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
       <div className="table-scroll"><table><thead><tr><th>Rider</th><th>Included laps</th><th>Best</th><th>Median</th><th>Spread*</th></tr></thead>
         <tbody>{riders.map((rider) => {
           const values = laps.filter((lap) => lap.rider_id === rider.rider_id).flatMap((lap) => lap.lap_seconds == null ? [] : [lap.lap_seconds])
-          return <tr key={rider.rider_id}><td><RiderName rider={rider} /></td><td className="numeric">{values.length}</td><td className="numeric">{lapTime(values.length ? Math.min(...values) : null)}</td><td className="numeric">{lapTime(median(values))}</td><td className="numeric">{values.length ? `${(Math.max(...values) - Math.min(...values)).toFixed(3)}s` : '—'}</td></tr>
+          return <tr key={rider.rider_id}><td><RiderName rider={rider} linked /></td><td className="numeric">{values.length}</td><td className="numeric">{lapTime(values.length ? Math.min(...values) : null)}</td><td className="numeric">{lapTime(median(values))}</td><td className="numeric">{values.length ? `${(Math.max(...values) - Math.min(...values)).toFixed(3)}s` : '—'}</td></tr>
         })}</tbody></table></div>
       <SourceNote><p>*Lap spread is slowest minus fastest included lap. Missing lap records are not interpolated.</p></SourceNote>
     </section>
@@ -421,7 +422,7 @@ export function SectorAnalysis({ laps, allLaps, riders, scope }: { laps: Lap[]; 
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">BEST SECTORS / SELECTED RIDERS</p><h2>{takeaway.title}</h2><p>{takeaway.detail}</p></div><span className="quiet-badge">Seconds</span></div>
       <p className="panel-note">Best recorded sectors under the current filters: {scope}. Theoretical sums can combine different laps, not actual completed laps. Table gaps use all included session riders, including those not selected.</p>
       <div className="table-scroll"><table className="sector-table"><thead><tr><th>Rider</th>{benchmark.map((value, index) => <th key={index}><span>SECTOR {index + 1}</span><small>Session best {value == null ? '—' : `${value.toFixed(3)}s`}</small></th>)}<th>Theoretical lap</th></tr></thead>
-        <tbody>{rows.map(({ rider, sectors }) => <tr key={rider.rider_id}><td><RiderName rider={rider} /><small>{laps.filter((lap) => lap.rider_id === rider.rider_id).length} included laps</small></td>{sectors.map((value, index) => {
+        <tbody>{rows.map(({ rider, sectors }) => <tr key={rider.rider_id}><td><RiderName rider={rider} linked /><small>{laps.filter((lap) => lap.rider_id === rider.rider_id).length} included laps</small></td>{sectors.map((value, index) => {
           const delta = value == null || benchmark[index] == null ? null : value - benchmark[index]!
           const strength = delta == null ? 0 : 7 + (delta / maximum) * 32
           return <td key={index}><div className={`sector-cell ${delta === 0 ? 'sector-best' : ''}`} style={{ backgroundColor: `color-mix(in srgb, var(--cp-accent) ${strength}%, var(--cp-surface))` }}>
@@ -435,7 +436,9 @@ export function SectorAnalysis({ laps, allLaps, riders, scope }: { laps: Lap[]; 
   </>
 }
 
-function AnalysisPanel({ data, view, theme, category }: { data: Analysis; view: View; theme: string; category: Category }) {
+function AnalysisPanel({ data, view, theme, category, params, update }: {
+  data: Analysis; view: View; theme: string; category: Category; params: URLSearchParams; update: UpdateLocation
+}) {
   const available = [...new Map(data.laps.map((lap) => [lap.rider_id, {
     rider_id: lap.rider_id, rider: lap.rider, number: lap.number,
   }])).values()]
@@ -445,27 +448,31 @@ function AnalysisPanel({ data, view, theme, category }: { data: Analysis; view: 
     const rank = (rider: Rider) => data.results.find((result) => result.rider_id === rider.rider_id)?.position ?? 999
     return rank(a) - rank(b)
   })
-  const [selected, setSelected] = useState<string[]>(() => ordered.slice(0, 3).map((rider) => rider.rider_id))
-  const [excludePit, setExcludePit] = useState(true)
-  const [excludeSlow, setExcludeSlow] = useState(true)
-  if (view === 'results') return <ResultTable data={data} category={category} />
+  const selected = params.has('riders') ? (params.get('riders') ?? '').split(',').filter((id) => ordered.some((rider) => rider.rider_id === id))
+    : ordered.slice(0, 3).map((rider) => rider.rider_id)
+  const setSelected = (values: string[]) => update({ riders: values.join(',') })
+  const excludePit = params.get('exclude_pit') !== '0'
+  const excludeSlow = params.get('exclude_slow') !== '0'
+  if (view === 'results') return <ResultTable data={data} category={category} highlight={params.get('highlight')} />
   if (!data.laps.length) return <><DataState resource={{ error: null, retry: () => {} }} empty="Lap analysis is not available for this session. Results remain available." /><SourceNote><p>Older events may not have timing PDFs.</p></SourceNote></>
   const allLaps = cleanLaps(data.laps, excludePit, excludeSlow)
+  const unavailableRiders = (params.get('riders') ?? '').split(',').filter((id) => id && !ordered.some((rider) => rider.rider_id === id))
   const laps = allLaps.filter((lap) => selected.includes(lap.rider_id))
   const riders = ordered.filter((rider) => selected.includes(rider.rider_id))
   const scope = `${data.session.season_year} / ${data.session.event_name} / ${data.session.session_label}; pit laps ${excludePit ? 'excluded' : 'included'}; laps above 115% of each rider's median ${excludeSlow ? 'excluded' : 'included'}`
   return <>
+    {!!unavailableRiders.length && <p className="notice" role="status">Some requested rider IDs have no timing records in this exact session. No replacement riders have been selected.</p>}
     <DetailSection title="comparison controls" note={`${selected.length} riders selected · pit laps ${excludePit ? 'excluded' : 'included'} · slow laps ${excludeSlow ? 'hidden' : 'included'}`} className="rider-picker">
       <div className="section-heading"><div><h2>Choose your comparison</h2><p>{selected.length} selected · rider colors stay consistent across charts</p></div>
         <button className="text-button" onClick={() => setSelected(selected.length === ordered.length ? [] : ordered.map((rider) => rider.rider_id))}>{selected.length === ordered.length ? 'Clear selection' : 'Select all'}</button>
       </div>
       <div className="rider-chips">{ordered.map((rider) => <label key={rider.rider_id} className={`rider-chip ${selected.includes(rider.rider_id) ? 'selected' : ''}`}>
-        <input type="checkbox" checked={selected.includes(rider.rider_id)} onChange={(event) => setSelected((previous) => event.target.checked ? [...previous, rider.rider_id] : previous.filter((id) => id !== rider.rider_id))} />
+        <input type="checkbox" checked={selected.includes(rider.rider_id)} onChange={(event) => setSelected(event.target.checked ? [...selected, rider.rider_id] : selected.filter((id) => id !== rider.rider_id))} />
         <RiderName rider={rider} />
       </label>)}</div>
       <div className="lap-options">
-        <label><input type="checkbox" checked={excludePit} onChange={(event) => setExcludePit(event.target.checked)} />Exclude pit laps</label>
-        <label><input type="checkbox" checked={excludeSlow} onChange={(event) => setExcludeSlow(event.target.checked)} />Hide laps slower than 115% of each rider’s median</label>
+        <label><input type="checkbox" checked={excludePit} onChange={(event) => update({ exclude_pit: event.target.checked ? '1' : '0' })} />Exclude pit laps</label>
+        <label><input type="checkbox" checked={excludeSlow} onChange={(event) => update({ exclude_slow: event.target.checked ? '1' : '0' })} />Hide laps slower than 115% of each rider’s median</label>
         <span>{laps.length.toLocaleString()} laps included</span>
       </div>
     </DetailSection>
@@ -480,15 +487,21 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
 }) {
   const eventResource = useResource<GrandPrix[]>(categoryPath(`/api/events?season=${season}`, category))
   const events = eventResource.data ?? []
-  const event = events.find((item) => item.event_id === params.get('event')) ?? events.at(-1)
+  const event = params.has('event') ? events.find((item) => item.event_id === params.get('event')) : events.at(-1)
   const sessionResource = useResource<Session[]>(event ? categoryPath(`/api/events/${event.event_id}/sessions`, category) : null)
   const sessions = sessionResource.data ?? []
-  const session = sessions.find((item) => item.session_id === params.get('session')) ?? sessions.findLast((item) => item.session_type === 'RAC') ?? sessions.at(-1)
+  const session = params.has('session') ? sessions.find((item) => item.session_id === params.get('session'))
+    : sessions.findLast((item) => item.session_type === 'RAC') ?? sessions.at(-1)
   const analysis = useResource<Analysis>(session ? categoryPath(`/api/sessions/${session.session_id}/analysis`, category) : null)
   const failed = [eventResource, sessionResource, analysis].find((resource) => resource.error)
   const viewInfo = views.find((item) => item.id === view)!
   const invalidEvent = params.has('event') && events.length > 0 && !events.some((item) => item.event_id === params.get('event'))
   const invalidSession = params.has('session') && sessions.length > 0 && !sessions.some((item) => item.session_id === params.get('session'))
+  useEffect(() => {
+    if (event && session && (!params.has('event') || !params.has('session'))) {
+      update({ event: event.event_id, session: session.session_id })
+    }
+  }, [event, session, params, update])
   return <>
     <div className="page-heading"><div><p className="eyebrow">INSIDE THE WEEKEND</p><h1>{viewInfo.name}.</h1><p>{viewInfo.detail}</p></div></div>
     <div className="session-filters panel">
@@ -501,19 +514,20 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
         {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.session_label}</option>)}
       </select></label>
     </div>
-    {(invalidEvent || invalidSession) && <p className="notice" role="status">The requested {invalidEvent ? 'Grand Prix' : 'session'} is unavailable in this scope. Showing the latest available race.</p>}
+    {(invalidEvent || invalidSession) && <p className="notice" role="status">The requested {invalidEvent ? 'Grand Prix' : 'session'} is unavailable in this scope. Choose an available destination; no other race has been substituted.</p>}
     {event && session && <div className="event-strip"><div><strong>{event.circuit_name ?? event.event_name}</strong><span>{event.country_name} · {dateLabel(session.session_date)}</span></div><div>{session.weather && <span>{session.weather}</span>}{session.air_temp && <span>Air {session.air_temp}</span>}{session.ground_temp && <span>Track {session.ground_temp}</span>}</div></div>}
     {event?.circuit_name && <CircuitContext name={event.circuit_name} season={season} />}
     {analysis.data?.results.some((row) => row.source_kind !== 'official-api') && <SourceNote><p>This classification includes verified external archive supplementation. The rider-specific notes identify supplemented and external-only rows; no missing timing is invented.</p></SourceNote>}
     {failed ? <DataState resource={failed} />
       : eventResource.loading || sessionResource.loading || analysis.loading ? <Loading />
         : !events.length || !sessions.length ? <DataState resource={{ error: null, retry: () => {} }} empty="No classified sessions are available for this season or event." />
-          : analysis.data && <AnalysisPanel key={`${category}:${analysis.data.session.session_id}`} data={analysis.data} view={view} theme={theme} category={category} />}
+          : analysis.data && <AnalysisPanel key={`${category}:${analysis.data.session.session_id}`} data={analysis.data} view={view} theme={theme} category={category} params={params} update={update} />}
   </>
 }
 
 export default function App() {
   const [params, setParams] = useState(() => new URLSearchParams(window.location.search))
+  const { navigate, followLink, returnTo } = useReportNavigation(setParams)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'light')
   const [menuOpen, setMenuOpen] = useState(false)
   const view: View = selectedView(params)
@@ -529,7 +543,6 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const next = new URLSearchParams(window.location.search)
-      setParams(next)
       const nextTheme = next.get('clawpilotTheme') ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
       document.documentElement.dataset.theme = nextTheme
       setTheme(nextTheme)
@@ -540,8 +553,7 @@ export default function App() {
 
   const update: UpdateLocation = (values) => {
     const next = selectionParams(new URLSearchParams(window.location.search), values)
-    window.history.pushState(null, '', `${window.location.pathname}?${next}`)
-    setParams(next)
+    navigate(next)
   }
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark'
@@ -550,7 +562,7 @@ export default function App() {
     update({ clawpilotTheme: next })
   }
 
-  return <div className="app-shell">
+  return <div className="app-shell" onClick={followLink}>
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className={`sidebar ${menuOpen ? 'menu-open' : ''}`}>
       <a className="brand" href={profilePath(params, { view: 'riders', rider: MARC_ID })} onClick={(event) => { event.preventDefault(); update({ view: 'riders', rider: MARC_ID }) }}>
@@ -586,6 +598,7 @@ export default function App() {
         </div>
       </header>
       <PageNotes><main id="main">
+        {returnTo && <a className="text-button report-return" href={returnTo.search} data-return-report>Back to source report <ArrowUpRight size={14} aria-hidden="true" /></a>}
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">The requested season value is invalid. Showing {season}.</p>}
         {view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty="This category key is unsupported. Choose a Grand Prix category above." />
           : resource.error ? <DataState resource={resource} /> : resource.loading ? <Loading />
