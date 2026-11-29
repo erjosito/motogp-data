@@ -660,6 +660,13 @@ Profile finishing-position chart selections expose the exact scoped source row
 and an explicit classification action; the adjacent record selector provides
 the same action without chart interaction. GP labels never resolve identities.
 Native return navigation restores saved filters, not browser scroll position.
+The profile's **Contributing source records** panel reproduces its existing GP
+wins/podium/appearance and Sprint win/appearance cohorts from the currently
+filtered career rows, without Paddock's scoring/finished-session guard.
+It preserves actual class, nullable points, source kind and exact entity IDs;
+podiums include wins. Each selected contributor can open its exact classification,
+the corresponding year/class circuit scope, or a contextual Paddock race link.
+These native records do not depend on the provisional HTTP evidence endpoints.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
