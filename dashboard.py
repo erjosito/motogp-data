@@ -5,6 +5,7 @@ MotoGP Data Dashboard — Streamlit app
 Run locally:  streamlit run dashboard.py
 """
 
+import hashlib
 import json
 import math
 import warnings
@@ -505,6 +506,8 @@ def page_source_records(records, key, chart_record=None, *, scope,
         st.error(t("navigation_error", reason="Source records have missing physical identities"))
         st.stop()
     records = records.sort_values(["season_year", *identity_columns]).reset_index(drop=True)
+    records["source_row"] = range(1, len(records) + 1)
+    records = records[["source_row", *[column for column in records if column != "source_row"]]]
     page_key = f"{key}_page"
     pages = max(1, (len(records) + 49) // 50)
     if st.session_state.get(f"_{key}_page_scope") != scope:
@@ -534,6 +537,35 @@ def page_source_records(records, key, chart_record=None, *, scope,
                            step=1, key=page_key, disabled=pages == 1)
     st.caption(t("source_page_count", page=page, pages=pages, total=len(records)))
     return records.iloc[(page - 1) * 50:page * 50]
+
+
+def render_source_row_lookup(choices, key):
+    row_choices = {
+        int(row.source_row): identity for identity, row in choices.items()
+        if hasattr(row, "source_row")
+    }
+    if not row_choices:
+        return
+    if len(row_choices) != len(choices):
+        st.error(t("navigation_error", reason="Source row numbers do not identify every scoped record"))
+        st.stop()
+    scope = (st.session_state.get(f"_{key}_page_scope"), tuple(choices))
+    token = hashlib.sha256(repr(scope).encode("utf-8")).hexdigest()[:16]
+    st.caption(t("source_row_lookup_help"))
+    columns = st.columns([2, 1], vertical_alignment="bottom")
+    with columns[0]:
+        number = st.number_input(
+            t("source_row_lookup_number"), min_value=min(row_choices), max_value=max(row_choices),
+            value=None, step=1, key=f"{key}_row_lookup_{token}",
+            placeholder=f"{min(row_choices)} - {max(row_choices)}",
+        )
+    with columns[1]:
+        if st.button(t("source_row_lookup_open"), key=f"{key}_row_lookup_open_{token}",
+                     disabled=number is None):
+            if number not in row_choices:
+                st.error(t("navigation_error", reason="Requested source row is not in this scoped page"))
+                st.stop()
+            st.session_state[key] = row_choices[number]
 
 
 def selected_lap_record(points, records):
@@ -605,6 +637,7 @@ def render_lap_details(records, key, chart_record=None):
             st.session_state[f"_{key}_chart"] = identity
     if st.session_state.get(key) not in choices:
         st.session_state[key] = None
+    render_source_row_lookup(choices, key)
     identity = st.selectbox(
         t("select_source_lap"), list(choices), index=None, key=key,
         format_func=lambda value: f"{choices[value].rider} · {t('lap')} {value[2]} · {value[0]} · {value[1]}",
@@ -653,6 +686,7 @@ def render_session_actions(records, key, chart_record=None):
             st.session_state[f"_{key}_chart"] = identity
     if st.session_state.get(key) not in choices:
         st.session_state[key] = None
+    render_source_row_lookup(choices, key)
     identity = st.selectbox(
         t("select_source_race"), list(choices), index=None, key=key,
         format_func=lambda value: (

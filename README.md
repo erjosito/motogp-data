@@ -483,6 +483,14 @@ without changing the parent calculation or the raw lap details. Returning
 restores the source metric, page and selected lap. Unfinished sessions retain
 their lap evidence but do not expose enabled classification actions.
 
+Paged session and lap sources also show a derived `source_row` table locator.
+Use **Go to source row** and **Select source row** without opening the searchable
+list. Row numbers stay attached to their records during optional table sorting
+and are restricted to the displayed page. Changing the page or source scope
+clears the lookup request; returning retains the existing exact-record selection.
+Row numbers are not physical identities and do not change source calculations.
+This alternative does not establish native chart-tap support.
+
 Lap Times cumulative-gap and Position Battle points select derived timing
 comparisons, not fabricated raw lap identities. Gap sources include every
 selected rider-name timing prefix; rank sources include all loaded timing
