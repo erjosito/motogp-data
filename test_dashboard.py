@@ -2606,7 +2606,7 @@ class DashboardTests(unittest.TestCase):
             app = self.start_app()
             self.assertFalse(app.exception)
             self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
-            self.assertIn("Season ended", [c.value for c in app.caption])
+            self.assertIn("Season ended (operator confirmed)", [c.value for c in app.caption])
             before = app.dataframe[0].value.copy()
             installed.return_value = True
             app.run()
@@ -2637,7 +2637,7 @@ class DashboardTests(unittest.TestCase):
             app.run()
             self.assertFalse(app.exception)
             self.assertIn("Official standings (final snapshot unverified)", [h.value for h in app.subheader])
-            self.assertIn("Season ended", [c.value for c in app.caption])
+            self.assertIn("Season ended (operator confirmed)", [c.value for c in app.caption])
 
     def test_standings_only_historical_category_and_missing_final_do_not_infer_points(self):
         def historical_query(sql, conn=None, params=None):
