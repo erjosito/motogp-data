@@ -63,7 +63,8 @@ export function seasonSourceDetails(chart: SeasonChart, data: Championship, para
       metric = 'standings_and_wins'
       riders = [series.id]
     } else if (chart.id === 'points-share') {
-      riders = pointIndex < 3 ? [data.standings[pointIndex].rider_id] : data.standings.slice(3).map(rider => rider.rider_id)
+      const topCount = Math.min(3, data.standings.length)
+      riders = pointIndex < topCount ? [data.standings[pointIndex].rider_id] : data.standings.slice(topCount).map(rider => rider.rider_id)
     } else if (['points', 'supplied-scores'].includes(chart.id)) {
       riders = [data.standings[pointIndex].rider_id]
     } else if (chart.id === 'margins') {

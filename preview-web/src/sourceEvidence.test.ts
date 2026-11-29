@@ -57,6 +57,20 @@ describe('faithful chart source actions', () => {
     expect(data.leading_pair!.history[0].margin).toBe(-2)
   })
 
+  it('keeps an empty rest-of-field share explicit when fewer than three riders are classified', () => {
+    for (const count of [1, 2, 3]) {
+      const data = { ...base, standings: standings.slice(0, count).map(rider => ({ ...rider, wins: null, podiums: null })) }
+      const chart = seasonCharts(data).charts[1]
+      expect(chart.id).toBe('points-share')
+      const scopes: SourceScope[] = []
+      const details = seasonSourceDetails(chart, data, new URLSearchParams(), scope => scopes.push(scope))
+      details[0][count]!.action!.run()
+      const query = new URL(scopes[0].path!, 'https://test').searchParams
+      expect(query.has('riders')).toBe(true)
+      expect(query.get('riders')).toBe('')
+    }
+  })
+
   it('provides deliberate actions for source snapshots and empty-session coverage', () => {
     const coverage: Championship = { ...base, standings: [], coverage: { sessions: 3, classified_sessions: 1, classification_rows: 2, lap_rows: 4 } }
     const scopes: SourceScope[] = []
