@@ -1185,6 +1185,11 @@ class CategoryApiTests(unittest.TestCase):
             self.assertTrue(data["official_points_inconsistent"])
             self.assertTrue(all(row["gap"] is None for row in data["standings"]))
             self.assertIn("best six", data["points_correction"]["note"])
+            for language, caption in (("es", "seis mejores carreras"), ("it", "sei migliori gare")):
+                translated = self.client.get(f"{prefix}/api/championship?season=1970&category=350cc&lang={language}").json()
+                self.assertIn(caption, translated["points_correction"]["note"])
+                self.assertEqual(translated["standings"], data["standings"])
+                self.assertEqual(translated["points_correction"]["source_url"], data["points_correction"]["source_url"])
         self.assertEqual(
             [row["points"] for row in self.db.execute(
                 "SELECT points FROM championship_standings WHERE season_year=1970 AND category='350cc' ORDER BY position"
@@ -1249,6 +1254,87 @@ class CategoryApiTests(unittest.TestCase):
         self.db.execute("INSERT INTO championship_standings VALUES (1967,'80cc',1,'rider',40,'Bike','https://example.com',1)")
         self.assertEqual(self.client.get("/api/seasons?category=80cc").json(), [2026, 1967])
         self.assertEqual(self.client.get("/api/events?season=2000&category=80cc").json(), [])
+
+
+class LocalizationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(preview_api.app)
+
+    def test_language_only_changes_authored_text_not_championship_evidence(self):
+        responses = []
+        rows = [raw_standing(points=99.5)]
+        lifecycle = {(2032, "MotoGP"): {"status": "unknown", "evidence": None}}
+        for prefix in ("", "/paddock"):
+            for language in ("en", "es", "it"):
+                with patch.object(preview_api, "query", side_effect=[rows, []]), \
+                     patch.object(preview_api, "lifecycle_for_standings", return_value=lifecycle), \
+                     patch.object(preview_api, "season_activity_status", return_value="unknown"):
+                    response = self.client.get(f"{prefix}/api/championship?season=2032&category=premier&lang={language}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Content-Language"], language)
+                body = response.json()
+                if language != "en":
+                    self.assertIn("99,5", body["story"]["summary"])
+                    self.assertNotEqual(body["story"]["headline"], responses[0]["story"]["headline"])
+                self.assertIn("one", body["story"]["headline"])
+                responses.append(body)
+        for body in responses[1:]:
+            self.assertEqual({k: v for k, v in body.items() if k != "story"},
+                             {k: v for k, v in responses[0].items() if k != "story"})
+            self.assertEqual(body["story"]["kind"], responses[0]["story"]["kind"])
+            self.assertEqual(body["story"]["metric"], 99.5)
+
+    def test_invalid_and_repeated_language_reject_before_querying(self):
+        with patch.object(preview_api, "query") as query:
+            for suffix in ("lang=fr", "lang=es&lang=it", "lang=en&lang=en"):
+                self.assertEqual(self.client.get(f"/api/seasons?{suffix}").status_code, 422)
+            query.assert_not_called()
+
+    def test_concurrent_languages_are_isolated_and_default_remains_english(self):
+        from concurrent.futures import ThreadPoolExecutor
+        expected = ["Unsupported category family.", "Familia de categorías no admitida.",
+                    "Famiglia di categorie non supportata."]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = list(pool.map(
+                lambda language: self.client.get(f"/api/seasons?category=wrong&lang={language}").json()["detail"],
+                ("en", "es", "it"),
+            ))
+        self.assertEqual(responses, expected)
+        self.assertEqual(self.client.get("/api/seasons?category=wrong").json()["detail"], expected[0])
+        self.assertEqual(preview_api.request_language.get(), "en")
+
+    def test_database_error_retains_request_language_after_dependency_teardown(self):
+        with patch.object(preview_api, "query", side_effect=pyodbc.Error("fixture failure")), \
+             self.assertLogs("preview_api", level="ERROR"):
+            response = self.client.get("/paddock/api/seasons?lang=it")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"],
+                         "Il servizio dati non è disponibile. Riprova tra un momento.")
+
+    def test_authored_template_coverage_interpolation_and_explicit_fallback(self):
+        import ast
+        from collections import Counter
+        from string import Formatter
+        from preview_i18n import MESSAGES, translate
+        def fields(text):
+            return Counter((name, spec, conversion) for _, name, spec, conversion in Formatter().parse(text)
+                           if name is not None)
+        for template, entry in MESSAGES.items():
+            self.assertEqual(set(entry), {"es", "it"})
+            for translation in entry.values():
+                self.assertEqual(fields(template), fields(translation), template)
+        tree = ast.parse(Path(preview_api.__file__).read_text(encoding="utf-8"))
+        for call in ast.walk(tree):
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "translate" \
+                    and isinstance(call.args[0], ast.Constant):
+                self.assertIn(call.args[0].value, MESSAGES)
+        template = "After {p0}, Marc Marquez was 102 points behind the strongest rival. His latest margin is {p1:+g} points. The timeline includes every imported Sprint and Grand Prix."
+        self.assertIn("-0,5", translate(template, language="es", p0="VAL / Race", p1=-0.5))
+        with self.assertLogs("preview_i18n", level="WARNING"):
+            self.assertEqual(translate("Uncatalogued {rider}", language="it", rider="{not_recursive}"),
+                             "Uncatalogued {not_recursive}")
+        with self.assertRaises(KeyError):
+            translate(template, language="es", p0="VAL")
 
 
 if __name__ == "__main__":

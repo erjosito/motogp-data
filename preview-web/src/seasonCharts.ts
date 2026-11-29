@@ -20,29 +20,38 @@ export interface SeasonChart {
   gpTicks?: boolean
 }
 
-export function leadingPairChart(data: Championship): SeasonChart | null {
+export function leadingPairChart(data: Championship, i18n: Localizer = localizer('en')): SeasonChart | null {
+  const { t, number } = i18n
   const [leader, runnerUp] = data.standings
   const evidence = data.leading_pair
   if (!leader || !runnerUp || !evidence?.history.length ||
       evidence.rider_ids[0] !== leader.rider_id || evidence.rider_ids[1] !== runnerUp.rider_id) return null
   const last = evidence.history.at(-1)!
   const comparison = last.leader_points != null && last.runner_up_points != null
-    ? `After ${last.event}: ${leader.rider} ${last.leader_points}, ${runnerUp.rider} ${last.runner_up_points}; margin ${last.margin} points. ` +
+    ? t('After {event}: {leader} {leaderPoints}, {runnerUp} {runnerUpPoints}; margin {margin} points. ', {
+      event: last.event, leader: leader.rider, leaderPoints: number(last.leader_points),
+      runnerUp: runnerUp.rider, runnerUpPoints: number(last.runner_up_points), margin: number(last.margin),
+    }) +
       (last.leader_points === leader.points && last.runner_up_points === runnerUp.points
-        ? 'Both cumulative totals match the displayed standings.'
-        : `Displayed standings: ${leader.points} and ${runnerUp.points}; margin ${leader.points - runnerUp.points} points. Race scores and standings differ; adjustments outside the race archive are not inferred.`)
-    : 'Cumulative totals stop where a session score is absent; later totals and margins are not reconstructed.'
+        ? t('Both cumulative totals match the displayed standings.')
+        : t('Displayed standings: {leaderPoints} and {runnerUpPoints}; margin {margin} points. Race scores and standings differ; adjustments outside the race archive are not inferred.', {
+          leaderPoints: number(leader.points), runnerUpPoints: number(runnerUp.points), margin: number(leader.points - runnerUp.points),
+        }))
+    : t('Cumulative totals stop where a session score is absent; later totals and margins are not reconstructed.')
   return {
-    id: 'leading-pair-margin', title: 'The margin, Grand Prix by Grand Prix',
-    description: `${leader.rider} minus ${runnerUp.rider}, the first two riders in the displayed standings. Positive means ${leader.rider} ahead; negative means ${runnerUp.rider} ahead; zero means level on points.`,
-    note: `Cumulative classification points after each GP, including preceding Sprints and race parts. ${evidence.session_count} finished race/Sprint sessions; ${evidence.missing_scores.length} missing pair scores. Missing scores are not zero. This covers stored finished sessions, not a reconstructed calendar. ${comparison}`,
-    kind: 'line', xTitle: 'Grand Prix', yTitle: 'Points margin', baseline: true, showLegend: true,
+    id: 'leading-pair-margin', title: t('The margin, Grand Prix by Grand Prix'),
+    description: t('{leader} minus {runnerUp}, the first two riders in the displayed standings. Positive means {leader} ahead; negative means {runnerUp} ahead; zero means level on points.', { leader: leader.rider, runnerUp: runnerUp.rider }),
+    note: t('Cumulative classification points after each GP, including preceding Sprints and race parts. {sessions} finished race/Sprint sessions; {missing} missing pair scores. Missing scores are not zero. This covers stored finished sessions, not a reconstructed calendar. {comparison}', {
+      sessions: number(evidence.session_count), missing: number(evidence.missing_scores.length), comparison,
+    }),
+    kind: 'line', xTitle: t('Grand Prix'), yTitle: t('Points margin'), baseline: true, showLegend: true,
     series: [{
-      id: leader.rider_id, name: `${leader.rider} minus ${runnerUp.rider}`,
+      id: leader.rider_id, name: t('{leader} minus {runnerUp}', { leader: leader.rider, runnerUp: runnerUp.rider }),
       x: evidence.history.map((point, index) => `${index + 1} / ${point.event}`),
       y: evidence.history.map((point) => point.margin),
       text: evidence.history.map((point) => point.label),
-      hovertemplate: '%{text}<br>%{y:+,.3~f} points margin<extra>%{fullData.name}</extra>',
+      // Explicit alignment avoids Plotly rewriting a signed format into an invalid trim prefix.
+      hovertemplate: t('%{text}<br>%{y:0=+,.3~f} points margin<extra>%{fullData.name}</extra>'),
     }],
   }
 }
@@ -73,7 +82,7 @@ function pointsBars(data: Championship, i18n: Localizer): SeasonChart {
 
 function margins(data: Championship, i18n: Localizer): SeasonChart {
   const { t } = i18n
-  const progression = contenderPointsChart(data)
+  const progression = contenderPointsChart(data, i18n)
   if (progression) return progression
   const riders = data.standings.filter((rider): rider is Standing & { gap: number } =>
     rider.gap != null && Number.isFinite(rider.gap)).slice(0, 8)
@@ -102,7 +111,8 @@ function margins(data: Championship, i18n: Localizer): SeasonChart {
   }
 }
 
-function contenderPointsChart(data: Championship): SeasonChart | null {
+function contenderPointsChart(data: Championship, i18n: Localizer): SeasonChart | null {
+  const { t, number } = i18n
   const evidence = data.contender_points
   const riders = data.standings.slice(0, 8)
   if (!evidence?.history.length || evidence.rider_ids.length !== riders.length ||
@@ -113,23 +123,28 @@ function contenderPointsChart(data: Championship): SeasonChart | null {
   const unavailable = riders.filter((rider) => latest.points[rider.rider_id] == null)
   const symbols = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross', 'x', 'star'] as const
   const comparison = differences.length
-    ? `Ending totals differ from displayed standings: ${differences.map((rider) =>
-      `${rider.rider}: ${latest.points[rider.rider_id]} race points / ${rider.points} standings points`).join('; ')}. Adjustments outside the race archive are not inferred.`
-    : unavailable.length === riders.length ? 'No ending cumulative totals are available because session scores are missing.'
-      : unavailable.length ? `${riders.length - unavailable.length} available ending totals match the displayed standings.`
-      : 'All ending totals match the displayed standings.'
+    ? t('Ending totals differ from displayed standings: {differences}. Adjustments outside the race archive are not inferred.', {
+      differences: differences.map(rider => t('{rider}: {racePoints} race points / {standingsPoints} standings points', {
+        rider: rider.rider, racePoints: number(latest.points[rider.rider_id]), standingsPoints: number(rider.points),
+      })).join('; '),
+    })
+    : unavailable.length === riders.length ? t('No ending cumulative totals are available because session scores are missing.')
+      : unavailable.length ? t('{count} available ending totals match the displayed standings.', { count: number(riders.length - unavailable.length) })
+      : t('All ending totals match the displayed standings.')
   return {
-    id: 'contender-points', title: 'The contenders, Grand Prix by Grand Prix',
-    description: `Cumulative championship points for the top ${riders.length} in the displayed standings, from the first GP to the last.`,
-    note: `Each point follows the last race part of a GP, including preceding Sprint scores. ${evidence.session_count} finished race/Sprint sessions; ${evidence.missing_scores.length} missing contender scores. Missing scores are not zero: affected curves stop rather than reconstruct later totals. This covers stored finished sessions, not a reconstructed calendar. ${comparison}`,
-    kind: 'line', xTitle: 'Grand Prix', yTitle: 'Cumulative championship points', gpTicks: true,
+    id: 'contender-points', title: t('The contenders, Grand Prix by Grand Prix'),
+    description: t('Cumulative championship points for the top {count} in the displayed standings, from the first GP to the last.', { count: number(riders.length) }),
+    note: t('Each point follows the last race part of a GP, including preceding Sprint scores. {sessions} finished race/Sprint sessions; {missing} missing contender scores. Missing scores are not zero: affected curves stop rather than reconstruct later totals. This covers stored finished sessions, not a reconstructed calendar. {comparison}', {
+      sessions: number(evidence.session_count), missing: number(evidence.missing_scores.length), comparison,
+    }),
+    kind: 'line', xTitle: t('Grand Prix'), yTitle: t('Cumulative championship points'), gpTicks: true,
     series: riders.map((rider, index) => ({
       id: rider.rider_id, name: rider.rider,
       markerSymbol: symbols[index],
       x: evidence.history.map((point, index) => `${index + 1} / ${point.event}`),
       y: evidence.history.map((point) => point.points[rider.rider_id] ?? null),
       text: evidence.history.map((point) => point.label),
-      hovertemplate: '%{text}<br>%{y:,.3~f} cumulative points<extra>%{fullData.name}</extra>',
+      hovertemplate: t('%{text}<br>%{y:,.3~f} cumulative points<extra>%{fullData.name}</extra>'),
     })),
   }
 }
@@ -176,7 +191,7 @@ export function seasonCharts(data: Championship, i18n: Localizer = localizer('en
         note: t("These are actual counts for finished sessions in this season/category. Zero means no rows are stored."),
         kind: 'bar', yTitle: t("Stored rows"), valueUnit: 'rows',
         series: [{ id: 'records', name: t("Stored rows"), type: 'bar', showValues: true,
-          x: ['Classification rows', 'Lap records'], y: [coverage.classification_rows, coverage.lap_rows] }],
+          x: [t('Classification rows'), t('Lap records')], y: [coverage.classification_rows, coverage.lap_rows] }],
       }, {
         id: 'session-coverage', title: t("Where the classifications are missing"),
         description: t("Finished imported sessions, with and without classification rows."),

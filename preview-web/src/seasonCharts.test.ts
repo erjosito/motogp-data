@@ -86,7 +86,7 @@ describe('evidence-led season chart pairs', () => {
     expect(chart.note).toContain('first: 25 race points / 30 standings points')
     expect(chart.note).toContain('1 missing contender scores')
     const detail = contenderPointsPoint(point, data.standings[1], 2026, 'intermediate', new URLSearchParams('lang=it'))
-    expect(detail.description).toContain('No cumulative total')
+    expect(detail.description).toContain('Non viene assegnato un totale cumulativo')
     expect(detail.links[0].href).toContain('session=last')
     expect(detail.links[0].href).toContain('highlight=second')
     expect(detail.links[0].href).toContain('lang=it')
@@ -116,6 +116,15 @@ describe('evidence-led season chart pairs', () => {
     expect(chart.series[0].y).toEqual([-2.5, 0, 0.5])
     expect(chart.baseline).toBe(true)
     expect(chart.note).toContain('Both cumulative totals match')
+    for (const language of ['es', 'it'] as const) {
+      const translated = leadingPairChart(data, localizer(language))!
+      expect(translated.series[0].y).toEqual([-2.5, 0, 0.5])
+      expect(translated.series[0].id).toBe('actual-first')
+      expect(translated.note).toContain('0,5')
+      expect(translated.title).not.toBe(chart.title)
+      expect(translated.series[0].hovertemplate).toContain('%{y:0=+,.3~f}')
+      expect(translated.series[0].hovertemplate).toContain('%{fullData.name}')
+    }
     const html = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: 'intermediate', theme: 'light' }))
     expect(html).toContain('data-season-chart="leading-pair"')
     expect(html).toContain('data-season-chart="leading-pair-margin"')
@@ -139,7 +148,7 @@ describe('evidence-led season chart pairs', () => {
     })
     expect(leadingPairChart(data)!.note).toContain('Race scores and standings differ')
     const detail = leadingPairPoint(point, data.standings, 2026, 'intermediate', new URLSearchParams('lang=es'))
-    expect(detail.description).toContain('first 25 minus second 20 = 5 points')
+    expect(detail.description).toContain('first 25 menos second 20 = 5 puntos')
     expect(detail.description).not.toContain('strongest')
     expect(detail.links[0].href).toContain('session=exact-original')
     expect(detail.links[1].href).toContain('session=exact-restart')
@@ -275,12 +284,19 @@ describe('evidence-led season chart pairs', () => {
   })
 
   it('uses actual record coverage, including known zeros, when no title standings are available', () => {
-    const result = seasonCharts(championship([], { coverage: {
+    const data = championship([], { coverage: {
       sessions: 8, classified_sessions: 3, classification_rows: 42, lap_rows: 0,
-    } }))
+    } })
+    const result = seasonCharts(data)
     expect(result.charts[0].series[0].y).toEqual([42, 0])
     expect(result.charts[1].series[0].y).toEqual([3, 5])
     expect(result.charts.every((chart) => chart.series[0].showValues)).toBe(true)
+    for (const language of ['es', 'it'] as const) {
+      const translated = seasonCharts(data, localizer(language))
+      expect(translated.charts[0].series[0].y).toEqual([42, 0])
+      expect(translated.charts[0].series[0].x).not.toEqual(['Classification rows', 'Lap records'])
+      expect(translated.charts[1].series[0].y).toEqual([3, 5])
+    }
     expect(() => seasonCharts(championship([]))).toThrow('coverage evidence is missing')
   })
 

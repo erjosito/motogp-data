@@ -180,7 +180,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
           <td className="numeric" title={row.position == null ? t("Standings rank unavailable")
             : confirmedFinal(row.lifecycle) ? t("This exact standings snapshot has been reviewed as final")
             : t("Rank in the stored standings snapshot")}>
-            {row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · verified final' : ''}`}</td>
+            {row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ` · ${t('verified final')}` : ''}`}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={t("Explore {season} GP wins", { season: seasonLabel(row) })} onClick={() => setEvidence({ metric: 'gp_wins', season: row.season, category: row.category, expected: row.gp_wins })}>{row.gp_wins}</button> : '\u2014'}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={t("Explore {season} GP podiums", { season: seasonLabel(row) })} onClick={() => setEvidence({ metric: 'gp_podiums', season: row.season, category: row.category, expected: row.gp_podiums })}>{row.gp_podiums}</button> : '\u2014'}</td>
           <td className="numeric" title={row.gp_poles == null ? t("No supported classified Q2 evidence available")
@@ -214,7 +214,7 @@ function MarcRiderStory({ params, theme }: { params: URLSearchParams; theme: str
   const resource = useResource<Championship>('/api/championship?season=2026&category=premier')
   const comeback = resource.data?.comeback
   if (resource.error) return <DataState resource={resource} />
-  if (resource.loading) return <Loading label={t("Loading the comeback chapter")} />
+  if (resource.loading && !resource.data) return <Loading label={t("Loading the comeback chapter")} />
   if (!comeback?.verified_102) return null
   return <section className="panel marc-chapter" data-rider-chart="comeback">
     <div className="section-heading"><div><p className="eyebrow accent">{t("MARC / THE COMEBACK CHAPTER")}</p><h2>{t("102 behind.")}{' '}{signed(comeback.current_margin, language)}{' '}{t("at the latest result.")}</h2>
@@ -243,7 +243,7 @@ function RiderPage({ params, update, theme }: { params: URLSearchParams; update:
     {resource.error ? <DataState resource={resource} /> : resource.data ? <RiderProfileContent key={resource.data.rider.rider_id} data={resource.data} params={params} theme={theme} /> : <Loading label={t("Loading the rider’s story")} />}
     <section className="panel rider-directory"><div className="section-heading"><div><p className="eyebrow">{t("EXPLORE THE PADDOCK")}</p><h2>{t("Every rider has a story.")}</h2><p>{t("Find a current contender or a racing legend.")}</p></div>
       <label className="search-label"><span className="eyebrow">{t("FIND A RIDER")}</span><input aria-label={t("Find a rider")} type="search" value={search} placeholder={t("Search any rider…")} onChange={(event) => setSearch(event.target.value)} /></label></div>
-      {directory.error ? <DataState resource={directory} /> : directory.loading ? <Loading label={t("Loading the rider directory")} /> : <>
+      {directory.error ? <DataState resource={directory} /> : directory.loading && !directory.data ? <Loading label={t("Loading the rider directory")} /> : <>
         <div className="rider-directory-grid">{visible.map((rider) => <a key={rider.rider_id} aria-current={rider.rider_id === riderId ? 'page' : undefined}
           href={profilePath(params, { view: 'riders', rider: rider.rider_id })} onClick={(event) => { event.preventDefault(); update({ view: 'riders', rider: rider.rider_id }); }}>
           <RiderName rider={rider} /><ArrowUpRight size={15} /></a>)}</div>
@@ -321,7 +321,7 @@ function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
   </>
 }
 function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: string; data?: Championship }) {
-  const { t } = useI18n()
+  const { t, date, number, language } = useI18n()
   const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
   const history = data?.comeback?.verified_102 ? data.comeback.history : data?.rounds ?? []
   const rounds = chart.id === 'decisive-sessions' ? history.slice(-3) : history
@@ -346,20 +346,20 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
         : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
           valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
-    {data && pairHistory && <details className="source-details"><summary>Explore the points behind the margin</summary>
-      <div className="table-scroll"><table><thead><tr><th>Grand Prix / exact session</th><th>{data.standings[0].rider} cumulative points</th><th>{data.standings[1].rider} cumulative points</th><th>Signed margin</th></tr></thead>
+    {data && pairHistory && <details className="source-details"><summary>{t('Explore the points behind the margin')}</summary>
+      <div className="table-scroll"><table><thead><tr><th>{t('Grand Prix / exact session')}</th><th>{t('{rider} cumulative points', { rider: data.standings[0].rider })}</th><th>{t('{rider} cumulative points', { rider: data.standings[1].rider })}</th><th>{t('Signed margin')}</th></tr></thead>
         <tbody>{pairHistory.map((point) => <tr key={point.session_id}>
-          <td>{point.label} · {dateLabel(point.date)}<small>{point.session_id}</small></td>
-          <td>{point.leader_points ?? 'Not available'}</td><td>{point.runner_up_points ?? 'Not available'}</td>
-          <td>{point.margin == null ? 'Not available' : `${signed(point.margin)} pts`}</td>
+          <td>{point.label} · {date(point.date)}<small>{point.session_id}</small></td>
+          <td>{point.leader_points == null ? t('Not available') : number(point.leader_points)}</td><td>{point.runner_up_points == null ? t('Not available') : number(point.runner_up_points)}</td>
+          <td>{point.margin == null ? t('Not available') : `${signed(point.margin, language)} ${t('pts')}`}</td>
         </tr>)}</tbody></table></div>
     </details>}
-    {data && contenderHistory && <details className="source-details"><summary>Explore the contenders' cumulative points</summary>
-      <div className="table-scroll"><table><thead><tr><th>Grand Prix / exact session</th>{data.standings.slice(0, 8).map((rider) =>
+    {data && contenderHistory && <details className="source-details"><summary>{t('Explore the contenders\' cumulative points')}</summary>
+      <div className="table-scroll"><table><thead><tr><th>{t('Grand Prix / exact session')}</th>{data.standings.slice(0, 8).map((rider) =>
         <th key={rider.rider_id}>{rider.rider}</th>)}</tr></thead>
         <tbody>{contenderHistory.map((point) => <tr key={point.session_id}>
-          <td>{point.label} · {dateLabel(point.date)}<small>{point.session_id}</small></td>
-          {data.standings.slice(0, 8).map((rider) => <td key={rider.rider_id}>{point.points[rider.rider_id] ?? 'Not available'}</td>)}
+          <td>{point.label} · {date(point.date)}<small>{point.session_id}</small></td>
+          {data.standings.slice(0, 8).map((rider) => <td key={rider.rider_id}>{point.points[rider.rider_id] == null ? t('Not available') : number(point.points[rider.rider_id])}</td>)}
         </tr>)}</tbody></table></div>
     </details>}
   </section>
@@ -384,7 +384,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   const { t, date, number, language } = i18n
   const season = data.season
   const visual = seasonCharts(data, i18n)
-  const pairMargin = leadingPairChart(data)
+  const pairMargin = leadingPairChart(data, i18n)
   if (!data.standings.length) return <><div className="page-heading"><div><p className="eyebrow">{season}{' '}{t("/ SEASON STORY")}</p><h1>{statisticText(data.story.headline)}</h1><p>{statisticText(data.story.accent)}</p></div>{data.season_activity === 'ended' && <span className="quiet-badge">{t('{season} · Season ended (operator confirmed)', { season })}</span>}</div>
     <DataState empty={t("Standings are unavailable for this season.")} /><SourceNote><p>{data.story.summary}</p></SourceNote>
     <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
@@ -456,7 +456,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
 
     <div className="stats-grid">
       <Stat label={final ? t("OFFICIAL CHAMPION") : t("CHAMPIONSHIP LEADER")} value={leader.rider} note={`${t("{points} points", { points: number(leader.points) })}${pointsWarning || leader.wins == null ? '' : ` · ${t('{wins} Grand Prix wins', { wins: number(leader.wins) })}`}`} />
-      {pointsWarning ? <Stat label={t("OFFICIAL RANK")} value={`P${leader.position}`} note={t("Position in the official standings")} /> : <Stat label={featured ? t("MÁRQUEZ / THE GAP") : t("LEAD OVER SECOND")} value={featured ? marginLabel : data.standings[1]?.gap == null ? '—' : `${data.standings[1].gap} pts`} note={featured ? t("Relative to the closest title rival") : official ? t("From {standings}", { standings: officialLabel.toLowerCase() }) : t("Calculated from imported results")} />}
+      {pointsWarning ? <Stat label={t("OFFICIAL RANK")} value={`P${leader.position}`} note={t("Position in the official standings")} /> : <Stat label={featured ? t("MÁRQUEZ / THE GAP") : t("LEAD OVER SECOND")} value={featured ? marginLabel : data.standings[1]?.gap == null ? '—' : `${number(data.standings[1].gap)} ${t('pts')}`} note={featured ? t("Relative to the closest title rival") : official ? t("From {standings}", { standings: officialLabel.toLowerCase() }) : t("Calculated from imported results")} />}
       <Stat label={official ? t("OFFICIAL CLASSIFICATION") : t("SCORING WEEKENDS")} value={official ? data.standings.length : data.weekends} note={official ? final ? t('Riders in the final standings') : t('Riders in the available standings') : t("{results} GP race results · {sessions} scoring sessions", { results: number(data.gp_results), sessions: number(data.scoring_sessions) })} />
     </div>
 
@@ -693,8 +693,9 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
 }
 
 export function EventCompletionNotice({ event }: { event: GrandPrix | undefined }) {
+  const { t } = useI18n()
   return event?.completion_status === 'operator_declared_complete'
-    ? <p className="notice">Event completion confirmed by the operator. Standings and archive coverage are recorded separately.</p>
+    ? <p className="notice">{t('Event completion confirmed by the operator. Standings and archive coverage are recorded separately.')}</p>
     : null
 }
 
@@ -739,7 +740,7 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
     {event?.circuit_name && <CircuitContext name={event.circuit_name} circuitKey={event.circuit_key} season={season} />}
     {analysis.data?.results.some((row) => row.source_kind !== 'official-api') && <SourceNote><p>{t("This classification includes verified external archive supplementation. The rider-specific notes identify supplemented and external-only rows; no missing timing is invented.")}</p></SourceNote>}
     {invalidClass ? <DataState empty={t("The requested actual class does not match this exact session. No different classification has been substituted.")} /> : failed ? <DataState resource={failed} />
-      : eventResource.loading || sessionResource.loading || analysis.loading ? <Loading />
+      : (eventResource.loading && !eventResource.data) || (sessionResource.loading && !sessionResource.data) || (analysis.loading && !analysis.data) ? <Loading />
         : !events.length || !sessions.length ? <DataState resource={{ error: null, retry: () => {} }} empty={t("No classified sessions are available for this season or event.")} />
           : analysis.data && <AnalysisPanel key={`${category}:${analysis.data.session.session_id}`} data={analysis.data} view={view} theme={theme} category={category} params={params} update={update} />}
   </>
@@ -754,7 +755,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const view: View = selectedView(params)
   const category = selectedCategory(params.get('category'))
-  const resource = useResource<number[]>(category && view !== 'riders' ? categoryPath('/api/seasons', category) : null)
+  const resource = useResource<number[]>(category && view !== 'riders' ? categoryPath('/api/seasons', category) : null, language)
   const seasons = resource.data ?? []
   const season = selectedSeason(params, seasons)
   const categoryLabel = category && season ? seasonCategory(category, season) : category ? categories[category] : t('shell.unknownCategory')
@@ -837,7 +838,7 @@ export default function App() {
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">{t('The requested season value is invalid. Showing {season}.', { season: season ?? t('Unavailable') })}</p>}
         {queryError ? <DataState empty={queryError} /> : view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty={t("This category key is unsupported. Choose a Grand Prix category above.")} />
           : view === 'circuits' ? <CircuitHistory key={`${params.get('circuit')}:${category}:${params.get('season')}:${params.get('class')}`} params={params} category={category} />
-          : resource.error ? <DataState resource={resource} /> : resource.loading ? <Loading />
+          : resource.error ? <DataState resource={resource} /> : resource.loading && !resource.data ? <Loading />
           : !season || !seasons.includes(season) ? <DataState resource={resource} empty={t('No data is available for {category}{season}. Choose another season or category.', { category: categoryLabel, season: season ? t(' in {season}', { season }) : '' })} />
             : view === 'championship' ? <ChampionshipPage key={category} season={season} category={category} theme={theme} />
               : <SessionWorkspace key={`${category}:${season}`} season={season} category={category} params={params} update={update} view={view} theme={theme} />}

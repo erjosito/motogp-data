@@ -250,16 +250,20 @@ export function sessionPoint(round: Round, riderId: string, season: number, cate
 
 export function leadingPairPoint(point: LeadingPairPoint, pair: Standing[], season: number,
   category: Category, current: URLSearchParams): PointDetail {
+  const { t, number } = localizer(selectedLanguage(current))
   const [leader, runnerUp] = pair
   return {
     title: point.label,
     description: point.margin == null
-      ? 'A preceding session score is missing. No cumulative margin is assigned to this GP.'
-      : `${leader.rider} ${point.leader_points} minus ${runnerUp.rider} ${point.runner_up_points} = ${point.margin} points after this GP. This is a cumulative margin, not points earned in this race.`,
+      ? t('A preceding session score is missing. No cumulative margin is assigned to this GP.')
+      : t('{leader} {leaderPoints} minus {runnerUp} {runnerUpPoints} = {margin} points after this GP. This is a cumulative margin, not points earned in this race.', {
+        leader: leader.rider, leaderPoints: number(point.leader_points), runnerUp: runnerUp.rider,
+        runnerUpPoints: number(point.runner_up_points), margin: number(point.margin),
+      }),
     links: [
       ...point.sessions.flatMap((round) => {
         const link = sessionClassificationLink(round, leader.rider_id, season, category, current)
-        return link ? [{ ...link, label: `Classification: ${round.label}` }] : []
+        return link ? [{ ...link, label: t('Classification: {session}', { session: round.label }) }] : []
       }),
       ...[leader, runnerUp].map((rider) => ({
         label: rider.rider, href: profilePath(current, { view: 'riders', rider: rider.rider_id }),
@@ -270,16 +274,17 @@ export function leadingPairPoint(point: LeadingPairPoint, pair: Standing[], seas
 
 export function contenderPointsPoint(point: ContenderPointsPoint, rider: Standing, season: number,
   category: Category, current: URLSearchParams): PointDetail {
+  const { t, number } = localizer(selectedLanguage(current))
   const value = point.points[rider.rider_id]
   return {
     title: point.label,
     description: value == null
-      ? `${rider.rider}: a preceding session score is missing. No cumulative total is assigned to this GP.`
-      : `${rider.rider}: ${value} cumulative championship points after this GP, not points earned in this race.`,
+      ? t('{rider}: a preceding session score is missing. No cumulative total is assigned to this GP.', { rider: rider.rider })
+      : t('{rider}: {points} cumulative championship points after this GP, not points earned in this race.', { rider: rider.rider, points: number(value) }),
     links: [
       ...point.sessions.flatMap((round) => {
         const link = sessionClassificationLink(round, rider.rider_id, season, category, current)
-        return link ? [{ ...link, label: `Classification: ${round.label}` }] : []
+        return link ? [{ ...link, label: t('Classification: {session}', { session: round.label }) }] : []
       }),
       { label: rider.rider, href: profilePath(current, { view: 'riders', rider: rider.rider_id }) },
     ],

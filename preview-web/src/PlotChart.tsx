@@ -121,6 +121,8 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
       hoverlabel: { bgcolor: color('--cp-surface'), bordercolor: color('--cp-border'), font: { color: color('--cp-text') } },
       showlegend: showLegend ?? (series.length > 1 || series.some((line) => line.type === 'pie')), legend: { orientation: 'h', y: -0.23 },
       barmode: stacked ? 'stack' : 'group',
+      // A locale config change recreates the plot and discards legend selections.
+      separators: language === 'en' ? '.,' : ',.',
       uirevision: `${theme}-${series.map((line) => line.id).join('-')}`,
       annotations: annotations?.map((annotation) => ({
         x: annotation.x, y: annotation.y, xref: 'x', yref: 'y',
@@ -139,8 +141,6 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     }
     Plotly.react(element, data, layout, {
       responsive: true, displaylogo: false, displayModeBar: false, scrollZoom: false, doubleClick: false,
-      locale: language,
-      locales: { [language]: { dictionary: {}, format: { decimal: language === 'en' ? '.' : ',', thousands: language === 'en' ? ',' : '.', grouping: [3] } } },
     }).then((plot) => {
       if (!active) return
       setError(false)
