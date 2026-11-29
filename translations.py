@@ -56,6 +56,16 @@ TRANSLATIONS = {
     "source_session_not_navigable": {"en": "This source session is not marked finished; its evidence remains visible but race navigation is unavailable.", "es": "Esta sesión de origen no figura como finalizada; sus registros siguen visibles, pero no se puede abrir la carrera.", "it": "Questa sessione sorgente non risulta conclusa; i record restano visibili, ma la navigazione alla gara non è disponibile."},
     "source_event_id": {"en": "Event ID", "es": "ID del evento", "it": "ID evento"},
     "select_source_lap": {"en": "Select an exact recorded lap", "es": "Selecciona una vuelta registrada exacta", "it": "Seleziona un giro registrato esatto"},
+    "classic_distribution_evidence_method": {
+        "en": "Exact cleaned laps for the selected rider-name groups, shared by the distribution and consistency statistics. Cleaning uses the complete session before rider selection. Violin/box dots identify recorded laps; ridge density coordinates are derived, so use the keyboard chooser for its raw inputs. Raw timing/sector fields, UUIDs and tyre labels are preserved without changing name grouping.",
+        "es": "Vueltas filtradas exactas de los grupos de nombres seleccionados, compartidas por la distribución y las estadísticas. El filtro usa toda la sesión antes de seleccionar pilotos. Los puntos de violín/caja identifican vueltas; las coordenadas de densidad son derivadas, por lo que sus entradas se seleccionan con el control de teclado. Se conservan campos originales, UUID y etiquetas de neumáticos sin cambiar los grupos.",
+        "it": "Esatti giri filtrati dei gruppi di nomi selezionati, condivisi da distribuzione e statistiche. Il filtro usa l'intera sessione prima della selezione. I punti di violino/box identificano giri; le coordinate di densità sono derivate, quindi gli input si selezionano con il controllo da tastiera. Campi originali, UUID ed etichette gomme restano invariati.",
+    },
+    "classic_distribution_sector_evidence_method": {
+        "en": "{sector} points use the same selected cleaned laps with a recorded parsed sector value. Missing sector values are excluded; zero or other parsed values are retained by this existing cohort. Each dot identifies its exact session/rider/lap row, not an ideal lap or tyre-condition measurement.",
+        "es": "Los puntos de {sector} usan las mismas vueltas filtradas con un valor de sector interpretado. Se excluyen los valores ausentes; los ceros y otros valores interpretados se conservan según el grupo existente. Cada punto identifica sesión/piloto/vuelta exactos, no una vuelta ideal ni el estado del neumático.",
+        "it": "I punti {sector} usano gli stessi giri filtrati con un valore settore interpretato. Valori mancanti esclusi; zeri e altri valori interpretati restano nel gruppo esistente. Ogni punto identifica l'esatta sessione/pilota/giro, non un giro ideale o lo stato delle gomme.",
+    },
     "rhythm_source_mean": {"en": "Selected rider-name mean inputs", "es": "Entradas de la media del nombre seleccionado", "it": "Input della media del nome selezionato"},
     "rhythm_source_delta": {"en": "All mean inputs used for the delta baseline", "es": "Todas las medias usadas para la referencia del delta", "it": "Tutti gli input delle medie usati per la base del delta"},
     "classic_rhythm_source_value": {

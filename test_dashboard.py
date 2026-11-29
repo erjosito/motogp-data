@@ -1203,6 +1203,70 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox(key="rhythm_source_metric").value, "rhythm_source_mean")
 
+    def test_distribution_points_and_sector_inputs_preserve_nulls_zeroes_and_ridge_return(self):
+        def distribution_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                rows.loc[rows["rider_id"].eq("rider-1") & rows["lap_number"].eq(1), "t1"] = None
+                rows.loc[rows["rider_id"].eq("rider-1") & rows["lap_number"].eq(2), "t1"] = "0:00.000"
+                rows.loc[rows["rider_id"].eq("rider-2") & rows["lap_number"].eq(3), "t1"] = "invalid"
+            return rows
+
+        self.read_sql.side_effect = distribution_query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_distribution").run()
+        native_plotly = st.plotly_chart
+        lap_identity = ("por-race", "rider-1", 1)
+        sector_identity = ("por-race", "rider-1", 2)
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("dist_lap_points_"):
+                self.assertEqual(figure.data[0].customdata[0].tolist(), list(lap_identity))
+                return {"selection": {"points": [{"customdata": list(lap_identity)}]}}
+            if kwargs.get("key", "").startswith("dist_sector_points_"):
+                self.assertEqual(figure.data[0].customdata[0].tolist(), list(sector_identity))
+                self.assertEqual(figure.data[0].y[0], 0)
+                return {"selection": {"points": [{"customdata": list(sector_identity)}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            for chart_type in ("violin", "box_strip"):
+                app.radio(key="dist_chart_type").set_value(chart_type).run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                self.assertEqual(app.selectbox(key="dist_lap_source_destination").value, lap_identity)
+                self.assertEqual(app.selectbox(key="dist_sector_source_destination").value, sector_identity)
+                inputs = [table.value for table in app.dataframe if "lap_number" in table.value.columns]
+                self.assertEqual([len(rows) for rows in inputs], [9, 1, 7, 1])
+                self.assertTrue(pd.isna(inputs[1].iloc[0]["t1"]))
+                self.assertTrue(inputs[2]["t1_sec"].notna().all())
+                self.assertEqual(inputs[3].iloc[0]["t1"], "0:00.000")
+                self.assertEqual(inputs[3].iloc[0]["t1_sec"], 0)
+                stats = next(table.value for table in app.dataframe if "Median" in table.value.columns)
+                self.assertEqual(stats["Laps"].sum(), 9)
+                self.assertEqual(len(app.selectbox(key="dist_lap_source_destination").options), 9)
+                self.assertEqual(len(app.selectbox(key="dist_sector_source_destination").options), 7)
+        app.radio(key="dist_chart_type").set_value("ridge").run()
+        self.assertFalse(app.exception)
+        ridge_identity = ("por-race", "rider-1", 3)
+        app.selectbox(key="dist_lap_source_destination").set_value(ridge_identity).run()
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="dist_chart_type").value, "ridge")
+        self.assertEqual(app.selectbox(key="dist_lap_source_destination").value, ridge_identity)
+        self.assertEqual(app.selectbox(key="dist_sector_source_destination").value, sector_identity)
+        app.selectbox(key="dist_sector").set_value("T2").run()
+        self.assertFalse(app.exception)
+        self.assertIsNone(app.selectbox(key="dist_sector_source_destination").value)
+        self.assertEqual(len(app.selectbox(key="dist_sector_source_destination").options), 9)
+        inputs = [table.value for table in app.dataframe if "lap_number" in table.value.columns]
+        self.assertEqual(len(inputs[-1]), 9)
+
     def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)

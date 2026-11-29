@@ -177,6 +177,8 @@ DEPENDENT_WIDGETS = (
     "lap_source_destination", "lap_source_destination_page",
     "rhythm_source_group", "rhythm_source_metric",
     "rhythm_source_destination", "rhythm_source_destination_page",
+    "dist_lap_source_destination", "dist_lap_source_destination_page",
+    "dist_sector_source_destination", "dist_sector_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -278,6 +280,10 @@ VIEW_FILTER_KEYS = (
     "_rhythm_source_scope", "_rhythm_source_chart",
     "_rhythm_source_destination_page_scope", "_rhythm_source_destination_page_chart",
     "_rhythm_source_destination_chart",
+    "_dist_lap_source_destination_page_scope", "_dist_lap_source_destination_page_chart",
+    "_dist_lap_source_destination_chart",
+    "_dist_sector_source_destination_page_scope", "_dist_sector_source_destination_page_chart",
+    "_dist_sector_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -491,6 +497,14 @@ def selected_lap_record(points, records):
     if len(matches) != 1:
         raise ValueError("Chart selection does not identify one scoped lap")
     return matches.iloc[0]
+
+
+def lap_selection_record(selection, records):
+    try:
+        return selected_lap_record(selection["selection"]["points"], records)
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
 
 
 def render_lap_details(records, key, chart_record=None):
@@ -2175,11 +2189,7 @@ elif viz == "🏎 Lap Times":
             fig, width="stretch", key=f"lap_time_samples_{tuple(f['session_id'].unique())}_{tuple(sel)}",
             on_select="rerun", selection_mode="points",
         )
-        try:
-            selected_record = selected_lap_record(selection["selection"]["points"], f)
-        except ValueError as error:
-            st.error(t("navigation_error", reason=str(error)))
-            st.stop()
+        selected_record = lap_selection_record(selection, f)
         render_lap_sources(
             f, "lap_source_destination", chart_record=selected_record,
             scope=(tuple(f["session_id"].unique()), tuple(sel)),
@@ -2274,20 +2284,20 @@ elif viz == "📊 Lap Distribution":
         fig = px.violin(f, x="rider", y="lap_sec", color="rider", box=True, points="all",
                         title=t("violin_plot_title"),
                         labels={"lap_sec": t("lap_time_s"), "rider": ""},
-                        category_orders={"rider": rider_order})
+                        category_orders={"rider": rider_order},
+                        custom_data=["session_id", "rider_id", "lap_number"])
         fig.update_traces(meanline_visible=True, pointpos=-0.5, jitter=0.3, marker_size=4)
         fig.update_layout(height=550, showlegend=False)
-        st.plotly_chart(fig, width="stretch")
 
     elif chart_type == "box_strip":
         st.markdown(t("box_explanation"))
         fig = px.box(f, x="rider", y="lap_sec", color="rider", points="all",
                      title=t("box_strip_title"),
                      labels={"lap_sec": t("lap_time_s"), "rider": ""},
-                     category_orders={"rider": rider_order})
+                     category_orders={"rider": rider_order},
+                     custom_data=["session_id", "rider_id", "lap_number"])
         fig.update_traces(jitter=0.4, marker_size=4)
         fig.update_layout(height=550, showlegend=False)
-        st.plotly_chart(fig, width="stretch")
 
     else:  # Ridge / Histogram
         st.markdown(t("ridge_explanation"))
@@ -2306,7 +2316,16 @@ elif viz == "📊 Lap Distribution":
             showlegend=False,
             violinmode="overlay",
         )
+    distribution_scope = (tuple(f["session_id"].unique()), tuple(sel))
+    if chart_type == "ridge":
         st.plotly_chart(fig, width="stretch")
+        distribution_record = None
+    else:
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"dist_lap_points_{distribution_scope}_{chart_type}",
+            on_select="rerun", selection_mode="points",
+        )
+        distribution_record = lap_selection_record(selection, f)
 
     # Stats table
     st.subheader(t("consistency_stats"))
@@ -2326,6 +2345,10 @@ elif viz == "📊 Lap Distribution":
         stats[c] = stats[c].apply(fmt)
     stats.columns = ["Rider", "Median", "Mean", "Std Dev", "Fastest", "Slowest", "Laps", "Range (s)"]
     st.dataframe(stats, width="stretch", hide_index=True)
+    render_lap_sources(
+        f, "dist_lap_source_destination", scope=distribution_scope,
+        caption=t("classic_distribution_evidence_method"), chart_record=distribution_record,
+    )
 
     # Sector-level beeswarm
     st.subheader(t("sector_clustering"))
@@ -2337,10 +2360,19 @@ elif viz == "📊 Lap Distribution":
         fig2 = px.strip(f_sec, x="rider", y=sec_col, color="rider",
                         title=t("sector_time_distribution", num=sector[-1]),
                         labels={sec_col: t("sector_time_s", sector=sector), "rider": ""},
-                        category_orders={"rider": rider_order})
+                        category_orders={"rider": rider_order},
+                        custom_data=["session_id", "rider_id", "lap_number"])
         fig2.update_traces(jitter=0.6, marker_size=5, marker_opacity=0.6)
         fig2.update_layout(height=450, showlegend=False)
-        st.plotly_chart(fig2, width="stretch")
+        selection = st.plotly_chart(
+            fig2, width="stretch", key=f"dist_sector_points_{distribution_scope}_{sector}",
+            on_select="rerun", selection_mode="points",
+        )
+        render_lap_sources(
+            f_sec, "dist_sector_source_destination", scope=(distribution_scope, sector),
+            caption=t("classic_distribution_sector_evidence_method", sector=sector),
+            chart_record=lap_selection_record(selection, f_sec),
+        )
 
 
 # =====================================================================

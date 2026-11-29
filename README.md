@@ -460,6 +460,14 @@ mean; a separate mean scope shows just the selected group. Rider UUIDs remain
 visible without changing name grouping. Raw details and 50-row source pages
 retain their N, group, metric and selected lap through circuit-report return.
 
+Lap Distribution violin/box dots and sector-strip dots identify exact recorded
+laps. Distribution and consistency-statistic evidence share the same selected
+cleaned-lap inputs; ridge density coordinates are derived, with raw inputs
+available through the keyboard chooser instead of fabricated point identities.
+Sector evidence retains the existing parsed-not-missing sector cohort, including
+zero values, without recalculating session cleaning. Both source panels preserve
+raw fields, bounded pages and exact selected laps through circuit-report return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.
