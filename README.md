@@ -552,6 +552,17 @@ groups rather than distinct rider UUIDs. This is the sum of all recorded riders'
 points, not official manufacturer top-finisher allocation. The distinct
 cross-year constructor average retains its existing calculation without these
 selected-season contributor actions.
+Cross-Year Championship Concentration (points efficiency) exposes the selected
+champion or top-three calculation's RAC/SPR inputs separately from its ordered
+official standings rows. SQL assigns season/name-group membership to complete
+post-HAVING groups; counts, session types and sums must match the parent before
+source actions are offered. Its nominal maximum uses recorded entries, and the
+top-three mean uses the existing per-rider efficiencies, not official points
+divided by imported starts. Name-group contributor UUIDs are disclosed even
+when they differ from the official rider ID. Incomplete groups are not claimed
+as source coverage, and the existing legacy final-flag availability check does
+not certify reviewed season finality. Source rows use the same bounded pages
+and exact classification-return context as the other contributor panels.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,

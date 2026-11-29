@@ -28,6 +28,7 @@ from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import reliability_contributors
 from classic_constructor_evidence import constructor_contributors
+from classic_cross_efficiency_evidence import cross_efficiency_evidence
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -166,6 +167,7 @@ DEPENDENT_WIDGETS = (
     "profile_race_destination_page",
     "tc_tab", "constructor_source_group", "constructor_source_rider",
     "constructor_source_destination", "constructor_source_destination_page",
+    "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
@@ -244,6 +246,8 @@ VIEW_FILTER_KEYS = (
     "_profile_race_destination_chart",
     "_constructor_evidence_scope", "_constructor_source_chart",
     "_constructor_source_destination_page_scope",
+    "cross_analysis", "_efficiency_evidence_scope", "_eff_source_chart",
+    "_eff_source_destination_page_scope",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -506,6 +510,26 @@ def load_constructor_source_rows(parent_groups, year, family):
             AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
         WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR')
             AND COALESCE(c.constructor_name, t.constructor) IS NOT NULL
+    """, [*bindings, year], family=family)
+
+
+def load_efficiency_source_rows(groups, year, family):
+    bindings = []
+    for _, group in groups.iterrows():
+        bindings.extend([group["rider_season_group_id"], None if pd.isna(group["rider"]) else group["rider"]])
+    values = ", ".join(["(CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"] * len(groups))
+    return premier_q(f"""
+        SELECT g.rider_season_group_id, e.event_id, e.season_year, s.category,
+            s.session_id, s.session_type, c.rider_id, r.full_name AS rider, c.points,
+            c.position, c.status, c.source_kind, s.status AS session_status, s.session_label,
+            e.short_name, e.circuit_name, e.circuit_place
+        FROM classifications c
+        JOIN sessions s ON c.session_id=s.session_id
+        JOIN events e ON s.event_id=e.event_id
+        JOIN riders r ON c.rider_id=r.rider_id
+        JOIN (VALUES {values}) g(rider_season_group_id, Rider)
+            ON r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL)
+        WHERE e.season_year=? AND s.session_type IN ('RAC','SPR')
     """, [*bindings, year], family=family)
 
 
@@ -3981,7 +4005,7 @@ elif viz == "📈 Cross-Year":
     st.header(t("cross_year_header"))
     st.caption(t("cross_year_caption"))
 
-    cross = st.selectbox(t("chart_label"), [
+    cross_options = [
         t("cross_bar_chart_race"),
         t("cross_bump_chart"),
         t("cross_championship_concentration"),
@@ -3998,7 +4022,10 @@ elif viz == "📈 Cross-Year":
         t("cross_circuit_pace"),
         t("cross_champions_matrix"),
         t("cross_constructor_eras"),
-    ])
+    ]
+    if st.session_state.get("cross_analysis") not in cross_options:
+        st.session_state.pop("cross_analysis", None)
+    cross = st.selectbox(t("chart_label"), cross_options, key="cross_analysis")
 
     if cross == t("cross_champions_matrix"):
         st.subheader(t("cross_champions_matrix"))
@@ -4378,7 +4405,8 @@ elif viz == "📈 Cross-Year":
         conc = premier_q("""
             SELECT e.season_year, r.full_name AS rider, SUM(c.points) AS pts,
                 COUNT(CASE WHEN s.session_type = 'RAC' THEN 1 END) AS races,
-                COUNT(CASE WHEN s.session_type = 'SPR' THEN 1 END) AS sprints
+                COUNT(CASE WHEN s.session_type = 'SPR' THEN 1 END) AS sprints,
+                COUNT(*) AS source_count, COUNT(c.points) AS point_count
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
@@ -4391,9 +4419,16 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         conc["max_pts"] = nominal_maximum(conc["season_year"], conc["races"], conc["sprints"])
+        conc["rider_season_group_id"] = [
+            "efficiency:" + json.dumps(
+                [int(row["season_year"]), None if pd.isna(row["rider"]) else row["rider"]], ensure_ascii=True,
+            )
+            for _, row in conc.iterrows()
+        ]
         st.caption(t("recorded_efficiency_method"))
 
         rows = []
+        official_by_year = {}
         for yr, grp in conc.groupby("season_year"):
             official = load_official_standings(int(yr), selected_category)
             if final_points_need_verification(official):
@@ -4402,6 +4437,7 @@ elif viz == "📈 Cross-Year":
                 continue
             if official.empty or not official["is_final"].all():
                 continue
+            official_by_year[int(yr)] = official.copy()
             top3 = official.head(3).rename(columns={"points": "official_pts"}).merge(
                 grp, on="rider", how="left"
             )
@@ -4425,18 +4461,91 @@ elif viz == "📈 Cross-Year":
 
         fig = go.Figure()
         fig.add_trace(go.Bar(x=df["Year"], y=df["Top 3 Avg %"], name=t("top3_avg_efficiency"),
+                              customdata=[[f"top3:{year}"] for year in df["Year"]],
                              marker_color="#3498db", text=df["Top 3 Avg %"].astype(str) + "%",
                              textposition="outside"))
         fig.add_trace(go.Scatter(x=df["Year"], y=df["Champion %"], name=t("champion_efficiency"),
+                                  customdata=[[f"champion:{year}"] for year in df["Year"]],
                                  mode="lines+markers", marker=dict(size=10, color="#e74c3c"),
                                  line=dict(width=3)))
         max_val = max(100, df["Top 3 Avg %"].max(), df["Champion %"].max())
         fig.update_layout(height=450, title=t("points_efficiency_title"),
                           yaxis_title=t("pct_max_possible_points"), hovermode="x unified",
                           yaxis=dict(range=[0, max_val * 1.15]))
-        st.plotly_chart(fig, width="stretch")
+        source_scope = (selected_category, tuple(df["Year"]))
+        if st.session_state.get("_efficiency_evidence_scope") != source_scope:
+            st.session_state.update(
+                eff_source_year=None, eff_source_metric="top3", eff_source_destination=None,
+                _efficiency_evidence_scope=source_scope, _eff_source_chart=None,
+            )
+        selection = st.plotly_chart(fig, width="stretch", key=f"cross_efficiency_{source_scope}",
+                                    on_select="rerun", selection_mode="points")
+        source_groups = {f"{metric}:{year}": (metric, int(year))
+                         for year in df["Year"] for metric in ("top3", "champion")}
+        try:
+            selected_group = selected_chart_group(selection["selection"]["points"], list(source_groups))
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected_group is None:
+            st.session_state["_eff_source_chart"] = None
+        elif st.session_state.get("_eff_source_chart") != (source_scope, selected_group):
+            st.session_state["eff_source_metric"], st.session_state["eff_source_year"] = source_groups[selected_group]
+            st.session_state["_eff_source_chart"] = (source_scope, selected_group)
 
         st.dataframe(with_season_category(df, "Year", selected_category), width="stretch", hide_index=True)
+        with st.expander(t("contributing_records"), expanded=st.session_state.get("eff_source_year") is not None):
+            st.caption(t("classic_efficiency_evidence_method"))
+            years = [int(year) for year in df["Year"]]
+            if st.session_state.get("eff_source_year") not in years:
+                st.session_state["eff_source_year"] = None
+            source_year = st.selectbox(t("season"), years, index=None, key="eff_source_year")
+            metrics = {"top3": t("top3_avg_efficiency"), "champion": t("champion_efficiency")}
+            source_metric = st.selectbox(t("metric"), list(metrics), key="eff_source_metric",
+                                         format_func=metrics.get)
+            if source_year is not None:
+                groups = conc[conc["season_year"].eq(source_year)].copy()
+                raw = load_efficiency_source_rows(groups, source_year, selected_category)
+                try:
+                    evidence = cross_efficiency_evidence(
+                        raw, groups, official_by_year[source_year], season=source_year, needs_verification=False,
+                    )
+                except (TypeError, ValueError) as error:
+                    st.error(t("navigation_error", reason=str(error)))
+                    st.stop()
+                parent = df[df["Year"].eq(str(source_year))].iloc[0]
+                comparisons = {
+                    "champion_points": "Champion Pts", "champion_max": "Champion Max",
+                    "champion_pct": "Champion %", "top3_avg_pct": "Top 3 Avg %",
+                }
+                if (not evidence["eligible"]
+                        or evidence["official_top3"].iloc[0]["rider"] != parent["Champion"]
+                        or any(not ((pd.isna(evidence[key]) and pd.isna(parent[column]))
+                                    or evidence[key] == parent[column])
+                               for key, column in comparisons.items())):
+                    st.error(t("efficiency_evidence_mismatch"))
+                    st.stop()
+                st.dataframe(evidence["official_top3"][["rider_id", "rider", "points", "is_final"]],
+                             hide_index=True, width="stretch")
+                calculations = evidence["rider_efficiencies"]
+                if source_metric == "champion":
+                    calculations = calculations.head(1)
+                st.dataframe(calculations[[
+                    "rider_id", "rider", "official_pts", "pts", "races", "sprints", "max_pts",
+                    "efficiency_pct", "efficiency_available", "name_group_rider_ids",
+                ]], hide_index=True, width="stretch")
+                records = evidence["classification_inputs"]
+                records = records[records["rider_season_group_id"].isin(
+                    calculations["rider_season_group_id"].dropna()
+                )].copy()
+                records["category"] = records["category"].map(canonical_category)
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "eff_source_destination", scope=(source_scope, source_year, source_metric),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "eff_source_destination")
 
     # --- Top Riders Evolution ---
     elif cross == t("cross_top_riders"):
