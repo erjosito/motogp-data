@@ -1033,6 +1033,12 @@ Missing, stale, unmigrated or ambiguous class evidence remains explicitly
 unverified, not an inferred in-progress state. Refreshed API responses update
 the labels without yearly frontend edits.
 
+The rider season-record table shows available standings ranks without repeating
+"finality unverified" on every row. Only reviewed snapshots receive "verified
+final"; the table explains that pending snapshot verification is separate from
+whether racing has ended. It does not infer season completion from a year or
+the legacy flag.
+
 Legacy rider-season `is_final` flags and title-candidate counts remain
 compatibility metadata. Paddock presents unreviewed candidates as rank-one
 season records, preserving their original positions and counts rather than

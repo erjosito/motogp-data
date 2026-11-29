@@ -172,6 +172,28 @@ describe('category selector and navigation', () => {
       expect(html).toContain('MotoGP from 2013 and Moto2/Moto3 from 2019')
       expect(html).toContain('not complete historical or penalty-adjusted')
     })
+
+    it('separates standings snapshot verification from season completion in the season record', () => {
+      const season = { season: 2026, category: 'premier' as const, gp_appearances: 10, gp_wins: 1, gp_podiums: 2,
+        sprint_wins: 0, sprint_appearances: 0, position: 2, points: 150, is_final: true, source_url: null }
+      const data: RiderProfile = {
+        rider: { rider_id: 'rider', rider: 'A Rider', number: 7 }, headline: 'A career.', summary: 'Results.',
+        totals: { titles: 0, gp_appearances: 30, gp_wins: 3, gp_podiums: 6, sprint_appearances: 0, sprint_wins: 0 },
+        first_season: 1970, latest_season: 2026, best_season: season, titles: [], venues: [],
+        seasons: [season, { ...season, season: 1970 }, { ...season, season: 2025, lifecycle: reviewedFinal },
+          { ...season, season: 2024, lifecycle: { status: 'official_final', evidence: null } },
+          { ...season, season: 2023, position: null }],
+      }
+      const html = renderToStaticMarkup(<RiderProfileContent data={data} params={new URLSearchParams()} theme="dark" />)
+      const table = html.slice(html.indexOf('<h2>The season record'), html.indexOf('class="page-notes'))
+      expect(table).toContain('<th>Standings rank</th>')
+      expect(table).toContain('have not been independently verified as final')
+      expect(table).toContain('does not mean the season is still running')
+      expect(table.match(/verification pending; season completion is a separate status">P2<\/td>/g)).toHaveLength(3)
+      expect(table.match(/>P2 · verified final<\/td>/g)).toHaveLength(1)
+      expect(table).toContain('title="Standings rank unavailable">—</td>')
+      expect(table).not.toContain('finality unverified')
+    })
   })
 
   it('preserves 9/28/46 supplied scores and official champion rank without displaying a points margin', () => {
