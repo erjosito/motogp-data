@@ -76,7 +76,7 @@ their original meaning; legacy curves separately disclose their existing
 NULL-as-zero calculation. Standings sources preserve supplied ranks, raw points,
 corrections and official source URLs independently of race inputs.
 
-`GET /api/championship/source-evidence` accepts `season`, family or actual-class
+`GET /api/championship/source-evidence` accepts `season`, category family
 `category`, optional comma-separated `riders` (explicit empty selects none),
 and `metric`: `standings`, `standings_and_wins`, `race_points`, `legacy_curve`,
 `cumulative`, `gp_wins`, `gp_other_podiums`, `coverage_classifications`,
@@ -85,7 +85,9 @@ accept an exact `through` session ID. `limit` is 1-100 (default 50), with `offse
 the response provides total count and stable physical record identities. GP
 win/podium cohorts retain the original RAC/positive-session-score predicate;
 coverage retains the original finished-session inventory, including empty sessions.
-Pagination bounds responses; source retrieval currently scans the matching inventory.
+Coverage metrics use matching SQL counts and stable SQL pages, retrieving only
+the requested rows rather than downloading the full season inventory per page.
+Other source cohorts retain their required scored-prefix retrieval.
 
 Results' classification-count and fastest-lap tiles disclose their actual inputs.
 The count includes the full classification before table search. Fastest uses
