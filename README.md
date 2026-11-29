@@ -687,6 +687,12 @@ statuses and nullable points under the unchanged report rules. Name-group IDs
 are disclosed before exact-row navigation. The finish-rate denominator includes
 Other; the stacked chart excludes it. Contributor outcome counts must match the
 displayed aggregate or source actions are blocked, without changing the charts.
+Profile, Circuit, Grid and Reliability contributor tables and exact-row selectors
+use 50-record pages while their counts and percentages retain the complete cohort.
+Native source returns restore the selected page, filters and exact row, with the
+contributor panel expanded. Changing a contributor cohort resets its page; selecting
+a profile finishing-position marker opens that record's page, while subsequent
+manual page browsing remains available.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,

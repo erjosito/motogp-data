@@ -222,6 +222,163 @@ def sample_reliability_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_source_pages_follow_scope_chart_selection_and_reselection(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "page_source_records")
+        state = {}
+        runtime = Mock()
+        runtime.session_state = state
+        runtime.number_input.side_effect = lambda label, **kwargs: state[kwargs["key"]]
+        runtime.stop.side_effect = RuntimeError("Stopped invalid source")
+        namespace = {"st": runtime, "t": get_translator("en")}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        paginate = namespace["page_source_records"]
+        records = pd.DataFrame({
+            "season_year": [2026] * 121,
+            "session_id": [f"source-{index:03d}" for index in range(121)],
+            "rider_id": ["exact-rider"] * 121,
+        })
+        original = records.copy(deep=True)
+        key = "profile_race_destination"
+        first = paginate(records, key, scope=("rider", 2026))
+        self.assertEqual(first["session_id"].tolist(), records["session_id"].iloc[:50].tolist())
+        selected = records.iloc[-1]
+        last = paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(state[f"{key}_page"], 3)
+        self.assertEqual(last["session_id"].tolist(), records["session_id"].iloc[100:].tolist())
+        state[f"{key}_page"] = 2
+        middle = paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(middle["session_id"].tolist(), records["session_id"].iloc[50:100].tolist())
+        paginate(records, key, scope=("rider", 2026))
+        paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(state[f"{key}_page"], 3)
+        changed = paginate(records.iloc[:75], key, scope=("rider", 2025))
+        self.assertEqual(state[f"{key}_page"], 1)
+        self.assertEqual(len(changed), 50)
+        state[f"{key}_page"] = 3
+        paginate(records.iloc[:75], key, scope=("rider", 2025))
+        self.assertEqual(state[f"{key}_page"], 1)
+        pd.testing.assert_frame_equal(records, original)
+        with self.assertRaisesRegex(RuntimeError, "Stopped invalid source"):
+            paginate(pd.concat([records, records.iloc[:1]]), key, scope=("rider", 2026))
+        self.assertIn("duplicate session/rider", runtime.error.call_args.args[0])
+
+    def test_grid_source_pages_bound_table_and_chooser_and_restore_expanded_return(self):
+        def many_events(sql, conn=None, params=None):
+            rows = sample_grid_query(sql, conn, params)
+            if ("s.category, s.session_number" in sql
+                    or "c.position AS finish_pos, c.status" in sql):
+                copies = []
+                for index in range(60):
+                    copy = rows.copy()
+                    copy["event_id"] = f"event-{index:03d}"
+                    if "session_id" in copy:
+                        copy["session_id"] = [
+                            f"event-{index:03d}-{'race' if race_type == 'RAC' else 'sprint'}"
+                            for race_type in copy["session_type"]
+                        ]
+                    copies.append(copy)
+                return pd.concat(copies, ignore_index=True)
+            if "SELECT event_id, short_name" in sql:
+                return pd.DataFrame([
+                    {**rows.iloc[0].to_dict(), "event_id": f"event-{index:03d}"}
+                    for index in range(60)
+                ])
+            return rows
+
+        self.read_sql.side_effect = many_events
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_grid"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.slider(key="grid_start_top").set_value(3).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        self.assertEqual(len(app.selectbox(key="grid_source_destination").options), 50)
+        self.assertIn(get_translator("en")("contributing_record_count", count=120),
+                      [caption.value for caption in app.caption])
+        self.assertIn("50.0%", " ".join(element.value for element in app.markdown))
+        app.number_input(key="grid_source_destination_page").set_value(3).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 20)
+        self.assertEqual(len(app.selectbox(key="grid_source_destination").options), 20)
+        app.number_input(key="grid_source_destination_page").set_value(2).run()
+        identity = ("event-025-race", "b")
+        app.selectbox(key="grid_source_destination").set_value(identity).run()
+        app.button(key="grid_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "event-025")
+        self.assertTrue(any(
+            "SELECT c.position" in call.args[0] and call.kwargs.get("params") == [2026, "event-025-race"]
+            for call in self.read_sql.call_args_list
+        ))
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="grid_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="grid_source_destination").value, identity)
+        self.assertEqual(app.selectbox(key="grid_source_metric").value, "starters")
+        self.assertEqual(app.selectbox(key="grid_source_threshold").value, 3)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        panel = next(element for element in app.get("expander")
+                     if element.label == get_translator("en")("contributing_records"))
+        self.assertTrue(panel.proto.expanded)
+        app.selectbox(key="grid_source_metric").set_value("in_top").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="grid_source_destination_page").value, 1)
+        self.assertIsNone(app.selectbox(key="grid_source_destination").value)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        self.assertIn(get_translator("en")("contributing_record_count", count=60),
+                      [caption.value for caption in app.caption])
+        self.assertIn("50.0%", " ".join(element.value for element in app.markdown))
+
+    def test_profile_marker_jumps_to_source_page_without_locking_manual_browsing(self):
+        def long_career(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT e.season_year, e.short_name, e.date_end, s.session_type" in sql:
+                template = rows.iloc[-1].to_dict()
+                return pd.DataFrame([
+                    {**template, "event_id": f"event-{index:03d}", "session_id": f"source-{index:03d}",
+                     "position": 1, "points": 25}
+                    for index in range(121)
+                ])
+            return rows
+
+        self.read_sql.side_effect = long_career
+        native_plotly = st.plotly_chart
+        points = [{"customdata": ["source-120", "sample-rider"]}]
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key") == "profile_race_positions":
+                self.assertEqual(len(figure.data[0].customdata), 121)
+                return {"selection": {"points": points}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.selectbox(key="nav_group").set_value("nav_riders").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 3)
+            self.assertEqual(len(app.selectbox(key="profile_race_destination").options), 21)
+            self.assertEqual(app.selectbox(key="profile_race_destination").value, ("source-120", "sample-rider"))
+            self.assertEqual(len(app.selectbox(key="profile_evidence_destination").options), 50)
+            self.assertEqual(next(metric.value for metric in app.metric
+                                  if metric.label == get_translator("en")("race_starts")), "121")
+            app.number_input(key="profile_race_destination_page").set_value(2).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 2)
+            self.assertEqual(len(app.selectbox(key="profile_race_destination").options), 50)
+            self.assertIsNone(app.selectbox(key="profile_race_destination").value)
+            points = []
+            app.run()
+            points = [{"customdata": ["source-120", "sample-rider"]}]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 3)
+            self.assertEqual(app.selectbox(key="profile_race_destination").value, ("source-120", "sample-rider"))
+
     def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
         def grouped_query(sql, conn=None, params=None):
             rows = sample_query(sql, conn, params)
