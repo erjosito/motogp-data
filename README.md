@@ -46,6 +46,24 @@ contributing classifications; Grand Prix/Sprint semantics, nulls and partial
 coverage remain explicit. Source-return restores the contributing metric scope
 and page as local browser state. A changed source-summary/count mismatch is
 shown rather than presented as a verified match.
+
+Venue points retain the original display-name grouping while offering each
+distinct stored circuit identity separately. Circuit history uses the exact
+catalog or normalized name/place key, with category and optional actual-class
+and season scope; unknown reference keys never fabricate an outline.
+Available session links remain exact, including restarted race parts. Modern
+reference layouts are not reconstructions of historical courses. Circuit
+pagination and nested source-return chains are preserved locally.
+
+The Data analysis shortcut opens the matching Classic report using the shared
+view/season/category/actual-class/rider/event/session/circuit/selection/language
+context. Paddock timing controls are not presented as equivalent to Classic's
+fixed methodology: these filter parameters are omitted and the difference is
+disclosed beside timing reports. Shared language keys are retained for Classic;
+Paddock's interface remains English and its theme remains frontend-specific.
+Repeated shared keys and inconsistent actual-class scopes are surfaced rather
+than silently selecting an alternative identity.
+
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are
 not matched-lap or causal pace comparisons. Best-sector sums are theoretical

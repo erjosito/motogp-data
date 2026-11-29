@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { reportParams } from './selection'
-import { savedEvidence } from './drillDown'
-import type { SavedEvidence } from './drillDown'
+import { savedCircuitHistory, savedEvidence } from './drillDown'
+import type { SavedCircuitHistory, SavedEvidence } from './drillDown'
 
 interface ReportLocation {
   search: string
   scroll: number
   disclosures?: boolean[]
   riderEvidence?: SavedEvidence
+  circuitHistory?: SavedCircuitHistory
+  returnTo?: ReportLocation
 }
 
 interface ReportHistory {
@@ -16,6 +18,20 @@ interface ReportHistory {
   returnTo?: ReportLocation
   disclosures?: boolean[]
   riderEvidence?: SavedEvidence
+  circuitHistory?: SavedCircuitHistory
+}
+
+function reportLocation(value: unknown, depth = 0): ReportLocation | undefined {
+  if (!value || typeof value !== 'object' || !('search' in value) || typeof value.search !== 'string' ||
+      !value.search.startsWith('?') || !('scroll' in value) || typeof value.scroll !== 'number' || !Number.isFinite(value.scroll)) return
+  const result: ReportLocation = { search: `?${reportParams(new URLSearchParams(value.search))}`, scroll: Math.max(0, value.scroll) }
+  if ('riderEvidence' in value) result.riderEvidence = savedEvidence(value.riderEvidence)
+  if ('circuitHistory' in value) result.circuitHistory = savedCircuitHistory(value.circuitHistory)
+  if ('disclosures' in value && Array.isArray(value.disclosures) && value.disclosures.every((item) => typeof item === 'boolean')) {
+    result.disclosures = value.disclosures
+  }
+  if ('returnTo' in value && depth < 8) result.returnTo = reportLocation(value.returnTo, depth + 1)
+  return result
 }
 
 function historyReport(): ReportHistory {
@@ -23,23 +39,14 @@ function historyReport(): ReportHistory {
   if (!state || typeof state !== 'object') return {}
   const result: ReportHistory = {}
   if ('riderEvidence' in state) result.riderEvidence = savedEvidence(state.riderEvidence)
+  if ('circuitHistory' in state) result.circuitHistory = savedCircuitHistory(state.circuitHistory)
   if ('disclosures' in state && Array.isArray(state.disclosures) && state.disclosures.every((value) => typeof value === 'boolean')) {
     result.disclosures = state.disclosures
   }
   if ('scroll' in state && typeof state.scroll === 'number' && Number.isFinite(state.scroll)) {
     result.scroll = Math.max(0, state.scroll)
   }
-  if ('returnTo' in state && state.returnTo && typeof state.returnTo === 'object') {
-    const source = state.returnTo
-    if ('search' in source && typeof source.search === 'string' && source.search.startsWith('?') &&
-        'scroll' in source && typeof source.scroll === 'number' && Number.isFinite(source.scroll)) {
-      result.returnTo = { search: `?${reportParams(new URLSearchParams(source.search))}`, scroll: Math.max(0, source.scroll) }
-      if ('riderEvidence' in source) result.returnTo.riderEvidence = savedEvidence(source.riderEvidence)
-      if ('disclosures' in source && Array.isArray(source.disclosures) && source.disclosures.every((value) => typeof value === 'boolean')) {
-        result.returnTo.disclosures = source.disclosures
-      }
-    }
-  }
+  if ('returnTo' in state) result.returnTo = reportLocation(state.returnTo)
   return result
 }
 
@@ -52,10 +59,10 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
 
   const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation) => {
     const previous = historyReport()
-    const source = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(), riderEvidence: previous.riderEvidence }
+    const source: ReportLocation = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(), riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, returnTo: previous.returnTo }
     window.history.replaceState({ ...window.history.state, paddock: { ...previous, scroll: source.scroll, disclosures: source.disclosures } }, '')
-    const nextReturn = restore != null ? undefined : drillDown ? source : previous.returnTo
-    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures, riderEvidence: restore?.riderEvidence, returnTo: nextReturn } }, '',
+    const nextReturn = restore != null ? restore.returnTo : drillDown ? source : previous.returnTo
+    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures, riderEvidence: restore?.riderEvidence, circuitHistory: restore?.circuitHistory, returnTo: nextReturn } }, '',
       `${window.location.pathname}?${params}`)
     setReturnTo(nextReturn)
     pendingScroll.current = restore?.scroll ?? (drillDown ? 0 : null)

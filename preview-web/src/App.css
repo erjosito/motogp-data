@@ -121,6 +121,8 @@ main { flex: 1; padding: 32px 40px 48px; max-width: 1600px; width: 100%; margin:
   .result-story .finish-podium { grid-column: 1; grid-row: 4; grid-template-columns: 1fr; align-content: start; margin-bottom: 0; }
   .result-story .finish-comparison { grid-column: 2; grid-row: 4; border-top: 0; border-left: 1px solid var(--cp-border); padding: 0 0 0 24px; }
 }
+
+.circuit-session-links { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .championship-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; align-items: start; }
 .season-chart-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px; align-items: start; }
 .season-chart-grid[data-story-layout="consistency"] { grid-template-columns: 1.3fr 1fr; }

@@ -5,7 +5,7 @@ import {
   Gauge, Layers3, Menu, Moon, RefreshCw, Sun, Timer, Trophy, Users,
 } from 'lucide-react'
 import { useResource } from './api'
-import { categories, categoryPath, navigationPath, profilePath, seasonCategory, selectedCategory, selectedSeason, selectedView, selectionParams } from './selection'
+import { categories, categoryPath, classicPath, navigationPath, profilePath, reportQueryError, seasonCategory, selectedCategory, selectedSeason, selectedView, selectionParams } from './selection'
 import type { Category } from './selection'
 import { bestSectors, cleanLaps, confirmedFinal, lapSamples, lapTakeaway, lapTime, MARC_ID, median, riderStyle, sectorTakeaway, signed, standingsLabel, statisticText } from './data'
 import type { Analysis, Championship, GrandPrix, Lap, Rider, RiderProfile, Session } from './types'
@@ -20,6 +20,7 @@ import type { SeasonChart } from './seasonCharts'
 import './App.css'
 import { useReportNavigation } from './reportNavigation'
 import RaceEvidence from './RaceEvidence'
+import CircuitHistory from './CircuitHistory'
 import { readEvidence, sessionPoint, writeEvidence } from './drillDown'
 import type { EvidenceScope, PointDetail } from './drillDown'
 
@@ -31,6 +32,7 @@ const views = [
   { id: 'results', name: 'Session results', icon: Flag, detail: 'Every position. Every point.' },
   { id: 'laps', name: 'Lap comparison', icon: Timer, detail: 'Find the difference in pace' },
   { id: 'sectors', name: 'Sector analysis', icon: Layers3, detail: 'Where the time is won' },
+  { id: 'circuits', name: 'Circuit history', icon: Flag, detail: 'Stored weekends, exact identities' },
 ] as const
 type View = typeof views[number]['id']
 type UpdateLocation = (values: Record<string, string | null>) => void
@@ -59,6 +61,23 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       view: 'championship', rider: rider.rider_id, season: String(row.season), category: row.category,
     }) }],
     evidence: metric && expected != null ? { metric, season: row.season, category: row.category, expected } : undefined,
+  })
+  const circuitParams = new URLSearchParams(params)
+  for (const key of ['season', 'class', 'event', 'session', 'highlight']) circuitParams.delete(key)
+  const venueDetails: PointDetail[] = venueRows.map((row) => {
+    const circuits = (row.circuits ?? []).filter((circuit) => circuit.circuit_key != null)
+    const single = circuits.length === 1 ? circuits[0] : undefined
+    return {
+      title: row.venue,
+      description: `${row[venueMetric]} GP ${venueMetric} in the original venue grouping. ${circuits.length > 1 ? 'This display name includes multiple distinct circuit identities; choose an exact identity below.' : 'Circuit actions use the stored identity, not the venue name.'}`,
+      links: circuits.map((circuit) => ({ label: `Circuit history · ${circuit.circuit_key}`, href: profilePath(circuitParams, {
+        view: 'circuits', circuit: circuit.circuit_key!, category: params.get('category') ?? 'premier',
+      }) })),
+      evidence: single?.circuit_key ? {
+        metric: venueMetric === 'wins' ? 'gp_wins' : venueMetric === 'podiums' ? 'gp_podiums' : 'gp_appearances',
+        circuit: single.circuit_key, expected: single[venueMetric],
+      } : undefined,
+    }
   })
   const finalRanks = new Map<string, number>()
   for (const row of ranked) {
@@ -113,11 +132,17 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       <section className="panel" data-rider-chart="signature"><div className="section-heading"><div><p className="eyebrow">THE SIGNATURE</p>
         <h2>{venueRows.length ? `Where the ${venueMetric === 'wins' ? 'victories' : venueMetric === 'podiums' ? 'podiums' : 'races'} happened` : 'The championship finishing record'}</h2>
         <p>{venueRows.length ? 'The rider’s leading Grand Prix venues.' : 'Championship finishing positions.'}</p></div></div>
-        <Plot theme={theme} height={420} yTitle="" xTitle={venueRows.length ? `GP ${venueMetric}` : 'Season/class records'} valueUnit={venueRows.length ? venueMetric : 'records'} series={[{
+        <DrillPlot details={venueRows.length ? [venueDetails] : [[]]} onEvidence={setEvidence} theme={theme} height={420} yTitle="" xTitle={venueRows.length ? `GP ${venueMetric}` : 'Season/class records'} valueUnit={venueRows.length ? venueMetric : 'records'} series={[{
           id: rider.rider_id, name: venueRows.length ? `GP ${venueMetric}` : 'Championship ranks', type: 'bar', orientation: 'h', showValues: true,
           x: venueRows.length ? venueRows.map((row) => row[venueMetric]) : [...finalRanks.values()],
           y: venueRows.length ? venueRows.map((row) => row.venue) : [...finalRanks.keys()],
         }]} />
+        {venueRows.some((row) => row.circuits?.some((circuit) => circuit.circuit_key)) && <details className="chart-point-list"><summary>Explore exact circuit contributions</summary>
+          <ul>{venueRows.flatMap((row) => (row.circuits ?? []).map((circuit) => circuit.circuit_key && <li key={`${row.venue}:${circuit.circuit_key}`}>
+            <a href={profilePath(circuitParams, { view: 'circuits', circuit: circuit.circuit_key, category: params.get('category') ?? 'premier' })}>{row.venue} · {circuit.circuit_key}</a>
+            <button className="text-button" onClick={() => setEvidence({ metric: venueMetric === 'wins' ? 'gp_wins' : venueMetric === 'podiums' ? 'gp_podiums' : 'gp_appearances',
+              circuit: circuit.circuit_key!, expected: circuit[venueMetric] })}>Explore {circuit[venueMetric]} contributing {venueMetric}</button>
+          </li>))}</ul></details>}
       </section>
     </div>
     <DetailSection title="season-by-season record" note={`${data.seasons.length} season/class records`}><div className="section-heading"><div><p className="eyebrow">CHAPTER BY CHAPTER</p><h2>The season record</h2><p>Open any season to explore the title fight.</p></div></div>
@@ -568,6 +593,7 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
   const viewInfo = views.find((item) => item.id === view)!
   const invalidEvent = params.has('event') && events.length > 0 && !events.some((item) => item.event_id === params.get('event'))
   const invalidSession = params.has('session') && sessions.length > 0 && !sessions.some((item) => item.session_id === params.get('session'))
+  const invalidClass = params.has('class') && analysis.data?.session.class != null && params.get('class') !== analysis.data.session.class
   useEffect(() => {
     if (event && session && (!params.has('event') || !params.has('session'))) {
       update({ event: event.event_id, session: session.session_id })
@@ -582,14 +608,16 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
       </select></label>
       <label>Session<select value={session?.session_id ?? ''} disabled={!sessions.length} onChange={(change) => update({ event: event?.event_id ?? null, session: change.target.value })}>
         {!sessions.length && <option value="">No sessions available</option>}
-        {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.session_label}</option>)}
+        {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.session_label}{item.session_number != null ? ` · ${item.session_number}` : ''}{item.class ? ` / ${item.class}` : ''}</option>)}
       </select></label>
     </div>
     {(invalidEvent || invalidSession) && <p className="notice" role="status">The requested {invalidEvent ? 'Grand Prix' : 'session'} is unavailable in this scope. Choose an available destination; no other race has been substituted.</p>}
-    {event && session && <div className="event-strip"><div><strong>{event.circuit_name ?? event.event_name}</strong><span>{event.country_name} · {dateLabel(session.session_date)}</span></div><div>{session.weather && <span>{session.weather}</span>}{session.air_temp && <span>Air {session.air_temp}</span>}{session.ground_temp && <span>Track {session.ground_temp}</span>}</div></div>}
-    {event?.circuit_name && <CircuitContext name={event.circuit_name} season={season} />}
+    {event && session && <div className="event-strip"><div><strong>{event.circuit_key ? <a href={profilePath(params, {
+      view: 'circuits', circuit: event.circuit_key, category, season: String(season),
+    })}>{event.circuit_name ?? event.event_name}</a> : event.circuit_name ?? event.event_name}</strong><span>{event.country_name} · {dateLabel(session.session_date)}</span></div><div>{session.weather && <span>{session.weather}</span>}{session.air_temp && <span>Air {session.air_temp}</span>}{session.ground_temp && <span>Track {session.ground_temp}</span>}</div></div>}
+    {event?.circuit_name && <CircuitContext name={event.circuit_name} circuitKey={event.circuit_key} season={season} />}
     {analysis.data?.results.some((row) => row.source_kind !== 'official-api') && <SourceNote><p>This classification includes verified external archive supplementation. The rider-specific notes identify supplemented and external-only rows; no missing timing is invented.</p></SourceNote>}
-    {failed ? <DataState resource={failed} />
+    {invalidClass ? <DataState empty="The requested actual class does not match this exact session. No different classification has been substituted." /> : failed ? <DataState resource={failed} />
       : eventResource.loading || sessionResource.loading || analysis.loading ? <Loading />
         : !events.length || !sessions.length ? <DataState resource={{ error: null, retry: () => {} }} empty="No classified sessions are available for this season or event." />
           : analysis.data && <AnalysisPanel key={`${category}:${analysis.data.session.session_id}`} data={analysis.data} view={view} theme={theme} category={category} params={params} update={update} />}
@@ -607,6 +635,13 @@ export default function App() {
   const seasons = resource.data ?? []
   const season = selectedSeason(params, seasons)
   const categoryLabel = category && season ? seasonCategory(category, season) : category ? categories[category] : 'Unknown category'
+  const classicParams = new URLSearchParams(params)
+  classicParams.set('view', view)
+  if (view === 'riders' && !classicParams.has('rider')) classicParams.set('rider', MARC_ID)
+  if (view !== 'riders' && category) classicParams.set('category', category)
+  if (view !== 'riders' && view !== 'circuits' && season) classicParams.set('season', String(season))
+  const classicContext = classicPath(classicUrl, classicParams)
+  const queryError = reportQueryError(params)
   useEffect(() => {
     document.title = `MotoGP | ${views.find((item) => item.id === view)!.name}`
   }, [view])
@@ -647,31 +682,33 @@ export default function App() {
           <Icon size={19} /><span>{name}</span>{view === id && <ChevronRight size={15} className="nav-chevron" />}
         </a>)}</nav>
         <div className="sidebar-bottom"><span className="preview-tag">NEW ENGINE / PREVIEW</span><h3>The people behind the points.</h3><p>Rider stories, season battles and race analysis. The complete suite and all languages are still in Classic.</p>
-          <a className="classic-link" href={classicUrl} target="_blank" rel="noreferrer">Classic (Streamlit)<ArrowUpRight size={16} aria-hidden="true" /></a>
+          {!queryError && <a className="classic-link" href={classicContext} target="_blank" rel="noreferrer">Classic (Streamlit)<ArrowUpRight size={16} aria-hidden="true" /></a>}
           <div className="sidebar-foot"><Gauge size={14} /><span>Read-only access</span></div>
         </div>
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>{view === 'riders' ? 'The paddock' : categoryLabel}</span><ChevronRight size={13} /><strong>{view === 'riders' ? 'Rider stories' : season ?? 'Season'}</strong></div>
+      <header className="topbar"><div className="breadcrumb"><span>{view === 'riders' ? 'The paddock' : view === 'circuits' ? 'Circuit history' : categoryLabel}</span><ChevronRight size={13} /><strong>{view === 'riders' ? 'Rider stories' : view === 'circuits' ? params.get('season') ?? 'All available years' : season ?? 'Season'}</strong></div>
         <div className="topbar-actions">
-          <a className="streamlit-link" href={classicUrl} target="_blank" rel="noreferrer" title="Open Data analysis in a new tab">Data analysis<ArrowUpRight size={16} aria-hidden="true" /></a>
+          {!queryError && <a className="streamlit-link" href={classicContext} target="_blank" rel="noreferrer" title="Open Data analysis in this report context">Data analysis<ArrowUpRight size={16} aria-hidden="true" /></a>}
           {view !== 'riders' && <><label className="season-select category-select"><span>CATEGORY</span><select aria-label="Category" value={category ?? ''} onChange={(event) => update({ category: event.target.value })}>
             {!category && <option value="" disabled>Unsupported category</option>}
             {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
-          <label className="season-select"><span>SEASON</span><select aria-label="Season" value={season ?? ''} disabled={!seasons.length} onChange={(event) => update({ season: event.target.value })}>
+          {view !== 'circuits' && <label className="season-select"><span>SEASON</span><select aria-label="Season" value={season ?? ''} disabled={!seasons.length} onChange={(event) => update({ season: event.target.value })}>
           {season && !seasons.includes(season) && <option value={season}>{season} · unavailable</option>}
           {!seasons.length && <option value="">—</option>}{seasons.map((year) => <option key={year} value={year}>{year}</option>)}
-        </select></label></>}
+        </select></label>}</>}
           <button className="icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
           <button className="icon-button" aria-label="Refresh data" onClick={() => window.location.reload()}><RefreshCw size={17} /></button>
         </div>
       </header>
       <PageNotes><main id="main">
         {returnTo && <a className="text-button report-return" href={returnTo.search} data-return-report>Back to source report <ArrowUpRight size={14} aria-hidden="true" /></a>}
+        {['laps', 'sectors'].includes(view) && <SourceNote><p>Classic opens this report context, but its fixed timing-filter methodology differs from Paddock's selectable pit/slow filters. Cross-app results are not asserted to be equivalent.</p></SourceNote>}
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">The requested season value is invalid. Showing {season}.</p>}
-        {view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty="This category key is unsupported. Choose a Grand Prix category above." />
+        {queryError ? <DataState empty={queryError} /> : view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty="This category key is unsupported. Choose a Grand Prix category above." />
+          : view === 'circuits' ? <CircuitHistory key={`${params.get('circuit')}:${category}:${params.get('season')}`} params={params} category={category} />
           : resource.error ? <DataState resource={resource} /> : resource.loading ? <Loading />
           : !season || !seasons.includes(season) ? <DataState resource={resource} empty={`No data is available for ${categoryLabel}${season ? ` in ${season}` : ''}. Choose another season or category.`} />
             : view === 'championship' ? <ChampionshipPage key={category} season={season} category={category} theme={theme} />

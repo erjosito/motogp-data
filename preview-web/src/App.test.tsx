@@ -50,9 +50,9 @@ describe('category selector and navigation', () => {
   it('exposes Data analysis in the always-visible top bar', () => {
     const markup = render('?clawpilotTheme=dark')
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))
-    expect(header).toContain('class="streamlit-link" href="https://motogp-data.com" target="_blank" rel="noreferrer"')
+    expect(header).toContain('class="streamlit-link" href="https://motogp-data.com/?view=riders&amp;rider=')
     expect(header).toContain('Data analysis')
-    expect(header).toContain('Open Data analysis in a new tab')
+    expect(header).toContain('Open Data analysis in this report context')
   })
 
   it('keeps an extinct category selectable alongside every lineage while resources load', () => {
@@ -65,6 +65,17 @@ describe('category selector and navigation', () => {
     expect(markup).toContain('category=80cc&amp;season=1984')
     expect(markup).toContain('clawpilotTheme=dark')
     expect(markup).not.toContain('Premier class')
+  })
+
+  it('does not label all-years circuit history with a default current season', () => {
+    const markup = render('?view=circuits&circuit=exact-key&category=premier&lang=es')
+    const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))
+    expect(header).toContain('Circuit history')
+    expect(header).toContain('All available years')
+    expect(header).toContain('view=circuits')
+    expect(header).toContain('circuit=exact-key')
+    expect(header).toContain('lang=es')
+    expect(header).not.toContain('aria-label="Season"')
   })
 
   it('defaults to premier but offers recovery for invalid deep-linked categories', () => {
