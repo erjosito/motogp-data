@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from category_scope import CATEGORY_FAMILIES, canonical_category, category_sql
+from circuit_catalog import circuit_key
 
 
 REPORTS = {
@@ -11,9 +12,10 @@ REPORTS = {
     "results": ("nav_race", "viz_classification"),
     "laps": ("nav_race", "viz_laptimes"),
     "sectors": ("nav_race", "viz_sectors"),
+    "circuits": ("nav_history", "viz_circuits"),
 }
 KEYS = {"view", "season", "category", "rider", "event", "session", "riders",
-        "exclude_pit", "exclude_slow", "highlight", "clawpilotTheme"}
+        "exclude_pit", "exclude_slow", "highlight", "clawpilotTheme", "circuit", "class", "lang"}
 
 
 def parse_link(values):
@@ -37,6 +39,18 @@ def parse_link(values):
         parsed["season"] = int(parsed["season"])
     if "category" in parsed and parsed["category"] not in CATEGORY_FAMILIES:
         raise ValueError("Unsupported category")
+    if "class" in parsed:
+        actual = canonical_category(parsed["class"])
+        if actual != parsed["class"]:
+            raise ValueError("Class must use its canonical name")
+        family = next(family for family, classes in CATEGORY_FAMILIES.items() if actual in classes)
+        if "category" in parsed and parsed["category"] != family:
+            raise ValueError("Class does not match the requested category")
+        parsed["category"] = family
+    if "lang" in parsed and parsed["lang"] not in ("en", "es", "it"):
+        raise ValueError("Unsupported language")
+    if "circuit" in parsed and (not parsed["circuit"] or len(parsed["circuit"]) > 512):
+        raise ValueError("Invalid circuit key")
     for key in ("exclude_pit", "exclude_slow"):
         if key in parsed and parsed[key] not in ("0", "1"):
             raise ValueError("Invalid timing filter")
@@ -48,6 +62,8 @@ def parse_link(values):
         raise ValueError("A championship requires a season and category")
     if parsed["view"] in ("results", "laps", "sectors") and "session" not in parsed:
         raise ValueError("Race analysis requires an exact session ID")
+    if parsed["view"] == "circuits" and "circuit" not in parsed:
+        raise ValueError("A circuit report requires an exact circuit key")
     return parsed
 
 
@@ -55,6 +71,28 @@ def resolve_link(link, query):
     """Validate source relationships with parameterized, read-only queries."""
     filters = {}
     session = None
+    if "circuit" in link:
+        events = query("""
+            SELECT event_id, circuit_name, circuit_place, season_year
+            FROM events WHERE circuit_name IS NOT NULL AND circuit_place IS NOT NULL
+        """, [])
+        matches = [row for row in events if circuit_key(row["circuit_name"], row["circuit_place"]) == link["circuit"]
+                   and ("season" not in link or row["season_year"] == link["season"])]
+        if not matches:
+            raise ValueError("Requested circuit key has no matching event context")
+        if "event" in link and not any(str(row["event_id"]) == link["event"] for row in matches):
+            raise ValueError("Event does not belong to the requested physical circuit")
+        if link["view"] == "circuits":
+            if any(key in link for key in ("rider", "riders", "event", "session", "highlight", "exclude_pit", "exclude_slow")):
+                raise ValueError("Unsupported circuit-report context")
+            family = link.get("category", "premier")
+            filters.update(circuit_selection=link["circuit"], selected_category=family,
+                           selected_scope_categories=[family], scope_categories=[family],
+                           _category_scope=family, _circuit_year=link.get("season"),
+                           _circuit_class=link.get("class"))
+            return (*REPORTS["circuits"], filters)
+        if "session" not in link:
+            raise ValueError("Circuit context on this report requires an exact session")
     if "session" in link:
         rows = query("""
             SELECT s.session_id, s.event_id, s.category, e.season_year
@@ -63,7 +101,11 @@ def resolve_link(link, query):
         if len(rows) != 1:
             raise ValueError("Requested session is unavailable")
         session = rows[0]
+        if "circuit" in link and not any(str(row["event_id"]) == str(session["event_id"]) for row in matches):
+            raise ValueError("Session does not belong to the requested physical circuit")
         actual = canonical_category(session["category"])
+        if "class" in link and actual != link["class"]:
+            raise ValueError("Session does not match the requested actual class")
         family = next((family for family, labels in CATEGORY_FAMILIES.items() if actual in labels), None)
         if family is None:
             raise ValueError("Requested session has an unsupported class")
@@ -103,6 +145,9 @@ def resolve_link(link, query):
         families = (link["category"],) if "category" in link else tuple(CATEGORY_FAMILIES)
         session_scope = " OR ".join(f"({category_sql(family, 's.category')})" for family in families)
         final_scope = " OR ".join(f"({category_sql(family, 'cs.category')})" for family in families)
+        if "class" in link:
+            session_scope = f"({session_scope}) AND REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=N'{link['class']}'"
+            final_scope = f"({final_scope}) AND REPLACE(LTRIM(RTRIM(cs.category)), N'™', N'')=N'{link['class']}'"
         year_predicate = " AND e.season_year=?" if "season" in link else ""
         final_year_predicate = " AND cs.season_year=?" if "season" in link else ""
         scope_params = [link["rider"]] + ([link["season"]] if "season" in link else [])
@@ -123,11 +168,13 @@ def resolve_link(link, query):
     elif link["view"] == "championship":
         if identities or session:
             raise ValueError("Unsupported championship context")
+        actual_filter = f" AND REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=N'{link['class']}'" if "class" in link else ""
+        final_filter = actual_filter.replace("s.category", "cs.category")
         if not query(f"""
             SELECT e.season_year FROM events e JOIN sessions s ON s.event_id=e.event_id
-            WHERE e.season_year=? AND {category_sql(link['category'], 's.category')}
+            WHERE e.season_year=? AND {category_sql(link['category'], 's.category')}{actual_filter}
             UNION SELECT cs.season_year FROM championship_standings cs
-            WHERE cs.season_year=? AND {category_sql(link['category'], 'cs.category')}
+            WHERE cs.season_year=? AND {category_sql(link['category'], 'cs.category')}{final_filter}
         """, [link["season"], link["season"]]):
             raise ValueError("Requested season/category has no stored records")
         filters.update(sel_year=link["season"], selected_category=link["category"],

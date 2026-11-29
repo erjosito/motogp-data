@@ -135,8 +135,14 @@ def premier_q(sql, params=None, family=None):
     """
     if family is None:
         family = st.session_state.get("selected_category", "premier")
+    actual_filter = ""
+    if (st.session_state.get("selected_nav_group") == "nav_history"
+            and st.session_state.get("selected_view_nav_history") == "viz_circuits"
+            and st.session_state.get("_circuit_class")):
+        actual = canonical_category(st.session_state["_circuit_class"])
+        actual_filter = f" AND REPLACE(LTRIM(RTRIM(category)), N'™', N'')=N'{actual}'"
     return q(
-        f"WITH sessions AS (SELECT * FROM dbo.sessions WHERE {scope_predicate(family)}),\n"
+        f"WITH sessions AS (SELECT * FROM dbo.sessions WHERE ({scope_predicate(family)}){actual_filter}),\n"
         "classifications AS (SELECT c.* FROM dbo.vw_effective_classifications c "
         "WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=c.session_id))\n"
         f"{sql}",
@@ -212,6 +218,7 @@ VIEW_FILTER_KEYS = (
     "_category_scope", "_event_scope", "_session_scope", "_analysis_scope",
     "scope_categories", "selected_scope_categories", "profile_rider", "profile_categories",
     "profile_rival", "_profile_rider", "circuit_selection",
+    "_circuit_year", "_circuit_class",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination",
@@ -402,6 +409,12 @@ st.markdown("""
 from translations import get_translator
 
 LANG_OPTIONS = {"🇬🇧 English": "en", "🇪🇸 Español": "es", "🇮🇹 Italiano": "it"}
+query_values = {key: st.query_params.get_all(key) for key in st.query_params}
+query_signature = tuple(sorted((key, tuple(values)) for key, values in query_values.items()))
+requested_language = st.query_params.get_all("lang")
+if (query_values and st.session_state.get("_navigation_query") != query_signature
+        and len(requested_language) == 1 and requested_language[0] in LANG_OPTIONS.values()):
+    st.session_state["language"] = next(label for label, code in LANG_OPTIONS.items() if code == requested_language[0])
 st.sidebar.markdown("## MotoGP")
 lang_sel = st.sidebar.selectbox(
     "Language / Idioma / Lingua", list(LANG_OPTIONS.keys()), key="language"
@@ -1032,6 +1045,8 @@ def load_archive_availability(families):
         WHERE s.status='FINISHED' AND ({session_scope})
         GROUP BY e.season_year, s.category
     """)
+    if st.session_state.get("_circuit_year") is not None:
+        circuit_events = circuit_events[circuit_events["season_year"].eq(st.session_state["_circuit_year"])]
 
 
 def final_points_need_verification(standings):
@@ -2649,7 +2664,7 @@ elif viz == "🏟 Circuits":
     st.header(t("circuit_analysis_header"))
 
     circuit_events = q("""
-        SELECT event_id, circuit_name, circuit_place, country_name
+        SELECT event_id, circuit_name, circuit_place, country_name, season_year
         FROM events WHERE circuit_name IS NOT NULL AND circuit_place IS NOT NULL
     """)
     if circuit_events.empty:

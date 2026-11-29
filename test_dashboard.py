@@ -162,6 +162,38 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_circuit_deep_link_applies_exact_key_class_year_and_language(self):
+        key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT event_id, circuit_name, circuit_place, season_year" in sql:
+                return pd.DataFrame([dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto",
+                                          circuit_place="Jerez", season_year=2026)])
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                rows["season_year"] = 2026
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                rows = rows[rows["season_year"].eq(2026)]
+            return rows
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=30)
+        app.query_params.update(view="circuits", circuit=key, season="2026", category="premier",
+                                **{"class": "MotoGP", "lang": "es"})
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="circuit_selection").value, key)
+        self.assertEqual(app.session_state["lang"] if "lang" in app.session_state else app.selectbox(key="language").value,
+                         "🇪🇸 Español")
+        self.assertEqual(app.session_state["_circuit_year"], 2026)
+        result_queries = [call.args[0] for call in self.read_sql.call_args_list
+                          if "SELECT e.circuit_name, e.short_name" in call.args[0]]
+        self.assertTrue(result_queries)
+        self.assertTrue(all("=N'MotoGP'" in query for query in result_queries))
+        app.query_params.update(circuit="unrecognized")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+
     def test_exact_session_link_does_not_guess_between_restarted_labels(self):
         session_id = "00000000-0000-0000-0000-000000000001"
         other_session = "00000000-0000-0000-0000-000000000003"

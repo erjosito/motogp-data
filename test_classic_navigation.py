@@ -1,5 +1,6 @@
 import unittest
 from classic_navigation import parse_link, resolve_link
+from circuit_catalog import circuit_key
 
 
 RIDER = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
@@ -62,3 +63,24 @@ class ClassicNavigationTests(unittest.TestCase):
         self.assertNotIn("profile_categories", filters)
         self.assertIn("'350cc'", calls[-1][0])
         self.assertEqual(calls[-1][1], [RIDER, RIDER])
+
+    def test_exact_circuit_class_language_and_session_relationships(self):
+        key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
+        def query(sql, params):
+            if "SELECT event_id, circuit_name" in sql:
+                return [dict(event_id=EVENT, circuit_name="Circuito de Jerez - Ángel Nieto",
+                             circuit_place="Jerez", season_year=2026)]
+            return [dict(session_id=SESSION, event_id=EVENT, category="MotoGP", season_year=2026)]
+        values = dict(view="circuits", circuit=key, season="2026", category="premier",
+                      **{"class": "MotoGP", "lang": "es"})
+        group, view, filters = resolve_link(parse_link(values), query)
+        self.assertEqual((group, view), ("nav_history", "viz_circuits"))
+        self.assertEqual((filters["circuit_selection"], filters["_circuit_class"], filters["_circuit_year"]),
+                         (key, "MotoGP", 2026))
+        for patch in ({"circuit": "unrecognized"}, {"season": "2025"}, {"class": "Moto2"},
+                      {"lang": "de"}, {"session": SESSION}):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                resolve_link(parse_link({**values, **patch}), query)
+        for patch in ({"class": "500cc"}, {"circuit": "unrecognized"}):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                resolve_link(parse_link({**values, "view": "results", "session": SESSION, **patch}), query)

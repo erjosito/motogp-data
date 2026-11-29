@@ -493,7 +493,11 @@ Restarted sessions with identical labels are disambiguated by their IDs.
 An empty `riders=` explicitly selects no timing records. Classic retains its
 fixed pit/slow-lap exclusion methodology and rejects links requesting those
 exclusions be disabled. A supplied Paddock theme is explicitly not applied to
-Classic's browser-local theme. Circuit/class URL extensions remain provisional.
+Classic's browser-local theme. `view=circuits` requires the exact catalog-derived
+`circuit` key (including normalized name/place keys for uncatalogued venues).
+Optional `class` uses an actual canonical class, never a family label, and must
+match the source session or season. Circuit links preserve requested season/class
+scope; `lang=en|es|it` is applied before the language control initializes.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
