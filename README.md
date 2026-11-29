@@ -548,6 +548,14 @@ RAC/SPR/restarted identities. These are rider-classification points, not officia
 team allocation. Bounded group/raw tables and exact-record actions preserve
 the selected team/GP prefix, source page and row on report return.
 
+Grid frequency/conversion heatmaps have keyboard cell evidence selectors;
+yearly conversion markers also identify their complete season-specific inputs.
+Frequency sources retain exact grid/finish pairs, including empty filled-zero
+cells. Rate sources retain all denominator starters, marking numerator rows
+without filling missing finishes or points. Bounded exact classification and
+return controls preserve metric, thresholds/year, page and row. Heatmap
+cell-click navigation is not claimed.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

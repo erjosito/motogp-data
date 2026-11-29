@@ -1579,6 +1579,22 @@ class DashboardTests(unittest.TestCase):
         self.assertIn(get_translator("en")("contributing_record_count", count=60),
                       [caption.value for caption in app.caption])
         self.assertIn("50.0%", " ".join(element.value for element in app.markdown))
+        app.selectbox(key="grid_extra_source_metric").set_value("conversion").run()
+        app.selectbox(key="grid_extra_source_grid").set_value(2).run()
+        app.selectbox(key="grid_extra_source_finish").set_value(1).run()
+        app.number_input(key="grid_extra_source_destination_page").set_value(2).run()
+        app.selectbox(key="grid_extra_source_destination").set_value(identity).run()
+        app.button(key="grid_extra_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="grid_extra_source_metric").value, "conversion")
+        self.assertEqual(app.selectbox(key="grid_extra_source_grid").value, 2)
+        self.assertEqual(app.selectbox(key="grid_extra_source_finish").value, 1)
+        self.assertEqual(app.number_input(key="grid_extra_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="grid_extra_source_destination").value, identity)
+        records = next(table.value for table in app.dataframe if "in_top_input" in table.value)
+        self.assertEqual(len(records), 50)
 
     def test_profile_marker_jumps_to_source_page_without_locking_manual_browsing(self):
         def long_career(sql, conn=None, params=None):
@@ -3806,6 +3822,64 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.slider(key="grid_start_top").value, 13)
         self.assertEqual(app.selectbox(key="grid_source_destination").value, ("por-race", "b"))
         self.assertEqual(len(app.dataframe[0].value), 5)
+
+    def test_grid_heatmap_keyboard_sources_keep_empty_cells_and_missing_denominators(self):
+        self.read_sql.side_effect = sample_grid_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_grid"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="grid_extra_source_metric").set_value("frequency").run()
+        app.selectbox(key="grid_extra_source_grid").set_value(1).run()
+        app.selectbox(key="grid_extra_source_finish").set_value(1).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[-1].value["rider_id"].tolist(), ["a"])
+        app.selectbox(key="grid_extra_source_finish").set_value(3).run()
+        self.assertTrue(app.dataframe[-1].value.empty)
+        self.assertFalse(any(button.key == "grid_extra_source_destination_open" for button in app.button))
+        app.selectbox(key="grid_extra_source_metric").set_value("conversion").run()
+        app.selectbox(key="grid_extra_source_grid").set_value(2).run()
+        app.selectbox(key="grid_extra_source_finish").set_value(1).run()
+        records = next(table.value for table in app.dataframe if "in_top_input" in table.value)
+        self.assertEqual(records["rider_id"].tolist(), ["a", "b"])
+        self.assertEqual(records["in_top_input"].tolist(), [True, False])
+        self.assertTrue(pd.isna(records.iloc[1]["finish_pos"]))
+        self.assertTrue(pd.isna(records.iloc[1]["points"]))
+        record = ("por-race", "b")
+        app.selectbox(key="grid_extra_source_destination").set_value(record).run()
+        app.button(key="grid_extra_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="grid_extra_source_metric").value, "conversion")
+        self.assertEqual(app.selectbox(key="grid_extra_source_grid").value, 2)
+        self.assertEqual(app.selectbox(key="grid_extra_source_finish").value, 1)
+        self.assertEqual(app.selectbox(key="grid_extra_source_destination").value, record)
+
+    def test_grid_year_marker_sources_preserve_manual_empty_year_without_zero_rate(self):
+        self.read_sql.side_effect = sample_grid_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_grid"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        native_plotly = st.plotly_chart
+
+        def select_year(figure, *args, **kwargs):
+            native_plotly(figure, *args, **kwargs)
+            return {"selection": {"points": [{"customdata": ["2026"]}]}} if str(kwargs.get("key", "")).startswith("grid_year_trend_") else {"selection": {"points": []}}
+
+        with patch("streamlit.plotly_chart", side_effect=select_year):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="grid_extra_source_metric").value, "trend")
+            self.assertEqual(app.selectbox(key="grid_extra_source_year").value, 2026)
+            records = next(table.value for table in app.dataframe if "in_top_input" in table.value)
+            self.assertEqual(records["rider_id"].tolist(), ["a", "b"])
+            self.assertEqual(records["in_top_input"].tolist(), [True, False])
+            app.selectbox(key="grid_extra_source_year").set_value(2025).run()
+            self.assertEqual(app.selectbox(key="grid_extra_source_year").value, 2025)
+            self.assertTrue(next(table.value for table in app.dataframe if "in_top_input" in table.value).empty)
+            self.assertFalse(app.error)
 
     def test_grid_bar_selection_and_keyboard_scope_use_exact_contributors(self):
         self.read_sql.side_effect = sample_grid_query

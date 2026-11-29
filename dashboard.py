@@ -169,6 +169,8 @@ DEPENDENT_WIDGETS = (
     "grid_source_threshold", "grid_source_metric", "grid_source_destination",
     "rel_source_group", "rel_source_outcome", "rel_source_destination",
     "grid_source_destination_page", "rel_source_destination_page",
+    "grid_extra_source_metric", "grid_extra_source_grid", "grid_extra_source_finish", "grid_extra_source_year",
+    "grid_extra_source_destination", "grid_extra_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -281,6 +283,9 @@ VIEW_FILTER_KEYS = (
     "_grid_evidence_scope", "_grid_source_chart",
     "_rel_evidence_scope", "_rel_source_chart",
     "_grid_source_destination_page_scope", "_rel_source_destination_page_scope",
+    "_grid_extra_source_scope", "_grid_extra_source_chart",
+    "_grid_extra_source_destination_page_scope", "_grid_extra_source_destination_page_chart",
+    "_grid_extra_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -3978,6 +3983,12 @@ elif viz == "🏁 Grid Advantage":
     )
     st.plotly_chart(fig3, width="stretch")
 
+    extra_scope = (source_scope, max_hx, max_hy)
+    if st.session_state.get("_grid_extra_source_scope") != extra_scope:
+        st.session_state["grid_extra_source_metric"] = None
+        st.session_state["_grid_extra_source_scope"] = extra_scope
+        st.session_state.pop("_grid_extra_source_chart", None)
+
     # Trend: has grid advantage changed over the years?
     if len(sel_yrs) > 1:
         st.subheader(t("grid_trend_subheader"))
@@ -3994,10 +4005,102 @@ elif viz == "🏁 Grid Advantage":
         trend_col = f"Top 3 grid → top {top_x} %"
         fig4 = px.line(trend_df, x="Year", y=trend_col, markers=True,
                        title=t("front_row_conversion_title", top_x=top_x),
-                       text=trend_col)
+                       text=trend_col, custom_data=["Year"])
         fig4.update_traces(texttemplate="%{text}%", textposition="top center")
         fig4.update_layout(height=380, xaxis=dict(type="category"))
-        st.plotly_chart(fig4, width="stretch")
+        trend_selection = st.plotly_chart(
+            fig4, width="stretch", key=f"grid_year_trend_{extra_scope}",
+            on_select="rerun", selection_mode="points",
+        )
+        try:
+            selected_year = selected_chart_group(
+                trend_selection["selection"]["points"], trend_df.loc[trend_df[trend_col].notna(), "Year"].tolist(),
+            )
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected_year is None:
+            st.session_state.pop("_grid_extra_source_chart", None)
+        elif st.session_state.get("_grid_extra_source_chart") != selected_year:
+            st.session_state["grid_extra_source_metric"] = "trend"
+            st.session_state["grid_extra_source_year"] = int(selected_year)
+            st.session_state["_grid_extra_source_chart"] = selected_year
+
+    modes = {"conversion": t("conversion_rate_subheader")}
+    if not heat.empty:
+        modes["frequency"] = t("grid_finish_frequency")
+    if len(sel_yrs) > 1:
+        modes["trend"] = t("grid_trend_subheader")
+    if st.session_state.get("grid_extra_source_metric") not in modes:
+        st.session_state["grid_extra_source_metric"] = None
+    source_metric = st.selectbox(
+        t("grid_extra_source_metric"), list(modes), index=None, key="grid_extra_source_metric",
+        format_func=modes.get,
+    )
+    records = None
+    if source_metric == "trend":
+        if st.session_state.get("grid_extra_source_year") not in sel_yrs:
+            st.session_state["grid_extra_source_year"] = None
+        source_year = st.selectbox(
+            t("season"), sorted(sel_yrs), index=None, key="grid_extra_source_year",
+        )
+        if source_year is not None:
+            cohort = grid_contributors(
+                proxy_rows, seasons=[source_year], race_types=types, max_grid=3, max_finish=top_x,
+            )
+            expected = trend_df.loc[trend_df["Year"].eq(str(source_year)), trend_col].iloc[0]
+            if not ((pd.isna(expected) and pd.isna(cohort["pct"])) or expected == cohort["pct"]):
+                st.error(t("navigation_error", reason="Year-trend inputs do not match the displayed rate"))
+                st.stop()
+            records = cohort["starters"].copy()
+            records["in_top_input"] = records["finish_pos"].le(top_x)
+            st.caption(t("grid_source_scope", grid=3, finish=top_x, total=cohort["total"],
+                         count=cohort["in_top_count"], rate=f"{cohort['pct']}%" if pd.notna(cohort["pct"]) else "—"))
+            record_scope = (extra_scope, source_metric, source_year)
+    elif source_metric is not None:
+        grids = (heat_matrix.index.astype(int).tolist() if source_metric == "frequency"
+                 else list(range(1, max_hy + 1)))
+        finishes = (heat_matrix.columns.astype(int).tolist() if source_metric == "frequency"
+                    else list(range(1, max_hx + 1)))
+        for key, options in (("grid_extra_source_grid", grids), ("grid_extra_source_finish", finishes)):
+            if st.session_state.get(key) not in options:
+                st.session_state[key] = None
+        source_grid = st.selectbox(
+            t("grid_position"), grids, index=None, key="grid_extra_source_grid")
+        source_finish = st.selectbox(
+            t("finish_position"), finishes, index=None, key="grid_extra_source_finish")
+        if source_grid is not None and source_finish is not None:
+            if source_metric == "frequency":
+                records = heat[
+                    heat["grid_pos"].eq(source_grid) & heat["finish_pos"].eq(source_finish)
+                ].copy()
+                if len(records) != heat_matrix.loc[source_grid, source_finish]:
+                    st.error(t("navigation_error", reason="Frequency-cell source count does not match the chart"))
+                    st.stop()
+            else:
+                cohort = grid_contributors(
+                    proxy_rows, seasons=sel_yrs, race_types=types,
+                    max_grid=source_grid, max_finish=source_finish,
+                )
+                expected = conv_matrix[source_grid - 1, source_finish - 1]
+                if not ((pd.isna(expected) and pd.isna(cohort["pct"])) or expected == cohort["pct"]):
+                    st.error(t("navigation_error", reason="Conversion-cell inputs do not match the displayed rate"))
+                    st.stop()
+                records = cohort["starters"].copy()
+                records["in_top_input"] = records["finish_pos"].le(source_finish)
+                st.caption(t("grid_source_scope", grid=source_grid, finish=source_finish,
+                             total=cohort["total"], count=cohort["in_top_count"],
+                             rate=f"{cohort['pct']}%" if pd.notna(cohort["pct"]) else "—"))
+            record_scope = (extra_scope, source_metric, source_grid, source_finish)
+    if records is not None:
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("classic_grid_additional_evidence_method"))
+            st.caption(t("classic_grid_evidence_method"))
+            st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(records, "grid_extra_source_destination", scope=record_scope)
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "grid_extra_source_destination")
 
 
 # =====================================================================
