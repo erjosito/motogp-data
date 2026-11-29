@@ -614,6 +614,14 @@ exposes that broader selection cohort. Original SQL year/raw-class/constructor
 groups are validated against winner counts before bounded exact actions.
 Top-N, segment, page and row are retained on return.
 
+Animated Bar Chart Race has keyboard frame/item sources for every original
+SQL GP/item group in the cumulative prefix, including unsampled intermediate
+GPs and carried-forward inputs. All-input mode includes undisplayed items in
+the existing top-20 maximum-value ranking cohort; Start has no raw inputs.
+Wins/points eligibility, original cumulative order and animation are unchanged.
+Exact bounded actions retain metric, sampling step, frame, item, page and row.
+Animation-frame tap navigation is not claimed.
+
 Race Competitiveness sources expose the complete original RAC position-at-most-5
 query rows for each year. Winner and parsed-gap flags identify inputs to the
 existing race counts, distinct display-name counts and P2/P3/P5 means without

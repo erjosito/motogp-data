@@ -4783,6 +4783,122 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
+    def test_bar_race_frame_sources_keep_intervening_inputs_and_exact_return(self):
+        translator = get_translator("en")
+
+        def query(sql, conn=None, params=None):
+            if "GROUP BY e.season_year, e.short_name, e.date_end" in sql and "AS Item" in sql:
+                item = "Ducati" if "COALESCE" in sql else "Shared Name"
+                parents = [
+                    dict(season_year=2026, short_name=gp, date_end=date, Item=name,
+                         wins=wins, pts=points, source_count=count)
+                    for gp, date, name, wins, points, count in [
+                        ("POR", "2026-03-01", item, 2, 40, 52),
+                        ("USA", "2026-04-01", item, 0, -3, 1),
+                        ("JPN", "2026-05-01", "Outside", 1, 25, 1),
+                    ]
+                ]
+                if params == [1, 1]:
+                    parents.insert(0, dict(season_year=1980, short_name="OLD", date_end="1980-03-01",
+                                           Item=item, wins=1, pts=None, source_count=1))
+                parents.extend([
+                    dict(season_year=2026, short_name="JPN", date_end="2026-05-01",
+                         Item=f"Hidden-{index}", wins=0, pts=1, source_count=1) for index in range(21)
+                ])
+                return pd.DataFrame(parents)
+            if "SELECT g.source_group_id" in sql:
+                rows = []
+                for group, year, gp, date, item in zip(*[params[index::5] for index in range(5)]):
+                    entries = [(f"aaa-{index:03d}", "a", "RAC", 0, 5) for index in range(50)] + [
+                        ("por-race", "a", "RAC", 25, 1), ("zz-restart", "b", "RAC", 15, 1),
+                    ] if gp == "POR" else [
+                        (f"zz-{gp}-{item}-race", "a", "RAC",
+                         -3 if gp == "USA" else None if gp == "OLD" else 1 if item.startswith("Hidden-") else 25,
+                         2 if gp == "USA" else 5 if item.startswith("Hidden-") else 1)
+                    ]
+                    for session, identity, kind, points, position in entries:
+                        rows.append(dict(
+                            source_group_id=group, season_year=int(year), event_id="por", category="MotoGP",
+                            session_id=session, rider_id=identity, rider="Shared Name", source_item=item,
+                            position=position, points=points, status="INSTND", source_kind="official-api",
+                            session_type=kind, session_label="Race", session_status="FINISHED",
+                            short_name=gp, date_end=date, circuit_name="Sample Circuit", circuit_place="Sample City",
+                        ))
+                return pd.DataFrame(rows)
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        for metric in ("constructor_points", "rider_wins"):
+            with self.subTest(metric=metric):
+                app = self.start_app()
+                app.session_state["selected_view_nav_history"] = "viz_crossyear"
+                app.session_state["_view_filters"] = {
+                    "viz_crossyear": {"cross_analysis": translator("cross_bar_chart_race"),
+                                     "bar_race_metric": translator(metric), "bar_race_step": 2},
+                }
+                app.selectbox(key="nav_group").set_value("nav_history").run()
+                self.assertFalse(app.exception)
+                item = "Ducati" if metric == "constructor_points" else "Shared Name"
+                figure = json.loads(app.get("plotly_chart")[-1].proto.spec)
+                final = next(frame for frame in figure["frames"] if frame["name"].endswith("JPN 2026"))
+                bar = next(trace for trace in final["data"] if item in trace.get("y", []))
+                values = bar["x"]
+                if isinstance(values, dict):
+                    values = np.frombuffer(base64.b64decode(values["bdata"]), dtype=values["dtype"]).tolist()
+                self.assertEqual(values[bar["y"].index(item)], 37 if metric == "constructor_points" else 3)
+                app.selectbox(key="bar_race_source_frame").set_value("JPN 2026").run()
+                app.selectbox(key="bar_race_source_item").set_value(item).run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                app.number_input(key="bar_race_source_destination_page").set_value(2).run()
+                records = next(value.value for value in app.dataframe if "metric_input" in value.value)
+                self.assertIn("USA", records["short_name"].tolist())
+                self.assertIn(-3, records["points"].tolist())
+                self.assertEqual(len(records), 3 if metric == "constructor_points" else 4)
+                record = ("por-race", "a")
+                app.selectbox(key="bar_race_source_destination").set_value(record).run()
+                app.button(key="bar_race_source_destination_open").click().run()
+                self.assertFalse(app.exception)
+                app.button(key="return_to_report").click().run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.radio(key="bar_race_metric").value, translator(metric))
+                self.assertEqual(app.slider(key="bar_race_step").value, 2)
+                self.assertEqual(app.selectbox(key="bar_race_source_frame").value, "JPN 2026")
+                self.assertEqual(app.selectbox(key="bar_race_source_destination").value, record)
+                app.selectbox(key="bar_race_source_frame").set_value("start").run()
+                self.assertFalse(any("metric_input" in value.value for value in app.dataframe))
+                app.selectbox(key="bar_race_source_frame").set_value("ranking").run()
+                app.selectbox(key="bar_race_source_item").set_value("all").run()
+                self.assertFalse(app.error)
+                app.number_input(key="bar_race_source_destination_page").set_value(2).run()
+                records = next(value.value for value in app.dataframe if "metric_input" in value.value)
+                self.assertEqual(records.loc[records["source_item"].str.startswith("Hidden-"),
+                                             "source_item"].nunique(), 21)
+
+    def test_bar_race_loader_owns_sql_names_null_dates_and_constructor_join(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "load_bar_race_source_rows")
+        query = Mock(return_value=pd.DataFrame())
+        namespace = {"pd": pd, "premier_q": query}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), "bar-race-loader", "exec"), namespace)
+        groups = pd.DataFrame([
+            dict(source_group_id=str(index), season_year=1980, short_name=None, date_end=None, Item="ALIAS ")
+            for index in range(601)
+        ])
+        namespace["load_bar_race_source_rows"](groups, True, "premier")
+        self.assertEqual([len(call.args[1]) for call in query.call_args_list], [1500, 1500, 5])
+        for call in query.call_args_list:
+            self.assertEqual(call.args[1][:5], [call.args[1][0], 1980, None, None, "ALIAS "])
+            self.assertIn("LEFT JOIN riders", call.args[0])
+            self.assertIn("LEFT JOIN teams", call.args[0])
+            self.assertNotIn("team_aliases", call.args[0])
+            self.assertNotIn("c.points>0", call.args[0])
+        query.reset_mock()
+        namespace["load_bar_race_source_rows"](groups.iloc[:1], False, "premier")
+        self.assertNotIn("JOIN teams", query.call_args.args[0])
+        self.assertIn("JOIN riders", query.call_args.args[0])
+
     def test_constructor_era_sources_retain_full_denominator_mapping_and_exact_return(self):
         parents = pd.DataFrame([
             dict(season_year=year, category="MotoGP", constructor=constructor, wins=wins)

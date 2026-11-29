@@ -195,6 +195,8 @@ DEPENDENT_WIDGETS = (
     "constructor_evolution_source_group", "constructor_evolution_source_destination", "constructor_evolution_source_destination_page",
     "nationality_source_group", "nationality_source_destination", "nationality_source_destination_page",
     "constructor_era_source_group", "constructor_era_source_destination", "constructor_era_source_destination_page",
+    "bar_race_source_frame", "bar_race_source_item",
+    "bar_race_source_destination", "bar_race_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -347,6 +349,9 @@ VIEW_FILTER_KEYS = (
     "_constructor_era_source_scope", "_constructor_era_source_chart",
     "_constructor_era_source_destination_page_scope", "_constructor_era_source_destination_page_chart",
     "_constructor_era_source_destination_chart",
+    "bar_race_metric", "bar_race_step", "_bar_race_source_scope",
+    "_bar_race_source_destination_page_scope", "_bar_race_source_destination_page_chart",
+    "_bar_race_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1936,6 +1941,93 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def load_bar_race_source_rows(groups, constructor, family):
+    expression = "COALESCE(c.constructor_name,t.constructor)" if constructor else "r.full_name"
+    rider_join = "LEFT JOIN" if constructor else "JOIN"
+    team_join = "LEFT JOIN teams t ON c.team_id=t.team_id AND t.season_year=e.season_year" if constructor else ""
+    frames = []
+    for offset in range(0, len(groups), 300):
+        batch = groups.iloc[offset:offset + 300]
+        bindings = []
+        for row in batch.itertuples():
+            bindings.extend([row.source_group_id, int(row.season_year),
+                             None if pd.isna(row.short_name) else row.short_name,
+                             None if pd.isna(row.date_end) else str(row.date_end),
+                             None if pd.isna(row.Item) else row.Item])
+        values = ", ".join(["(" + ", ".join(["CAST(? AS nvarchar(max))"] * 5) + ")"] * len(batch))
+        frames.append(premier_q(f"""
+            SELECT g.source_group_id, e.season_year, e.event_id, s.category, s.session_id,
+                c.rider_id, r.full_name AS rider, {expression} AS source_item,
+                c.position, c.points, c.status, c.source_kind, s.session_type,
+                s.session_label, s.status AS session_status, e.short_name, e.date_end,
+                e.circuit_name, e.circuit_place
+            FROM classifications c JOIN sessions s ON c.session_id=s.session_id
+            JOIN events e ON s.event_id=e.event_id
+            {rider_join} riders r ON c.rider_id=r.rider_id {team_join}
+            JOIN (VALUES {values}) g(source_group_id,season_year,short_name,date_end,Item)
+                ON e.season_year=g.season_year
+                AND (e.short_name=g.short_name OR (e.short_name IS NULL AND g.short_name IS NULL))
+                AND (e.date_end=g.date_end OR (e.date_end IS NULL AND g.date_end IS NULL))
+                AND ({expression}=g.Item OR ({expression} IS NULL AND g.Item IS NULL))
+            WHERE s.session_type IN ('RAC','SPR')
+        """, bindings, family=family))
+    return pd.concat(frames, ignore_index=True)
+
+
+def render_bar_race_sources(cdata, sampled_gps, gp_to_idx, constructor, is_wins, family):
+    scope = (family, constructor, is_wins, tuple(cdata["source_group_id"]), tuple(sampled_gps))
+    frames = ["ranking", "start", *sampled_gps]
+    items = ["all", *cdata["Item"].unique()]
+    if st.session_state.get("_bar_race_source_scope") != scope:
+        st.session_state["bar_race_source_frame"] = None
+        st.session_state["bar_race_source_item"] = None
+        st.session_state["_bar_race_source_scope"] = scope
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("bar_race_source_method"))
+        frame = st.selectbox(t("grand_prix_label"), frames, index=None, key="bar_race_source_frame",
+                             format_func=lambda value: t("bar_race_source_all") if value == "ranking"
+                             else t("bar_race_source_start") if value == "start" else value)
+        item = st.selectbox(t("constructor") if constructor else t("rider"), items, index=None,
+                            key="bar_race_source_item",
+                            format_func=lambda value: t("bar_race_source_all_items") if value == "all" else value)
+        if frame is not None and item is not None:
+            selected = cdata.copy()
+            if frame == "start":
+                selected = selected.iloc[:0]
+            elif frame != "ranking":
+                selected = selected[selected["_gp_idx"].le(gp_to_idx[frame])]
+            if item != "all":
+                selected = selected[selected["Item"].eq(item)]
+            st.caption(t("contributing_record_count", count=int(selected["source_count"].sum())))
+            if selected.empty:
+                return
+            records = load_bar_race_source_rows(selected, constructor, family)
+            counts = records.groupby("source_group_id").size()
+            expected = selected.set_index("source_group_id")["source_count"]
+            if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
+                st.error(t("navigation_error", reason="Source rows do not match original animation SQL group counts"))
+                st.stop()
+            for row in selected.itertuples():
+                members = records[records["source_group_id"].eq(row.source_group_id)]
+                wins = (members["session_type"].eq("RAC") & members["position"].eq(1)).sum()
+                points = pd.to_numeric(members["points"]).sum(min_count=1)
+                if wins != row.wins or not (
+                    (pd.isna(points) and pd.isna(row.pts)) or
+                    (pd.notna(points) and pd.notna(row.pts)
+                     and math.isclose(float(points), float(row.pts), rel_tol=1e-12, abs_tol=1e-9))
+                ):
+                    st.error(t("navigation_error", reason="Source totals do not match original animation SQL groups"))
+                    st.stop()
+            records["metric_input"] = (
+                records["session_type"].eq("RAC") & records["position"].eq(1)
+                if is_wins else records["points"].notna()
+            )
+            records = page_source_records(records, "bar_race_source_destination", scope=(scope, frame, item))
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "bar_race_source_destination")
 
 
 def load_constructor_era_source_rows(groups, family):
@@ -6049,7 +6141,7 @@ elif viz == "📈 Cross-Year":
         race_metric = st.radio(t("metric"), [
             t("constructor_wins"), t("constructor_points"),
             t("rider_wins"), t("rider_points"),
-        ], horizontal=True)
+        ], horizontal=True, key="bar_race_metric")
         is_wins = race_metric in [t("constructor_wins"), t("rider_wins")]
         if not is_wins:
             st.caption(t("point_animation_limits"))
@@ -6062,7 +6154,7 @@ elif viz == "📈 Cross-Year":
                 SELECT e.season_year, e.short_name, e.date_end,
                     COALESCE(c.constructor_name, t.constructor) AS Item,
                     COUNT(CASE WHEN c.position = 1 AND s.session_type = 'RAC' THEN 1 END) AS wins,
-                    SUM(c.points) AS pts
+                    SUM(c.points) AS pts, COUNT(*) AS source_count
                 FROM classifications c
                 JOIN sessions s ON c.session_id = s.session_id
                 JOIN events e ON s.event_id = e.event_id
@@ -6082,7 +6174,7 @@ elif viz == "📈 Cross-Year":
             cdata = premier_q("""
                 SELECT e.season_year, e.short_name, e.date_end, r.full_name AS Item,
                     COUNT(CASE WHEN c.position = 1 AND s.session_type = 'RAC' THEN 1 END) AS wins,
-                    SUM(c.points) AS pts
+                    SUM(c.points) AS pts, COUNT(*) AS source_count
                 FROM classifications c
                 JOIN sessions s ON c.session_id = s.session_id
                 JOIN events e ON s.event_id = e.event_id
@@ -6101,13 +6193,20 @@ elif viz == "📈 Cross-Year":
         cdata = cdata.sort_values("date_end")
         cdata["GP"] = cdata["short_name"] + " " + cdata["season_year"].astype(str)
         cdata["cumulative"] = cdata.groupby("Item")[val_col].cumsum()
+        cdata["source_group_id"] = [
+            json.dumps([int(row.season_year), None if pd.isna(row.short_name) else row.short_name,
+                        None if pd.isna(row.date_end) else str(row.date_end),
+                        None if pd.isna(row.Item) else row.Item])
+            for row in cdata.itertuples()
+        ]
 
         # Build ordered list of unique GPs
         gp_order = list(dict.fromkeys(cdata["GP"]))
 
         # Sample every N GPs based on slider
-        n_step = st.slider(t("gps_per_frame"), min_value=1, max_value=20, value=5,
-                           help=t("gps_per_frame_help"))
+        n_step = st.slider(t("gps_per_frame"), min_value=1, max_value=20,
+                           value=None if "bar_race_step" in st.session_state else 5,
+                           help=t("gps_per_frame_help"), key="bar_race_step")
         sampled_gps = [gp_order[i] for i in range(0, len(gp_order), n_step)]
         # Always include the last GP
         if gp_order[-1] not in sampled_gps:
@@ -6242,6 +6341,11 @@ elif viz == "📈 Cross-Year":
                 menu.bordercolor = None
                 menu.borderwidth = 1
         st.plotly_chart(fig, width="stretch")
+        render_bar_race_sources(
+            cdata, sampled_gps, gp_to_idx,
+            race_metric in [t("constructor_wins"), t("constructor_points")],
+            is_wins, selected_category,
+        )
 
     # --- Championship Bump Chart ---
     elif cross == t("cross_bump_chart"):
