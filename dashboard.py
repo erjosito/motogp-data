@@ -242,6 +242,7 @@ DEPENDENT_WIDGETS = (
     "pilot_title_source_destination_page", "pilot_title_source_destination",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
+    "eff_source_standing_destination", "eff_source_standing_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
@@ -381,6 +382,7 @@ VIEW_FILTER_KEYS = (
     "_constructor_source_destination_page_scope",
     "cross_analysis", "_efficiency_evidence_scope", "_eff_source_chart",
     "_eff_source_destination_page_scope",
+    "_eff_source_standing_destination_page_scope",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -6968,7 +6970,8 @@ elif viz == "📈 Cross-Year":
             if st.session_state.get("eff_source_year") not in years:
                 st.session_state["eff_source_year"] = None
             source_year = st.selectbox(t("season"), years, index=None, key="eff_source_year")
-            metrics = {"top3": t("top3_avg_efficiency"), "champion": t("champion_efficiency")}
+            metrics = {"top3": t("top3_avg_efficiency"), "champion": t("champion_efficiency"),
+                       "all": t("efficiency_source_all")}
             source_metric = st.selectbox(t("metric"), list(metrics), key="eff_source_metric",
                                          format_func=metrics.get)
             if source_year is not None:
@@ -6993,19 +6996,42 @@ elif viz == "📈 Cross-Year":
                                for key, column in comparisons.items())):
                     st.error(t("efficiency_evidence_mismatch"))
                     st.stop()
-                st.dataframe(evidence["official_top3"][["rider_id", "rider", "points", "is_final"]],
-                             hide_index=True, width="stretch")
+                standings = (official_by_year[source_year] if source_metric == "all"
+                             else evidence["official_top3"])
+                if source_metric == "champion":
+                    standings = standings.head(1)
+                standings = page_source_records(
+                    standings.assign(season_year=source_year), "eff_source_standing_destination",
+                    scope=(source_scope, source_year, source_metric),
+                    identity_columns=("season_year", "category", "rider_id"),
+                )
+                st.dataframe(standings, hide_index=True, width="stretch")
+                if not standings.empty:
+                    render_standing_actions(standings, "eff_source_standing")
                 calculations = evidence["rider_efficiencies"]
                 if source_metric == "champion":
                     calculations = calculations.head(1)
-                st.dataframe(calculations[[
-                    "rider_id", "rider", "official_pts", "pts", "races", "sprints", "max_pts",
-                    "efficiency_pct", "efficiency_available", "name_group_rider_ids",
-                ]], hide_index=True, width="stretch")
-                records = evidence["classification_inputs"]
-                records = records[records["rider_season_group_id"].isin(
-                    calculations["rider_season_group_id"].dropna()
-                )].copy()
+                if source_metric == "all":
+                    calculations = groups.copy()
+                    calculations["efficiency_pct"] = points_efficiency(calculations["pts"], calculations["max_pts"])
+                    calculations["name_group_rider_ids"] = [
+                        sorted(set(raw.loc[raw["rider_season_group_id"].eq(group), "rider_id"]))
+                        for group in calculations["rider_season_group_id"]
+                    ]
+                    st.dataframe(calculations[[
+                        "rider", "pts", "races", "sprints", "max_pts", "efficiency_pct", "name_group_rider_ids",
+                    ]], hide_index=True, width="stretch")
+                    records = raw.copy()
+                else:
+                    st.dataframe(calculations[[
+                        "rider_id", "rider", "official_pts", "pts", "races", "sprints", "max_pts",
+                        "efficiency_pct", "efficiency_available", "name_group_rider_ids",
+                    ]], hide_index=True, width="stretch")
+                    records = evidence["classification_inputs"]
+                    records = records[records["rider_season_group_id"].isin(
+                        calculations["rider_season_group_id"].dropna()
+                    )].copy()
+                records["stored_category"] = records["category"]
                 records["category"] = records["category"].map(canonical_category)
                 st.caption(t("contributing_record_count", count=len(records)))
                 records = page_source_records(

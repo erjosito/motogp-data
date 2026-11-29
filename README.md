@@ -849,6 +849,11 @@ when they differ from the official rider ID. Incomplete groups are not claimed
 as source coverage, and the existing legacy final-flag availability check does
 not certify reviewed season finality. Source rows use the same bounded pages
 and exact classification-return context as the other contributor panels.
+Its all-input mode also exposes every complete-point SQL name group and the
+full ordered standings cohort used for eligibility and top-three selection.
+Standing rows retain their raw class and scores, with independent bounded
+pages, number/Go selection, season/rider actions and original source links.
+Official standings scores never become the efficiency numerator.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,

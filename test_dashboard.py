@@ -636,7 +636,7 @@ def sample_efficiency_query(sql, conn=None, params=None):
     if "SELECT cs.position" in sql:
         return pd.DataFrame([
             dict(position=position, rider=name, rider_id=identity, points=points,
-                 constructor="Bike", is_final=True, source_url=None)
+                 constructor="Bike", category=" MotoGP™ ", is_final=True, source_url=None)
             for position, name, identity, points in [
                 (1, "Alice", "champion-id", 400), (2, "Cara", "d", 350),
                 (3, "Bob", "c", 300), (4, "Other", "e", 250),
@@ -2285,6 +2285,104 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.selectbox(key="eff_source_year").value, 2026)
         self.assertEqual(app.selectbox(key="eff_source_metric").value, "champion")
         self.assertEqual(app.selectbox(key="eff_source_destination").value, ("por-race", "a"))
+
+    def test_concentration_all_sources_keep_non_top_three_groups_and_exact_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_efficiency_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[0, "event_id"] = "por"
+            if "SELECT session_id, session_type" in sql:
+                rows = rows.iloc[:1].copy()
+                rows["session_id"], rows["session_type"] = "other-race", "RAC"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["e", "b", "third"]
+                rows.loc[0, "points"] = 10
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_championship_concentration")}
+        }
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="eff_source_year").set_value(2026).run()
+        app.selectbox(key="eff_source_metric").set_value("all").run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        parent = next(table.value for table in app.dataframe if "Champion %" in table.value)
+        self.assertEqual(parent["Champion Pts"].tolist(), [400])
+        self.assertEqual(parent["Champion %"].tolist(), [100])
+        self.assertEqual(parent["Top 3 Avg %"].tolist(), [60])
+        calculations = next(table.value for table in app.dataframe if "efficiency_pct" in table.value)
+        self.assertEqual(set(calculations["rider"]), {"Alice", "Bob", "Cara", "Other"})
+        self.assertEqual(calculations.loc[calculations["rider"].eq("Other"), "pts"].tolist(), [10])
+        records = next(table.value for table in app.dataframe if "session_id" in table.value)
+        self.assertEqual(len(records), 5)
+        self.assertEqual(set(records["rider_id"]), {"a", "b", "c", "d", "e"})
+        self.assertTrue(records["points"].eq(0).any())
+        self.assertEqual(records["stored_category"].unique().tolist(), [" MotoGP™ "])
+        number = next(item for item in app.number_input
+                      if item.key.startswith("eff_source_destination_row_lookup_"))
+        number.set_value(2).run()
+        next(item for item in app.button
+             if item.key.startswith("eff_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="eff_source_destination").value, ("other-race", "e"))
+        app.button(key="eff_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["e"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="eff_source_metric").value, "all")
+        self.assertEqual(app.selectbox(key="eff_source_year").value, 2026)
+        self.assertEqual(app.selectbox(key="eff_source_destination").value, ("other-race", "e"))
+
+    def test_concentration_standing_page_two_keeps_raw_scope_and_season_return(self):
+        source_url = "https://example.test/concentration-standings"
+
+        def query(sql, conn=None, params=None):
+            rows = sample_efficiency_query(sql, conn, params)
+            if "SELECT cs.position" in sql:
+                rows = pd.concat([rows, pd.DataFrame([
+                    dict(position=index + 5, rider=f"Standing {index}", rider_id=f"standing-{index:03d}",
+                         points=200 - index, constructor="Bike", category=" MotoGP™ ",
+                         is_final=True, source_url=source_url)
+                    for index in range(49)
+                ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_championship_concentration")}
+        }
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="eff_source_year").set_value(2026).run()
+        app.selectbox(key="eff_source_metric").set_value("all").run()
+        app.number_input(key="eff_source_standing_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        standings = next(table.value for table in app.dataframe if "source_url" in table.value)
+        self.assertEqual(standings["source_row"].tolist(), [51, 52, 53])
+        self.assertEqual(standings["category"].tolist(), [" MotoGP™ "] * 3)
+        self.assertEqual(standings["points"].tolist(), [154, 153, 152])
+        number = next(item for item in app.number_input
+                      if item.key.startswith("eff_source_standing_destination_row_lookup_"))
+        number.set_value(53).run()
+        next(item for item in app.button
+             if item.key.startswith("eff_source_standing_destination_row_lookup_open_")).click().run()
+        selected = (2026, " MotoGP™ ", "standing-048")
+        self.assertEqual(app.selectbox(key="eff_source_standing_destination").value, selected)
+        self.assertTrue(any(button.url == source_url for button in app.link_button))
+        app.button(key="eff_source_standing_open_season").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="eff_source_year").value, 2026)
+        self.assertEqual(app.selectbox(key="eff_source_metric").value, "all")
+        self.assertEqual(app.number_input(key="eff_source_standing_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="eff_source_standing_destination").value, selected)
 
     def test_efficiency_chart_selection_and_sql_bindings_reject_incomplete_membership(self):
         incomplete = False
