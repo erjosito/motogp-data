@@ -75,6 +75,18 @@ TRANSLATIONS = {
         "it": "Foto: {creator} / Wikimedia Commons · [Fonte]({source}) · [CC BY-SA 4.0]({license}). Orientamento EXIF corretto, ritaglio, ridimensionamento e conversione WebP; anche l'immagine adattata è CC BY-SA 4.0. Nessuna approvazione implicita.",
     },
     "career_timeline_title": {"en": "Career by season and class", "es": "Trayectoria por temporada y categoría", "it": "Carriera per stagione e categoria"},
+    "career_view_classes": {"en": "Class timeline", "es": "Trayectoria por categoría", "it": "Carriera per categoria"},
+    "career_view_positions": {"en": "Official final championship position", "es": "Posición final oficial del campeonato", "it": "Posizione finale ufficiale in campionato"},
+    "career_position_method": {
+        "en": "Stored official final ranks for the selected seasons and classes, with P1 at the top. Each class has its own line; stars mark titles. Unavailable ranks remain gaps, never inferred from race points.",
+        "es": "Posiciones finales oficiales almacenadas para las temporadas y categorías seleccionadas, con P1 arriba. Cada categoría tiene su línea; las estrellas indican títulos. Las posiciones no disponibles quedan como huecos, nunca deducidas de los puntos de carrera.",
+        "it": "Posizioni finali ufficiali memorizzate per le stagioni e categorie selezionate, con P1 in alto. Ogni categoria ha la propria linea; le stelle indicano titoli. Le posizioni non disponibili restano vuoti, mai dedotti dai punti delle gare.",
+    },
+    "career_missing_ranks": {
+        "en": "Official final rank unavailable for: {seasons}. These recorded seasons have no position plotted.",
+        "es": "Posición final oficial no disponible para: {seasons}. Estas temporadas registradas no tienen posición en el gráfico.",
+        "it": "Posizione finale ufficiale non disponibile per: {seasons}. Queste stagioni registrate non hanno una posizione nel grafico.",
+    },
     "career_timeline_method": {
         "en": "Circles show recorded race entries or an official final standing. Counts refer to imported races; P labels and stars show independently stored official final ranks and titles, never inferred from race points. Each racing class stays separate.",
         "es": "Los círculos muestran participaciones registradas o una clasificación final oficial. Los recuentos son de carreras importadas; las etiquetas P y estrellas indican posiciones finales y títulos oficiales almacenados por separado, nunca deducidos de los puntos de carrera. Cada categoría se mantiene separada.",

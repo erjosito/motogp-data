@@ -1511,7 +1511,10 @@ class DashboardTests(unittest.TestCase):
             translator = get_translator(language)
             figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
             timeline = next(fig for fig in figures if fig["data"][0].get("name") == translator("career_recorded_season"))
+            self.assertEqual(app.radio(key="profile_career_view").value, "classes")
             self.assertEqual(set(timeline["data"][0]["y"]), {"125cc", "Moto3", "Moto2", "MotoGP"})
+            self.assertEqual(timeline["layout"]["xaxis"]["tickvals"], [2024, 2025, 2026])
+            self.assertEqual(timeline["data"][0]["mode"], "markers+text")
             titles = next(trace for trace in timeline["data"] if trace.get("name") == translator("career_official_title"))
             self.assertEqual(titles["y"], ["Moto3"])
             results = next(fig for fig in figures
@@ -1523,6 +1526,107 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.metric[1].value, "0")
         self.assertEqual(len(app.get("plotly_chart")), 1)
+
+    def test_single_season_career_ticks_and_unavailable_rank_survive_navigation(self):
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.multiselect(key="profile_categories").set_value(["MotoGP"]).run()
+        app.selectbox(key="pp_yr").set_value(2026).run()
+        translator = get_translator("en")
+        timeline = next(json.loads(chart.proto.spec) for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["data"][0].get("name") ==
+                        translator("career_recorded_season"))
+        self.assertEqual(timeline["data"][0]["x"], [2026])
+        self.assertEqual(timeline["data"][0]["y"], ["MotoGP"])
+        self.assertEqual(timeline["data"][0]["text"], ["—"])
+        self.assertEqual(len(timeline["data"]), 1)
+        for mode in ["positions", "classes", "positions"]:
+            app.radio(key="profile_career_view").set_value(mode).run()
+            self.assertFalse(app.exception)
+            figure = json.loads(app.get("plotly_chart")[0].proto.spec)
+            self.assertEqual(figure["layout"]["xaxis"]["tickmode"], "array")
+            self.assertEqual(figure["layout"]["xaxis"]["tickvals"], [2026])
+            self.assertEqual(figure["layout"]["xaxis"]["ticktext"], ["2026"])
+            self.assertEqual(figure["layout"]["xaxis"]["range"], [2025.5, 2026.5])
+            if mode == "positions":
+                self.assertEqual(figure["data"][0]["y"], [None])
+                self.assertFalse(figure["data"][0]["connectgaps"])
+                self.assertEqual(len(figure["data"]), 1)
+                self.assertIn(translator("career_missing_ranks", seasons="2026 · MotoGP"),
+                              [caption.value for caption in app.caption])
+        app.selectbox(key="nav_group").set_value("nav_overview").run()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="profile_career_view").value, "positions")
+        self.assertEqual(app.multiselect(key="profile_categories").value, ["MotoGP"])
+        self.assertEqual(app.selectbox(key="pp_yr").value, 2026)
+
+    def test_career_position_view_keeps_class_transitions_final_ranks_and_gaps(self):
+        def career_query(sql, conn=None, params=None):
+            if "SELECT cs.season_year, cs.category, cs.rider_id" in sql:
+                return pd.DataFrame([
+                    dict(season_year=year, category=category, rider_id="sample-rider",
+                         rider="Sample Rider 1", position=rank, points=None, constructor=None,
+                         is_final=final, source_url="https://example.test/official")
+                    for year, category, rank, final in [
+                        (2018, "Moto3", 1, True), (2019, "Moto2", 2, True),
+                        (2020, "Moto2", 4, True), (2021, "MotoGP", 9, True),
+                        (2022, "MotoGP", 9, True), (2023, "MotoGP", 2, True),
+                        (2024, "MotoGP", 1, True), (2025, "MotoGP", 21, True),
+                        (2026, "MotoGP", 1, False),
+                    ]
+                ])
+            rows = sample_query(sql, conn, params)
+            if "SELECT e.season_year, e.short_name, e.date_end, s.session_type" in sql:
+                base = rows[rows["category"].eq("MotoGP")].iloc[0].to_dict()
+                return pd.DataFrame([
+                    {**base, "season_year": year, "category": category,
+                     "session_id": f"{year}-{category}", "date_end": f"{year}-11-08",
+                     "position": 1, "points": 25}
+                    for year, category in [(2018, "Moto3"), (2019, "Moto2")] +
+                    [(year, "MotoGP") for year in range(2021, 2027)]
+                ])
+            return rows
+
+        self.read_sql.side_effect = career_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.multiselect(key="profile_categories").set_value(["MotoGP"]).run()
+        app.radio(key="profile_career_view").set_value("positions").run()
+        translator = get_translator("en")
+        for language in ["🇬🇧 English", "🇪🇸 Español", "🇮🇹 Italiano"]:
+            app.selectbox(key="language").select(language).run()
+            self.assertFalse(app.exception)
+            figure = json.loads(app.get("plotly_chart")[0].proto.spec)
+            ranks = figure["data"][0]
+            self.assertEqual(ranks["name"], "MotoGP")
+            self.assertEqual(ranks["x"], list(range(2021, 2027)))
+            self.assertEqual(ranks["y"], [9, 9, 2, 1, 21, None])
+            self.assertFalse(ranks["connectgaps"])
+            self.assertEqual(figure["layout"]["yaxis"]["range"], [21.5, 0.5])
+            self.assertEqual(figure["layout"]["yaxis"]["tickprefix"], "P")
+            self.assertEqual(figure["layout"]["xaxis"]["tickvals"], list(range(2021, 2027)))
+            title = figure["data"][1]
+            self.assertEqual(title["x"], [2024])
+            self.assertEqual(title["y"], [1])
+            self.assertEqual(title["marker"]["symbol"], "star")
+        app.selectbox(key="language").select("🇬🇧 English").run()
+        app.multiselect(key="profile_categories").set_value(["Moto3", "Moto2", "MotoGP"]).run()
+        self.assertFalse(app.exception)
+        figure = json.loads(app.get("plotly_chart")[0].proto.spec)
+        classes = {trace["name"]: trace for trace in figure["data"]
+                   if trace["name"] != translator("career_official_title")}
+        self.assertEqual(set(classes), {"Moto3", "Moto2", "MotoGP"})
+        self.assertEqual(classes["Moto3"]["x"], [2018])
+        self.assertEqual(classes["Moto2"]["x"], [2019, 2020])
+        self.assertEqual(classes["Moto2"]["y"], [2, 4])
+        self.assertEqual(classes["Moto2"]["customdata"][1][:4], [0, 0, 0, "P4"])
+        self.assertEqual(classes["MotoGP"]["y"], [9, 9, 2, 1, 21, None])
+        app.selectbox(key="pp_yr").set_value(2026).run()
+        self.assertEqual(json.loads(app.get("plotly_chart")[0].proto.spec)["data"][0]["x"], [2026])
+        app.selectbox(key="pp_yr").set_value("All").run()
+        self.assertEqual(json.loads(app.get("plotly_chart")[0].proto.spec)["layout"]["xaxis"]["tickvals"],
+                         list(range(2018, 2027)))
 
     def test_race_detail_without_classified_finishes_keeps_timeline_not_a_nan_chart(self):
         def retired_query(sql, conn=None, params=None):

@@ -168,7 +168,7 @@ DEPENDENT_WIDGETS = (
     "tc_tab", "constructor_source_group", "constructor_source_rider",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
-    "pp_yr", "bump_yr", "bump_n", "career_riders",
+    "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
 
@@ -3767,36 +3767,72 @@ elif viz == "👤 Pilot Profile":
     st.divider()
 
     st.subheader(t("career_timeline_title"))
-    st.caption(t("career_timeline_method"))
+    career_view = st.radio(
+        t("chart_type"), ["classes", "positions"], horizontal=True,
+        key="profile_career_view", format_func=lambda value: t("career_view_" + value),
+    )
+    position_view = career_view == "positions"
+    st.caption(t("career_position_method" if position_view else "career_timeline_method"))
     timeline = career_seasons(races, career_finals)
     if not timeline.empty:
-        rank_text = timeline["position"].map(lambda value: f"P{int(value)}" if pd.notna(value) else "—")
-        fig = go.Figure(go.Scatter(
-            x=timeline["season_year"], y=timeline["category"], mode="markers+text",
-            marker=dict(size=10, color="#3785bf"), text=rank_text, textposition="top center",
-            textfont=dict(size=10),
-            name=t("career_recorded_season"),
-            customdata=np.column_stack([timeline["races"], timeline["wins"], timeline["podiums"], rank_text]),
-            hovertemplate=(
-                "%{y} · %{x}<br>" + t("race_starts") + ": %{customdata[0]}<br>"
-                + t("wins") + ": %{customdata[1]}<br>" + t("podiums") + ": %{customdata[2]}<br>"
-                + t("career_official_rank") + ": %{customdata[3]}<extra></extra>"
-            ),
-        ))
+        fig = go.Figure()
+        groups = timeline.groupby("category", sort=False) if position_view else [
+            (t("career_recorded_season"), timeline)
+        ]
+        for label, rows in groups:
+            rank_text = rows["position"].map(lambda value: f"P{int(value)}" if pd.notna(value) else "—")
+            fig.add_trace(go.Scatter(
+                x=rows["season_year"].tolist(),
+                y=rows["position"].astype(object).where(rows["position"].notna(), None).tolist()
+                if position_view else rows["category"].tolist(),
+                mode="lines+markers+text" if position_view else "markers+text", connectgaps=False,
+                marker=dict(size=10) if position_view else dict(size=10, color="#3785bf"),
+                text=rank_text.tolist(), textposition="top center", textfont=dict(size=10),
+                name=label,
+                customdata=np.column_stack([
+                    rows["races"], rows["wins"], rows["podiums"], rank_text, rows["category"],
+                ]),
+                hovertemplate=(
+                    "%{customdata[4]} · %{x}<br>" + t("race_starts") + ": %{customdata[0]}<br>"
+                    + t("wins") + ": %{customdata[1]}<br>" + t("podiums") + ": %{customdata[2]}<br>"
+                    + t("career_official_rank") + ": %{customdata[3]}<extra></extra>"
+                ),
+            ))
         titles = timeline[timeline["position"].eq(1)]
         if not titles.empty:
             fig.add_trace(go.Scatter(
-                x=titles["season_year"], y=titles["category"], mode="markers",
+                x=titles["season_year"].tolist(),
+                y=titles["position"].tolist() if position_view else titles["category"].tolist(),
+                mode="markers", customdata=titles["category"].tolist(),
                 marker=dict(size=14, symbol="star", color="#bf8e19", line=dict(color="#72520b", width=1)),
-                name=t("career_official_title"), hovertemplate="%{y} · %{x}<extra>" + t("career_official_title") + "</extra>",
+                name=t("career_official_title"),
+                hovertemplate="%{customdata} · %{x}<extra>" + t("career_official_title") + "</extra>",
             ))
+        observed_years = sorted(int(year) for year in timeline["season_year"].unique())
+        yaxis = dict(
+            title=t("category"), categoryorder="array",
+            categoryarray=[category for category in CATEGORY_ORDER if category in timeline["category"].unique()],
+        )
+        if position_view:
+            ranks = timeline["position"].dropna()
+            yaxis = dict(
+                title=t("career_official_rank"), tickprefix="P", tickformat="d", dtick=1,
+                range=[float(ranks.max()) + 0.5 if not ranks.empty else 1.5, 0.5],
+            )
+            missing_ranks = timeline[timeline["position"].isna()]
+            if not missing_ranks.empty:
+                st.caption(t("career_missing_ranks", seasons=", ".join(
+                    f"{int(row.season_year)} · {row.category}" for row in missing_ranks.itertuples()
+                )))
         fig.update_layout(
-            height=max(300, timeline["category"].nunique() * 85),
-            xaxis=dict(title=t("year"), tickformat="d", nticks=8),
-            yaxis=dict(
-                title=t("category"), categoryorder="array",
-                categoryarray=[category for category in CATEGORY_ORDER if category in timeline["category"].unique()],
+            height=max(350 if position_view else 300, timeline["category"].nunique() * 85),
+            title=t("career_view_positions") if position_view else None,
+            xaxis=dict(
+                title=t("year"), tickmode="array", tickvals=observed_years,
+                ticktext=[str(year) for year in observed_years],
+                range=[observed_years[0] - 0.5, observed_years[-1] + 0.5],
             ),
+            yaxis=yaxis,
             margin=dict(t=65), legend=dict(orientation="h", y=1.05, yanchor="bottom"),
         )
         st.plotly_chart(fig, width="stretch")
