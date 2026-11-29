@@ -222,7 +222,6 @@ VIEW_FILTER_KEYS = (
     "_category_scope", "_event_scope", "_session_scope", "_analysis_scope",
     "scope_categories", "selected_scope_categories", "profile_rider", "profile_categories",
     "profile_rival", "_profile_rider", "circuit_selection",
-    "profile_detail_year",
     "_circuit_year", "_circuit_class",
     "_requested_circuit_key",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
