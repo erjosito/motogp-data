@@ -468,6 +468,14 @@ Sector evidence retains the existing parsed-not-missing sector cohort, including
 zero values, without recalculating session cleaning. Both source panels preserve
 raw fields, bounded pages and exact selected laps through circuit-report return.
 
+Tyre Degradation dots expose their exact cleaned-lap inputs after lap one.
+The source panel includes the known plotting-order samples used by each
+label's LOWESS fit; fitted curve coordinates are not recorded lap identities.
+The existing selected-sample count within rider-name/run-number groups is
+preserved, not interpreted as tyre age or proof of tyre replacements.
+Recorded tyre labels, raw lap identities, bounded pages and exact selection
+remain available through circuit-report return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

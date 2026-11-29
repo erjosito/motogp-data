@@ -179,6 +179,7 @@ DEPENDENT_WIDGETS = (
     "rhythm_source_destination", "rhythm_source_destination_page",
     "dist_lap_source_destination", "dist_lap_source_destination_page",
     "dist_sector_source_destination", "dist_sector_source_destination_page",
+    "degradation_source_destination", "degradation_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -284,6 +285,8 @@ VIEW_FILTER_KEYS = (
     "_dist_lap_source_destination_chart",
     "_dist_sector_source_destination_page_scope", "_dist_sector_source_destination_page_chart",
     "_dist_sector_source_destination_chart",
+    "_degradation_source_destination_page_scope", "_degradation_source_destination_page_chart",
+    "_degradation_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -2424,9 +2427,20 @@ elif viz == "🛞 Tyre Degradation":
         f["label"] = f["rider"] + " (" + f["rear_tyre"].fillna("?") + ")"
         fig = px.scatter(f, x="stint_lap", y="lap_sec", color="label", trendline="lowess",
                          title=t("lap_time_vs_tyre"),
-                         labels={"stint_lap": t("laps_on_tyre"), "lap_sec": t("time_s")})
+                         labels={"stint_lap": t("laps_on_tyre"), "lap_sec": t("time_s")},
+                         custom_data=["session_id", "rider_id", "lap_number"])
         fig.update_layout(height=500)
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"degradation_samples_{tuple(f['session_id'].unique())}_{tuple(sel)}",
+            on_select="rerun", selection_mode="points",
+        )
+        inputs = f[f["stint_lap"].notna()]
+        render_lap_sources(
+            inputs, "degradation_source_destination",
+            scope=(tuple(f["session_id"].unique()), tuple(sel)),
+            caption=t("classic_degradation_evidence_method"),
+            chart_record=lap_selection_record(selection, inputs),
+        )
 
 
 # =====================================================================

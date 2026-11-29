@@ -1267,6 +1267,63 @@ class DashboardTests(unittest.TestCase):
         inputs = [table.value for table in app.dataframe if "lap_number" in table.value.columns]
         self.assertEqual(len(inputs[-1]), 9)
 
+    def test_degradation_sources_identify_dots_preserve_raw_labels_and_known_order_return(self):
+        missing_run = False
+
+        def degradation_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                rows.loc[rows["rider_id"].eq("rider-1"), "rear_tyre"] = None
+                if missing_run:
+                    rows.loc[rows["rider_id"].eq("rider-3"), "run_number"] = None
+            return rows
+
+        self.read_sql.side_effect = degradation_query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_tyredeg").run()
+        native_plotly = st.plotly_chart
+        identity = ("por-race", "rider-1", 3)
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("degradation_samples_"):
+                self.assertEqual(figure.data[0].customdata[-1].tolist(), list(identity))
+                self.assertEqual(figure.data[0].x.tolist(), [1, 2])
+                self.assertIn("?", figure.data[0].name)
+                return {"selection": {"points": [{"customdata": list(identity)}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            records = next(table.value for table in app.dataframe if "stint_lap" in table.value.columns)
+            self.assertEqual(len(records), 6)
+            self.assertEqual(set(records["lap_number"]), {2, 3})
+            self.assertEqual(records["stint_lap"].tolist(), [1, 2, 1, 2, 1, 2])
+            self.assertEqual(app.selectbox(key="degradation_source_destination").value, identity)
+            details = [table.value for table in app.dataframe if "stint_lap" in table.value.columns][-1]
+            self.assertEqual(details["lap_number"].tolist(), [3])
+            self.assertTrue(pd.isna(details.iloc[0]["rear_tyre"]))
+            self.assertEqual(details.iloc[0]["lap_time"], "1:44.000")
+            manual = ("por-race", "rider-2", 2)
+            app.selectbox(key="degradation_source_destination").set_value(manual).run()
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="degradation_source_destination").value, manual)
+            missing_run = True
+            st.cache_data.clear()
+            app.run()
+            self.assertFalse(app.exception)
+            records = next(table.value for table in app.dataframe if "stint_lap" in table.value.columns)
+            self.assertEqual(len(records), 4)
+            self.assertEqual(set(records["rider_id"]), {"rider-1", "rider-2"})
+            self.assertTrue(records["run_number"].notna().all())
+
     def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
