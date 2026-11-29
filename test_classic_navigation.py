@@ -77,6 +77,7 @@ class ClassicNavigationTests(unittest.TestCase):
         self.assertEqual((group, view), ("nav_history", "viz_circuits"))
         self.assertEqual((filters["circuit_selection"], filters["_circuit_class"], filters["_circuit_year"]),
                          (key, "MotoGP", 2026))
+        self.assertEqual(filters["_requested_circuit_key"], key)
         for patch in ({"circuit": "unrecognized"}, {"season": "2025"}, {"class": "Moto2"},
                       {"lang": "de"}, {"session": SESSION}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):

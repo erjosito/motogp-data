@@ -33,8 +33,8 @@ def sample_query(sql, conn=None, params=None):
         return pd.DataFrame({"season_year": [2026, 2025]})
     if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
         return pd.DataFrame([
-            dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez", country_name="Spain"),
-            dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona", country_name="Spain"),
+            dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez", country_name="Spain", season_year=2026),
+            dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona", country_name="Spain", season_year=2026),
         ])
     if "SELECT e.circuit_name, e.short_name" in sql:
         return pd.DataFrame([
@@ -398,15 +398,23 @@ class DashboardTests(unittest.TestCase):
 
     def test_circuit_deep_link_applies_exact_key_class_year_and_language(self):
         key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
+        metadata = pd.DataFrame([
+            dict(event_id=f"jerez-{year}", circuit_name="Circuito de Jerez - Ángel Nieto",
+                 circuit_place="Jerez", country_name="Spain", season_year=year)
+            for year in (2025, 2026)
+        ] + [dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona",
+                  country_name="Spain", season_year=2026)])
+        missing_requested_event = False
+
         def linked_query(sql, conn=None, params=None):
             if "SELECT event_id, circuit_name, circuit_place, season_year" in sql:
-                return pd.DataFrame([dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto",
-                                          circuit_place="Jerez", season_year=2026)])
-            rows = sample_query(sql, conn, params)
+                return metadata.drop(columns=["country_name"]).copy()
             if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
-                rows["season_year"] = 2026
+                return metadata[metadata["event_id"].ne("jerez-2026")].copy() if missing_requested_event else metadata.copy()
+            rows = sample_query(sql, conn, params)
             if "SELECT e.circuit_name, e.short_name" in sql:
-                rows = rows[rows["season_year"].eq(2026)]
+                rows["event_id"] = rows["season_year"].map(lambda year: f"jerez-{year}")
+                rows = rows[rows["event_id"].isin(params)]
             return rows
         self.read_sql.side_effect = linked_query
         app = AppTest.from_file(str(DASHBOARD), default_timeout=30)
@@ -419,10 +427,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.session_state["lang"] if "lang" in app.session_state else app.selectbox(key="language").value,
                          "🇪🇸 Español")
         self.assertEqual(app.session_state["_circuit_year"], 2026)
-        result_queries = [call.args[0] for call in self.read_sql.call_args_list
+        result_queries = [call for call in self.read_sql.call_args_list
                           if "SELECT e.circuit_name, e.short_name" in call.args[0]]
         self.assertTrue(result_queries)
-        self.assertTrue(all("=N'MotoGP'" in query for query in result_queries))
+        self.assertTrue(all("=N'MotoGP'" in call.args[0] for call in result_queries))
+        self.assertTrue(all(call.kwargs["params"] == ["jerez-2026"] for call in result_queries))
+        self.assertEqual(app.dataframe[0].value["Year"].tolist(), [2026])
+        evidence = next(table.value for table in app.dataframe if "event_id" in table.value.columns)
+        self.assertEqual(evidence["event_id"].tolist(), ["jerez-2026"])
+        missing_requested_event = True
+        app.query_params.update(lang="it")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+        missing_requested_event = False
         app.query_params.update(circuit="unrecognized")
         app.run()
         self.assertTrue(app.error)

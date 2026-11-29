@@ -1153,8 +1153,6 @@ def load_archive_availability(families):
         WHERE s.status='FINISHED' AND ({session_scope})
         GROUP BY e.season_year, s.category
     """)
-    if st.session_state.get("_circuit_year") is not None:
-        circuit_events = circuit_events[circuit_events["season_year"].eq(st.session_state["_circuit_year"])]
 
 
 def final_points_need_verification(standings):
@@ -2779,6 +2777,8 @@ elif viz == "🏟 Circuits":
         SELECT event_id, circuit_name, circuit_place, country_name, season_year
         FROM events WHERE circuit_name IS NOT NULL AND circuit_place IS NOT NULL
     """)
+    if not circuit_events.empty and st.session_state.get("_circuit_year") is not None:
+        circuit_events = circuit_events[circuit_events["season_year"].eq(st.session_state["_circuit_year"])]
     if circuit_events.empty:
         st.info(t("no_data")); st.stop()
 
