@@ -563,6 +563,13 @@ and cancelled-session classifications; only INSTND contributes to finishes.
 Missing cells remain unavailable rather than zero. Exact source actions and
 bounded tables preserve rider, year, input mode, page and row on return.
 
+Circuit winning-pace points expose the complete original SQL year/name
+winner/non-pit cohort, including NULL times and all tied minima; this is not
+the cleaned-lap population. Circuit speed points expose every positive-speed
+RAC input to the existing maximum/average, including pit laps and missing
+times. Optional rider/classification metadata does not narrow that population.
+Both use bounded raw lap identity tables and point/keyboard source selectors.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

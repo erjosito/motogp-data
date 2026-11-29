@@ -168,6 +168,42 @@ def sample_query(sql, conn=None, params=None):
     raise AssertionError(f"Unmocked dashboard query: {sql}")
 
 
+def sample_circuit_timing_query(sql, conn=None, params=None):
+    pace = pd.DataFrame([
+        dict(event_id="jerez", season=2026, season_year=2026, gp="SPA",
+             session="Race", session_type="RAC", track_condition="Dry", category="MotoGP",
+             session_status="FINISHED", circuit_name="Circuito de Jerez - Ángel Nieto",
+             circuit_place="Jerez", source_kind="official-api",
+             session_id=f"jerez-race{suffix}", rider_id=f"sample-rider-{rider}", rider="Shared Winner",
+             num=rider, lap_number=lap, lap_time=None if lap == 2 else "1:40.000" if lap == 1 else "1:41.000",
+             is_pit=False, speed_kmh=250.0, t1=None, t2=None, t3=None, t4=None,
+             run_number=1, front_tyre=None, rear_tyre=None)
+        for rider, suffix in [(1, ""), (2, "-2")] for lap in range(1, 27)
+    ])
+    speed = pd.concat([pace, pd.DataFrame([
+        {**pace.iloc[0].to_dict(), "lap_number": 27, "is_pit": True, "speed_kmh": 300.0},
+        {**pace.iloc[26].to_dict(), "lap_number": 27, "rider": None,
+         "rider_id": "orphan", "is_pit": True, "lap_time": None, "speed_kmh": 300.0},
+    ])], ignore_index=True)
+    if "AS source_best_lap" in sql:
+        pace["source_best_lap"] = "1:40.000"
+        pace["source_time_count"] = 50
+        pace["minimum_input"] = pace["lap_number"].eq(1).astype(int)
+        return pace
+    if "AS source_max_speed" in sql:
+        speed["source_max_speed"] = 300.0
+        speed["source_avg_speed"] = speed["speed_kmh"].mean()
+        speed["maximum_input"] = speed["speed_kmh"].eq(300).astype(int)
+        return speed
+    if "MIN(l.lap_time) AS best_lap" in sql:
+        return pd.DataFrame([dict(season_year=2026, rider="Shared Winner", best_lap="1:40.000",
+                                  source_count=52, time_count=50)])
+    if "MAX(l.speed_kmh) AS max_speed, AVG" in sql:
+        return pd.DataFrame([dict(season_year=2026, max_speed=300.0,
+                                  avg_speed=speed["speed_kmh"].mean(), source_count=54)])
+    return sample_query(sql, conn, params)
+
+
 def sample_grid_query(sql, conn=None, params=None):
     if "s.category, s.session_number" in sql:
         return pd.DataFrame([
@@ -1641,6 +1677,84 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(app.number_input(key="profile_race_destination_page").value, 3)
             self.assertEqual(app.selectbox(key="profile_race_destination").value, ("source-120", "sample-rider"))
+
+    def test_circuit_pace_sources_keep_sql_minimum_nulls_ties_and_bounded_raw_details(self):
+        self.read_sql.side_effect = sample_circuit_timing_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_circuits"
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "circuit-pace:" + json.dumps([2026, "Shared Winner"])
+        app.selectbox(key="circuit_pace_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "minimum_input" in table.value)
+        self.assertEqual(len(records), 50)
+        self.assertEqual(records["lap_time"].isna().sum(), 2)
+        self.assertEqual(records["minimum_input"].sum(), 2)
+        self.assertEqual(records["rider_id"].nunique(), 2)
+        app.number_input(key="circuit_pace_source_lap_page").set_value(2).run()
+        records = next(table.value for table in app.dataframe if "minimum_input" in table.value)
+        self.assertEqual(len(records), 2)
+        identity = ("jerez-race-2", "sample-rider-2", 26)
+        app.selectbox(key="circuit_pace_source_lap").set_value(identity).run()
+        detail = [table.value for table in app.dataframe if "minimum_input" in table.value][-1]
+        self.assertEqual(detail["lap_number"].tolist(), [26])
+        self.assertEqual(detail["session_id"].tolist(), ["jerez-race-2"])
+
+    def test_circuit_speed_marker_keeps_pit_and_missing_metadata_samples(self):
+        self.read_sql.side_effect = sample_circuit_timing_query
+        native_plotly = st.plotly_chart
+
+        def select_speed(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("circuit_speed_"):
+                return {"selection": {"points": [{"customdata": ["2026"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_speed):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_circuits"
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="circuit_speed_source_year").value, 2026)
+            records = next(table.value for table in app.dataframe if "maximum_input" in table.value)
+            self.assertEqual(len(records), 50)
+            self.assertEqual(records["maximum_input"].sum(), 2)
+            self.assertEqual(records["is_pit"].sum(), 2)
+            self.assertTrue(records.loc[records["rider_id"].eq("orphan"), "rider"].isna().all())
+            self.assertTrue(records.loc[records["rider_id"].eq("orphan"), "lap_time"].isna().all())
+            app.number_input(key="circuit_speed_source_lap_page").set_value(2).run()
+            self.assertEqual(len(next(table.value for table in app.dataframe if "maximum_input" in table.value)), 4)
+            app.selectbox(key="circuit_speed_source_year").set_value(None).run()
+            self.assertIsNone(app.selectbox(key="circuit_speed_source_year").value)
+
+    def test_circuit_timing_sources_reject_changed_parent_minimum_or_average(self):
+        mismatch = "pace"
+
+        def drift(sql, conn=None, params=None):
+            rows = sample_circuit_timing_query(sql, conn, params)
+            if mismatch == "pace" and "AS source_best_lap" in sql:
+                rows["source_best_lap"] = "1:39.000"
+            if mismatch == "speed" and "AS source_avg_speed" in sql:
+                rows["source_avg_speed"] += 1
+            return rows
+
+        self.read_sql.side_effect = drift
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_circuits"
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="circuit_pace_source_group").set_value(
+            "circuit-pace:" + json.dumps([2026, "Shared Winner"]),
+        ).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("do not match" in error.value for error in app.error))
+        mismatch = "speed"
+        app.selectbox(key="circuit_pace_source_group").set_value(None).run()
+        app.selectbox(key="circuit_speed_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("do not match" in error.value for error in app.error))
+        self.assertFalse(any("maximum_input" in table.value for table in app.dataframe))
 
     def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
         def grouped_query(sql, conn=None, params=None):

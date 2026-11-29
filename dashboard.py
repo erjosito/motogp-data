@@ -173,6 +173,8 @@ DEPENDENT_WIDGETS = (
     "grid_extra_source_destination", "grid_extra_source_destination_page",
     "rel_year_source_group", "rel_year_source_year", "rel_year_source_mode",
     "rel_year_source_destination", "rel_year_source_destination_page",
+    "circuit_pace_source_group", "circuit_pace_source_lap", "circuit_pace_source_lap_page",
+    "circuit_speed_source_year", "circuit_speed_source_lap", "circuit_speed_source_lap_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -290,6 +292,10 @@ VIEW_FILTER_KEYS = (
     "_grid_extra_source_destination_chart",
     "_rel_year_source_scope", "_rel_year_source_destination_page_scope",
     "_rel_year_source_destination_page_chart", "_rel_year_source_destination_chart",
+    "_circuit_pace_source_scope", "_circuit_pace_source_chart",
+    "_circuit_pace_source_lap_page_scope", "_circuit_pace_source_lap_page_chart", "_circuit_pace_source_lap_chart",
+    "_circuit_speed_source_scope", "_circuit_speed_source_chart",
+    "_circuit_speed_source_lap_page_scope", "_circuit_speed_source_lap_page_chart", "_circuit_speed_source_lap_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1738,6 +1744,42 @@ def load_reliability_source_rows(years, family):
         JOIN riders r ON cl.rider_id = r.rider_id
         WHERE e.season_year IN ({placeholders}) AND s.session_type = 'RAC'
     """, years, family=family)
+
+
+def load_circuit_pace_source_rows(event_ids, year, rider, best_lap, family):
+    placeholders = ",".join("?" * len(event_ids))
+    return premier_q(f"""
+        SELECT {_LAPS_COLS}, {_LAPS_CTX}, c.source_kind,
+            MIN(l.lap_time) OVER () AS source_best_lap,
+            COUNT(l.lap_time) OVER () AS source_time_count,
+            CASE WHEN l.lap_time = ? THEN 1 ELSE 0 END AS minimum_input
+        FROM laps l
+        JOIN sessions s ON l.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        JOIN riders r ON l.rider_id = r.rider_id
+        JOIN classifications c ON c.session_id = s.session_id AND c.rider_id = l.rider_id
+        WHERE s.session_type = 'RAC' AND e.season_year = ? AND r.full_name = ?
+            AND e.event_id IN ({placeholders}) AND c.position = 1 AND l.is_pit = 0
+        ORDER BY l.session_id, l.rider_id, l.lap_number
+    """, [best_lap, year, rider, *event_ids], family=family)
+
+
+def load_circuit_speed_source_rows(event_ids, year, max_speed, family):
+    placeholders = ",".join("?" * len(event_ids))
+    return premier_q(f"""
+        SELECT {_LAPS_COLS}, {_LAPS_CTX}, c.source_kind,
+            MAX(l.speed_kmh) OVER () AS source_max_speed,
+            AVG(l.speed_kmh) OVER () AS source_avg_speed,
+            CASE WHEN l.speed_kmh = ? THEN 1 ELSE 0 END AS maximum_input
+        FROM laps l
+        JOIN sessions s ON l.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        LEFT JOIN riders r ON l.rider_id = r.rider_id
+        LEFT JOIN classifications c ON c.session_id = s.session_id AND c.rider_id = l.rider_id
+        WHERE s.session_type = 'RAC' AND e.season_year = ?
+            AND e.event_id IN ({placeholders}) AND l.speed_kmh IS NOT NULL AND l.speed_kmh > 0
+        ORDER BY l.session_id, l.rider_id, l.lap_number
+    """, [max_speed, year, *event_ids], family=family)
 
 
 @st.cache_data(ttl=300)
@@ -4390,7 +4432,8 @@ elif viz == "🏟 Circuits":
     # --- Lap time evolution (from laps table, not classification) ---
     st.subheader(t("winning_pace_evolution"))
     bl = premier_q(f"""
-        SELECT e.season_year, r.full_name AS rider, MIN(l.lap_time) AS best_lap
+        SELECT e.season_year, r.full_name AS rider, MIN(l.lap_time) AS best_lap,
+            COUNT(*) AS source_count, COUNT(l.lap_time) AS time_count
         FROM laps l
         JOIN sessions s ON l.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
@@ -4406,19 +4449,64 @@ elif viz == "🏟 Circuits":
         bl = bl.dropna(subset=["sec"])
     if not bl.empty:
         bl["Year"] = bl["season_year"].astype(str)
+        bl["source_group"] = [
+            "circuit-pace:" + json.dumps([int(row.season_year), row.rider])
+            for row in bl.itertuples()
+        ]
         fig = px.scatter(bl, x="Year", y="sec", text="rider",
                          title=t("winner_best_lap_title"),
-                         labels={"sec": t("best_lap_s")}, color="rider")
+                         labels={"sec": t("best_lap_s")}, color="rider", custom_data=["source_group"])
         fig.update_traces(marker=dict(size=12), textposition="top center", textfont_size=9)
         fig.update_layout(height=400, showlegend=False)
-        st.plotly_chart(fig, width="stretch")
+        pace_scope = (sel_circuit, selected_category, tuple(circuit_event_ids),
+                      st.session_state.get("_circuit_class"))
+        if st.session_state.get("_circuit_pace_source_scope") != pace_scope:
+            st.session_state.update(circuit_pace_source_group=None, _circuit_pace_source_scope=pace_scope)
+            st.session_state.pop("_circuit_pace_source_chart", None)
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"circuit_pace_{pace_scope}", on_select="rerun", selection_mode="points",
+        )
+        groups = bl.set_index("source_group")
+        try:
+            selected = selected_chart_group(selection["selection"]["points"], groups.index.tolist())
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected is None:
+            st.session_state.pop("_circuit_pace_source_chart", None)
+        elif st.session_state.get("_circuit_pace_source_chart") != selected:
+            st.session_state["circuit_pace_source_group"] = selected
+            st.session_state["_circuit_pace_source_chart"] = selected
+        if st.session_state.get("circuit_pace_source_group") not in groups.index:
+            st.session_state["circuit_pace_source_group"] = None
+        pace_group = st.selectbox(
+            t("circuit_pace_source_group"), groups.index.tolist(), index=None, key="circuit_pace_source_group",
+            format_func=lambda value: f"{groups.loc[value, 'Year']} · {groups.loc[value, 'rider']}",
+        )
+        if pace_group is not None:
+            parent = groups.loc[pace_group]
+            records = load_circuit_pace_source_rows(
+                circuit_event_ids, int(parent["season_year"]), parent["rider"],
+                parent["best_lap"], selected_category,
+            )
+            if (len(records) != parent["source_count"] or records.empty
+                    or not records["source_best_lap"].eq(parent["best_lap"]).all()
+                    or not records["source_time_count"].eq(parent["time_count"]).all()
+                    or not records["minimum_input"].eq(1).any()):
+                st.error(t("navigation_error", reason="Circuit pace inputs do not match the displayed SQL minimum"))
+                st.stop()
+            render_lap_sources(
+                records, "circuit_pace_source_lap", scope=(pace_scope, pace_group),
+                caption=t("circuit_pace_evidence_method"), expanded=True,
+            )
     else:
         st.info(t("no_data"))
 
     # --- Top speed evolution (from laps table) ---
     st.subheader(t("top_speed_circuit"))
     ts = premier_q(f"""
-        SELECT e.season_year, MAX(l.speed_kmh) AS max_speed, AVG(l.speed_kmh) AS avg_speed
+        SELECT e.season_year, MAX(l.speed_kmh) AS max_speed, AVG(l.speed_kmh) AS avg_speed,
+            COUNT(*) AS source_count
         FROM laps l
         JOIN sessions s ON l.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
@@ -4432,15 +4520,55 @@ elif viz == "🏟 Circuits":
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=ts["Year"], y=ts["max_speed"],
                                   mode="lines+markers", name=t("max_speed_trace"),
+                                  customdata=[[value] for value in ts["Year"]],
                                   marker=dict(size=10)))
         fig.add_trace(go.Scatter(x=ts["Year"], y=ts["avg_speed"].round(1),
                                   mode="lines+markers", name=t("avg_speed_trace"),
+                                  customdata=[[value] for value in ts["Year"]],
                                   marker=dict(size=8), line=dict(dash="dash")))
         fig.update_layout(height=380, title=t("top_speed_evolution_title"),
                           yaxis_title=t("kmh"), hovermode="x unified",
                           yaxis=dict(range=[ts[["max_speed", "avg_speed"]].min().min() - 5,
                                             ts["max_speed"].max() + 5]))
-        st.plotly_chart(fig, width="stretch")
+        speed_scope = (sel_circuit, selected_category, tuple(circuit_event_ids),
+                       st.session_state.get("_circuit_class"))
+        if st.session_state.get("_circuit_speed_source_scope") != speed_scope:
+            st.session_state.update(circuit_speed_source_year=None, _circuit_speed_source_scope=speed_scope)
+            st.session_state.pop("_circuit_speed_source_chart", None)
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"circuit_speed_{speed_scope}", on_select="rerun", selection_mode="points",
+        )
+        try:
+            selected = selected_chart_group(selection["selection"]["points"], ts["Year"].tolist())
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected is None:
+            st.session_state.pop("_circuit_speed_source_chart", None)
+        elif st.session_state.get("_circuit_speed_source_chart") != selected:
+            st.session_state["circuit_speed_source_year"] = int(selected)
+            st.session_state["_circuit_speed_source_chart"] = selected
+        if st.session_state.get("circuit_speed_source_year") not in ts["season_year"].tolist():
+            st.session_state["circuit_speed_source_year"] = None
+        speed_year = st.selectbox(
+            t("circuit_speed_source_year"), ts["season_year"].astype(int).tolist(),
+            index=None, key="circuit_speed_source_year",
+        )
+        if speed_year is not None:
+            parent = ts[ts["season_year"].eq(speed_year)].iloc[0]
+            records = load_circuit_speed_source_rows(
+                circuit_event_ids, speed_year, parent["max_speed"], selected_category,
+            )
+            if (len(records) != parent["source_count"] or records.empty
+                    or not records["source_max_speed"].eq(parent["max_speed"]).all()
+                    or not np.isclose(records["source_avg_speed"], parent["avg_speed"], rtol=1e-12, atol=1e-12).all()
+                    or not records["maximum_input"].eq(1).any()):
+                st.error(t("navigation_error", reason="Circuit speed inputs do not match the displayed SQL aggregates"))
+                st.stop()
+            render_lap_sources(
+                records, "circuit_speed_source_lap", scope=(speed_scope, speed_year),
+                caption=t("circuit_speed_evidence_method"), expanded=True,
+            )
     else:
         st.info(t("no_data"))
 
