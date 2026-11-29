@@ -23,18 +23,20 @@ import RaceEvidence from './RaceEvidence'
 import CircuitHistory from './CircuitHistory'
 import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
+import { isLanguage, languages, localizer, selectedLanguage, useI18n } from './i18n'
+import LanguageProvider from './LanguageProvider'
 import { readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
 import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
 const classicUrl = import.meta.env.VITE_CLASSIC_URL || 'https://motogp-data.com'
 const views = [
-  { id: 'riders', name: 'The riders', icon: Users, detail: 'Remarkable careers. Unforgettable rides.' },
-  { id: 'championship', name: 'The title fight', icon: Trophy, detail: 'The season, in perspective' },
-  { id: 'results', name: 'Session results', icon: Flag, detail: 'Every position. Every point.' },
-  { id: 'laps', name: 'Lap comparison', icon: Timer, detail: 'Find the difference in pace' },
-  { id: 'sectors', name: 'Sector analysis', icon: Layers3, detail: 'Where the time is won' },
-  { id: 'circuits', name: 'Circuit history', icon: Flag, detail: 'Stored weekends, exact identities' },
+  { id: 'riders', icon: Users },
+  { id: 'championship', icon: Trophy },
+  { id: 'results', icon: Flag },
+  { id: 'laps', icon: Timer },
+  { id: 'sectors', icon: Layers3 },
+  { id: 'circuits', icon: Flag },
 ] as const
 type View = typeof views[number]['id']
 type UpdateLocation = (values: Record<string, string | null>) => void
@@ -646,6 +648,7 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
 function SessionWorkspace({ season, category, params, update, view, theme }: {
   season: number; category: Category; params: URLSearchParams; update: UpdateLocation; view: View; theme: string
 }) {
+  const { t, date, language } = useI18n()
   const eventResource = useResource<GrandPrix[]>(categoryPath(`/api/events?season=${season}`, category))
   const events = eventResource.data ?? []
   const event = params.has('event') ? events.find((item) => item.event_id === params.get('event')) : events.at(-1)
@@ -655,7 +658,6 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
     : sessions.findLast((item) => item.session_type === 'RAC') ?? sessions.at(-1)
   const analysis = useResource<Analysis>(session ? categoryPath(`/api/sessions/${session.session_id}/analysis`, category) : null)
   const failed = [eventResource, sessionResource, analysis].find((resource) => resource.error)
-  const viewInfo = views.find((item) => item.id === view)!
   const invalidEvent = params.has('event') && events.length > 0 && !events.some((item) => item.event_id === params.get('event'))
   const invalidSession = params.has('session') && sessions.length > 0 && !sessions.some((item) => item.session_id === params.get('session'))
   const invalidClass = params.has('class') && analysis.data?.session.class != null && params.get('class') !== analysis.data.session.class
@@ -665,7 +667,7 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
     }
   }, [event, session, params, update])
   return <>
-    <div className="page-heading"><div><p className="eyebrow">INSIDE THE WEEKEND</p><h1>{viewInfo.name}.</h1><p>{viewInfo.detail}</p></div></div>
+    <div className="page-heading" lang={language}><div><p className="eyebrow">{t('session.inside')}</p><h1>{t(`nav.${view}`)}.</h1><p>{t(`nav.${view}.detail`)}</p></div></div>
     <div className="session-filters panel">
       <label>Grand Prix<select value={event?.event_id ?? ''} disabled={!events.length} onChange={(change) => update({ event: change.target.value, session: null })}>
         {!events.length && <option value="">No events available</option>}
@@ -679,7 +681,7 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
     {(invalidEvent || invalidSession) && <p className="notice" role="status">The requested {invalidEvent ? 'Grand Prix' : 'session'} is unavailable in this scope. Choose an available destination; no other race has been substituted.</p>}
     {event && session && <div className="event-strip"><div><strong>{event.circuit_key ? <a href={profilePath(params, {
       view: 'circuits', circuit: event.circuit_key, category, season: String(season),
-    })}>{event.circuit_name ?? event.event_name}</a> : event.circuit_name ?? event.event_name}</strong><span>{event.country_name} · {dateLabel(session.session_date)}</span></div><div>{session.weather && <span>{session.weather}</span>}{session.air_temp && <span>Air {session.air_temp}</span>}{session.ground_temp && <span>Track {session.ground_temp}</span>}</div></div>}
+    })}>{event.circuit_name ?? event.event_name}</a> : event.circuit_name ?? event.event_name}</strong><span lang={language}>{event.country_name} · {date(session.session_date)}</span></div><div>{session.weather && <span>{session.weather}</span>}{session.air_temp && <span>Air {session.air_temp}</span>}{session.ground_temp && <span>Track {session.ground_temp}</span>}</div></div>}
     {event?.circuit_name && <CircuitContext name={event.circuit_name} circuitKey={event.circuit_key} season={season} />}
     {analysis.data?.results.some((row) => row.source_kind !== 'official-api') && <SourceNote><p>This classification includes verified external archive supplementation. The rider-specific notes identify supplemented and external-only rows; no missing timing is invented.</p></SourceNote>}
     {invalidClass ? <DataState empty="The requested actual class does not match this exact session. No different classification has been substituted." /> : failed ? <DataState resource={failed} />
@@ -691,7 +693,9 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
 
 export default function App() {
   const [params, setParams] = useState(() => new URLSearchParams(window.location.search))
-  const { navigate, followLink, returnTo } = useReportNavigation(setParams)
+  const { navigate, followLink, returnTo, changeLanguage } = useReportNavigation(setParams)
+  const language = selectedLanguage(params)
+  const { t } = localizer(language)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'light')
   const [menuOpen, setMenuOpen] = useState(false)
   const view: View = selectedView(params)
@@ -699,17 +703,19 @@ export default function App() {
   const resource = useResource<number[]>(category && view !== 'riders' ? categoryPath('/api/seasons', category) : null)
   const seasons = resource.data ?? []
   const season = selectedSeason(params, seasons)
-  const categoryLabel = category && season ? seasonCategory(category, season) : category ? categories[category] : 'Unknown category'
+  const categoryLabel = category && season ? seasonCategory(category, season) : category ? categories[category] : t('shell.unknownCategory')
   const classicParams = new URLSearchParams(params)
   classicParams.set('view', view)
   if (view === 'riders' && !classicParams.has('rider')) classicParams.set('rider', MARC_ID)
   if (view !== 'riders' && category) classicParams.set('category', category)
   if (view !== 'riders' && view !== 'circuits' && season) classicParams.set('season', String(season))
+  classicParams.set('lang', language)
   const classicContext = classicPath(classicUrl, classicParams)
   const queryError = reportQueryError(params)
   useEffect(() => {
-    document.title = `MotoGP | ${views.find((item) => item.id === view)!.name}`
-  }, [view])
+    document.title = `MotoGP | ${localizer(language).t(`nav.${view}`)}`
+    document.documentElement.setAttribute('lang', language)
+  }, [view, language])
 
   useEffect(() => {
     const onPopState = () => {
@@ -733,43 +739,46 @@ export default function App() {
     update({ clawpilotTheme: next })
   }
 
-  return <div className="app-shell" onClick={followLink}>
-    <a className="skip-link" href="#main">Skip to content</a>
+  return <LanguageProvider language={language}><div className="app-shell" onClick={followLink}>
+    <a className="skip-link" href="#main">{t('shell.skip')}</a>
     <aside className={`sidebar ${menuOpen ? 'menu-open' : ''}`}>
       <a className="brand" href={profilePath(params, { view: 'riders', rider: MARC_ID })} onClick={(event) => { event.preventDefault(); update({ view: 'riders', rider: MARC_ID }) }}>
-        <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>MotoGP<span className="brand-sub">RACE INTELLIGENCE</span></span>
+        <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>MotoGP<span className="brand-sub">{t('shell.brand')}</span></span>
       </a>
-      <button className="mobile-menu icon-button" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu size={23} /></button>
+      <button className="mobile-menu icon-button" aria-label={t('shell.toggleNavigation')} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu size={23} /></button>
       <div className="sidebar-content">
-        <p className="nav-caption">THE PADDOCK</p>
-        <nav aria-label="Main navigation">{views.map(({ id, name, icon: Icon }) => <a key={id} href={navigationPath(params, id)} className={view === id ? 'active' : ''} aria-current={view === id ? 'page' : undefined}
+        <p className="nav-caption">{t('shell.paddock').toLocaleUpperCase(language)}</p>
+        <nav aria-label={t('shell.navigation')}>{views.map(({ id, icon: Icon }) => <a key={id} href={navigationPath(params, id)} className={view === id ? 'active' : ''} aria-current={view === id ? 'page' : undefined}
           onClick={(event) => { event.preventDefault(); update({ view: id }); setMenuOpen(false) }}>
-          <Icon size={19} /><span>{name}</span>{view === id && <ChevronRight size={15} className="nav-chevron" />}
+          <Icon size={19} /><span>{t(`nav.${id}`)}</span>{view === id && <ChevronRight size={15} className="nav-chevron" />}
         </a>)}</nav>
-        <div className="sidebar-bottom"><span className="preview-tag">NEW ENGINE / PREVIEW</span><h3>The people behind the points.</h3><p>Rider stories, season battles and race analysis. The complete suite and all languages are still in Classic.</p>
+        <div className="sidebar-bottom"><span className="preview-tag">{t('shell.preview')}</span><h3>{t('shell.people')}</h3><p>{t('shell.description')}</p>
           {!queryError && <a className="classic-link" href={classicContext} target="_blank" rel="noreferrer">Classic (Streamlit)<ArrowUpRight size={16} aria-hidden="true" /></a>}
-          <div className="sidebar-foot"><Gauge size={14} /><span>Read-only access</span></div>
+          <div className="sidebar-foot"><Gauge size={14} /><span>{t('shell.readOnly')}</span></div>
         </div>
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>{view === 'riders' ? 'The paddock' : view === 'circuits' ? 'Circuit history' : categoryLabel}</span><ChevronRight size={13} /><strong>{view === 'riders' ? 'Rider stories' : view === 'circuits' ? params.get('season') ?? 'All available years' : season ?? 'Season'}</strong></div>
+      <header className="topbar"><div className="breadcrumb"><span>{view === 'riders' ? t('shell.paddock') : view === 'circuits' ? t('nav.circuits') : categoryLabel}</span><ChevronRight size={13} /><strong>{view === 'riders' ? t('shell.riderStories') : view === 'circuits' ? params.get('season') ?? t('shell.allYears') : season ?? t('shell.season')}</strong></div>
         <div className="topbar-actions">
-          {!queryError && <a className="streamlit-link" href={classicContext} target="_blank" rel="noreferrer" title="Open Data analysis in this report context">Data analysis<ArrowUpRight size={16} aria-hidden="true" /></a>}
-          {view !== 'riders' && <><label className="season-select category-select"><span>CATEGORY</span><select aria-label="Category" value={category ?? ''} onChange={(event) => update({ category: event.target.value })}>
-            {!category && <option value="" disabled>Unsupported category</option>}
+          {!queryError && <a className="streamlit-link" href={classicContext} target="_blank" rel="noreferrer" title={t('shell.openAnalysis')}>{t('shell.analysis')}<ArrowUpRight size={16} aria-hidden="true" /></a>}
+          <label className="season-select language-select"><span>{t('shell.language').toLocaleUpperCase(language)}</span><select aria-label={t('shell.language')} value={language} onChange={(event) => {
+            if (isLanguage(event.target.value)) changeLanguage(event.target.value)
+          }}>{Object.entries(languages).map(([code, name]) => <option key={code} value={code} lang={code}>{name}</option>)}</select></label>
+          {view !== 'riders' && <><label className="season-select category-select"><span>{t('shell.category').toLocaleUpperCase(language)}</span><select aria-label={t('shell.category')} value={category ?? ''} onChange={(event) => update({ category: event.target.value })}>
+            {!category && <option value="" disabled>{t('shell.unsupportedCategory')}</option>}
             {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
-          {view !== 'circuits' && <label className="season-select"><span>SEASON</span><select aria-label="Season" value={season ?? ''} disabled={!seasons.length} onChange={(event) => update({ season: event.target.value })}>
-          {season && !seasons.includes(season) && <option value={season}>{season} · unavailable</option>}
+          {view !== 'circuits' && <label className="season-select"><span>{t('shell.season').toLocaleUpperCase(language)}</span><select aria-label={t('shell.season')} value={season ?? ''} disabled={!seasons.length} onChange={(event) => update({ season: event.target.value })}>
+          {season && !seasons.includes(season) && <option value={season}>{t('shell.unavailableSeason', { season })}</option>}
           {!seasons.length && <option value="">—</option>}{seasons.map((year) => <option key={year} value={year}>{year}</option>)}
         </select></label>}</>}
-          <button className="icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
-          <button className="icon-button" aria-label="Refresh data" onClick={() => window.location.reload()}><RefreshCw size={17} /></button>
+          <button className="icon-button" aria-label={t(theme === 'dark' ? 'shell.theme.light' : 'shell.theme.dark')} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
+          <button className="icon-button" aria-label={t('shell.refresh')} onClick={() => window.location.reload()}><RefreshCw size={17} /></button>
         </div>
       </header>
-      <PageNotes><main id="main">
-        {returnTo && <a className="text-button report-return" href={returnTo.search} data-return-report>Back to source report <ArrowUpRight size={14} aria-hidden="true" /></a>}
+      <PageNotes><main id="main" lang="en">
+        {returnTo && <a className="text-button report-return" lang={language} href={returnTo.search} data-return-report>{t('shell.return')} <ArrowUpRight size={14} aria-hidden="true" /></a>}
         {['laps', 'sectors'].includes(view) && <SourceNote><p>Classic opens this report context, but its fixed timing-filter methodology differs from Paddock's selectable pit/slow filters. Cross-app results are not asserted to be equivalent.</p></SourceNote>}
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">The requested season value is invalid. Showing {season}.</p>}
         {queryError ? <DataState empty={queryError} /> : view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty="This category key is unsupported. Choose a Grand Prix category above." />
@@ -779,7 +788,7 @@ export default function App() {
             : view === 'championship' ? <ChampionshipPage key={category} season={season} category={category} theme={theme} />
               : <SessionWorkspace key={`${category}:${season}`} season={season} category={category} params={params} update={update} view={view} theme={theme} />}
       </main></PageNotes>
-      <footer><span>MotoGP Race Intelligence <span className="footer-divider">/</span> Engine preview · English</span><span>Official API, timing PDFs & labeled archives <ArrowRight size={13} /></span></footer>
+      <footer><span>MotoGP Race Intelligence <span className="footer-divider">/</span> {t('shell.footer', { language: languages[language] })}</span><span>{t('shell.sources')} <ArrowRight size={13} /></span></footer>
     </div>
-  </div>
+  </div></LanguageProvider>
 }

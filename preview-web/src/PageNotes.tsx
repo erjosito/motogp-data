@@ -8,7 +8,7 @@ export function PageNotes({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null)
   return <NotesTarget.Provider value={target}>
     {children}
-    <section className="page-notes" id="page-notes" aria-labelledby="page-notes-title">
+    <section className="page-notes" id="page-notes" lang="en" aria-labelledby="page-notes-title">
       <h2 id="page-notes-title">Sources, credits &amp; data notes</h2>
       <p>Data: official MotoGP results API, timing PDFs and labeled historical archives.
         Statistics describe the available archive, not certified complete-career totals.
