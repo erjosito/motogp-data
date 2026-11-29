@@ -41,6 +41,7 @@ main { flex: 1; padding: 32px 40px 48px; max-width: 1600px; width: 100%; margin:
 .chart-point-list summary { cursor: pointer; color: var(--cp-link); }
 .chart-point-list ul { max-height: 280px; overflow: auto; padding: 12px 20px; }
 .chart-point-list li { margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.chart-point-list .text-button, .score-comparison .text-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .evidence-actions, .evidence-pagination { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 12px 0 20px; }
 .race-evidence { margin-bottom: 24px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 28px; }
