@@ -1594,6 +1594,112 @@ class DashboardTests(unittest.TestCase):
         inputs = [table.value for table in app.dataframe if "lap_number" in table.value.columns]
         self.assertEqual(len(inputs[-1]), 9)
 
+    def test_sector_minimum_sources_keep_all_delta_comparators_and_incomplete_ideal_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                rows.loc[rows["rider_id"].eq("rider-1") & rows["lap_number"].eq(1), "t1"] = None
+                rows.loc[rows["rider_id"].eq("rider-1") & rows["lap_number"].eq(2), "t1"] = "0:00.000"
+                rows.loc[rows["rider_id"].eq("rider-2") & rows["lap_number"].eq(3), "t1"] = "invalid"
+                rows.loc[rows["rider_id"].eq("rider-2"), "t4"] = None
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        native_plotly = st.plotly_chart
+
+        def inspect_heatmap(figure, **kwargs):
+            if figure.data and figure.data[0].type == "heatmap":
+                trace = figure.data[0]
+                index = list(trace.y).index("Sample Rider 2")
+                self.assertEqual(trace.z[index][0], 23)
+                self.assertEqual(trace.text[index][0], 23)
+            return native_plotly(figure, **kwargs)
+
+        with patch("streamlit.plotly_chart", side_effect=inspect_heatmap):
+            app.radio(key="view_nav_race").set_value("viz_sectors").run()
+            app.selectbox(key="sector_min_source_rider").set_value("Sample Rider 2").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            inputs = next(table.value for table in app.dataframe if "lap_number" in table.value)
+            self.assertEqual(len(inputs), 7)
+            self.assertEqual(set(inputs["rider_id"]), {"rider-1", "rider-2", "rider-3"})
+            self.assertEqual(inputs["selected_rider_input"].sum(), 2)
+            self.assertEqual(inputs["selected_minimum_input"].sum(), 2)
+            baseline = inputs[inputs["global_minimum_input"]]
+            self.assertEqual(baseline["lap_number"].tolist(), [2])
+            self.assertEqual(baseline["rider_id"].tolist(), ["rider-1"])
+            self.assertEqual(baseline["t1_sec"].tolist(), [0])
+        app.selectbox(key="sector_min_source_metric").set_value("Ideal").run()
+        self.assertFalse(app.exception)
+        inputs = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(len(inputs), 3)
+        self.assertEqual(set(inputs["rider_id"]), {"rider-2"})
+        self.assertTrue(inputs["t4"].isna().all())
+        self.assertIn("invalid", inputs["t1"].tolist())
+        self.assertFalse(inputs["T4_minimum_input"].any())
+        self.assertEqual(inputs["Best_minimum_input"].sum(), 1)
+        comparison = app.dataframe[0].value.set_index("rider")
+        self.assertEqual(comparison.loc["Sample Rider 2", "Ideal"], "")
+        self.assertTrue(pd.isna(comparison.loc["Sample Rider 2", "Gap"]))
+        record = ("por-race", "rider-2", 3)
+        app.selectbox(key="sector_min_source_destination").set_value(record).run()
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sector_min_source_rider").value, "Sample Rider 2")
+        self.assertEqual(app.selectbox(key="sector_min_source_metric").value, "Ideal")
+        self.assertEqual(app.selectbox(key="sector_min_source_destination").value, record)
+
+    def test_sector_minimum_tied_records_keep_manual_pages_and_exact_lap_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                original = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(original, lap_number=lap, lap_time="1:40.000",
+                         t1="20.000" if lap in (1, 62) else "23.000",
+                         t3=None if lap == 62 else "16.000")
+                    for lap in range(1, 63)
+                ])
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_sectors").run()
+        app.selectbox(key="sector_min_source_rider").set_value("Sample Rider 1").run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        inputs = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(len(inputs), 50)
+        self.assertEqual(inputs[inputs["selected_minimum_input"]]["lap_number"].tolist(), [1])
+        app.number_input(key="sector_min_source_destination_page").set_value(2).run()
+        inputs = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertEqual(len(inputs), 12)
+        self.assertEqual(inputs[inputs["selected_minimum_input"]]["lap_number"].tolist(), [62])
+        record = ("por-race", "rider-1", 62)
+        app.selectbox(key="sector_min_source_destination").set_value(record).run()
+        detail = [table.value for table in app.dataframe if "lap_number" in table.value][-1]
+        self.assertEqual(detail["t1"].tolist(), ["20.000"])
+        self.assertTrue(detail["t3"].isna().all())
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="sector_min_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="sector_min_source_destination").value, record)
+        app.selectbox(key="sector_min_source_metric").set_value("Ideal").run()
+        self.assertEqual(app.number_input(key="sector_min_source_destination_page").value, 1)
+        self.assertIsNone(app.selectbox(key="sector_min_source_destination").value)
+        inputs = next(table.value for table in app.dataframe if "lap_number" in table.value)
+        self.assertTrue(inputs["Best_minimum_input"].all())
+        self.assertEqual(inputs["T1_minimum_input"].sum(), 1)
+
     def test_degradation_sources_identify_dots_preserve_raw_labels_and_known_order_return(self):
         missing_run = False
 

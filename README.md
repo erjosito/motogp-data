@@ -504,6 +504,15 @@ actions preserve comparison riders, both metrics, source mode/group and page.
 The full-membership option also exposes non-metric Q rows and Q-only seasons,
 with a `metric_input` marker that does not turn their raw Q scores into points.
 
+Sector Heatmap's keyboard evidence selector exposes complete parsed sector
+cohorts across all loaded rider-name groups for each delta baseline. Selected
+and global minimum flags retain every tie, including zero-valued sectors.
+Best/Ideal evidence uses the complete selected-name cleaned cohort with
+separate exact-lap minimum flags; Ideal still requires four sector minima.
+Derived cells and ideal laps are not assigned fabricated raw lap identities.
+Heatmap cell-click selection is not claimed: bounded keyboard lap selection,
+manual pages and source/metric/row circuit return provide the evidence path.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

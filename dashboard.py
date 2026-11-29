@@ -187,6 +187,8 @@ DEPENDENT_WIDGETS = (
     "top_source_group", "top_source_metric", "top_source_destination", "top_source_destination_page",
     "career_source_group", "career_source_mode", "career_source_records",
     "career_source_destination", "career_source_destination_page",
+    "sector_min_source_rider", "sector_min_source_metric",
+    "sector_min_source_destination", "sector_min_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -303,6 +305,8 @@ VIEW_FILTER_KEYS = (
     "_top_source_destination_page_chart", "_top_source_destination_chart",
     "_career_source_scope", "_career_source_chart", "_career_source_destination_page_scope",
     "_career_source_destination_page_chart", "_career_source_destination_chart",
+    "_sector_min_source_destination_page_scope", "_sector_min_source_destination_page_chart",
+    "_sector_min_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -2504,6 +2508,39 @@ elif viz == "⏱ Sector Heatmap":
     cmp["Best"] = cmp["Best"].apply(fmt)
     cmp["Ideal"] = cmp["Ideal"].apply(fmt)
     st.dataframe(cmp.head(22), width="stretch", hide_index=True)
+    if st.session_state.get("sector_min_source_rider") not in sb["rider"].tolist():
+        st.session_state["sector_min_source_rider"] = None
+    source_rider = st.selectbox(
+        t("sector_min_source_rider"), sb["rider"].tolist(), index=None, key="sector_min_source_rider",
+    )
+    if source_rider is not None:
+        source_metric = st.selectbox(
+            t("metric_label"), ["T1", "T2", "T3", "T4", "Best", "Ideal"],
+            key="sector_min_source_metric",
+            format_func=lambda value: t("best_lap") if value == "Best" else
+                t("ideal_vs_actual") if value == "Ideal" else value,
+        )
+        selected = sb[sb["rider"].eq(source_rider)].iloc[0]
+        if source_metric in ("T1", "T2", "T3", "T4"):
+            column = f"{source_metric.lower()}_sec"
+            inputs = clean[clean[column].notna()].copy()
+            inputs["selected_rider_input"] = inputs["rider"].eq(source_rider)
+            inputs["selected_minimum_input"] = (
+                inputs["selected_rider_input"] & inputs[column].eq(selected[source_metric]))
+            inputs["global_minimum_input"] = inputs[column].eq(sb[source_metric].min())
+            caption = t("classic_sector_delta_evidence_method")
+        else:
+            inputs = clean[clean["rider"].eq(source_rider)].copy()
+            inputs["Best_minimum_input"] = inputs["lap_sec"].eq(selected["Best"])
+            if source_metric == "Ideal":
+                for sector in ("T1", "T2", "T3", "T4"):
+                    inputs[f"{sector}_minimum_input"] = inputs[f"{sector.lower()}_sec"].eq(selected[sector])
+            caption = t("classic_sector_ideal_evidence_method")
+        render_lap_sources(
+            inputs, "sector_min_source_destination",
+            scope=(tuple(clean["session_id"].unique()), tuple(sb["rider"]), source_rider, source_metric),
+            caption=caption,
+        )
 
 
 # =====================================================================
