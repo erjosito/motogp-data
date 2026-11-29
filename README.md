@@ -171,7 +171,9 @@ timing contributors under the current rider/pit/slow scope. Sector values and
 theoretical sums expose all tied source laps, while benchmark actions include
 unselected riders explicitly. Changing the report scope closes stale evidence
 without remounting comparison controls; Back/Forward and source return restore
-the local cohort/page. Newly opened records receive keyboard focus.
+the local cohort/page. Newly opened records receive keyboard focus; closing
+timing, race or Q2 records returns focus to the opening control if it is still
+present. History restoration does not move focus to a stale control.
 
 Available rider-season Q2 pole and coverage cells open event/class-grouped Q2
 evidence. Duplicate coherent source classifications remain inspectable but

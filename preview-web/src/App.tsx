@@ -23,7 +23,7 @@ import RaceEvidence from './RaceEvidence'
 import CircuitHistory from './CircuitHistory'
 import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
-import { readEvidence, revealEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
+import { readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
 import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
@@ -41,6 +41,8 @@ type UpdateLocation = (values: Record<string, string | null>) => void
 
 export function RiderProfileContent({ data, params, theme }: { data: RiderProfile; params: URLSearchParams; theme: string }) {
   const { rider, totals } = data
+  const q2Focus = useEvidenceFocus('Contributing Q2 records')
+  const raceFocus = useEvidenceFocus('Contributing classifications')
   const [q2Evidence, setQ2EvidenceValue] = useState<Q2EvidenceScope | undefined>(() => {
     const saved = typeof window !== 'undefined' ? savedQ2Evidence(window.history?.state?.paddock?.q2Evidence) : undefined
     return saved?.riderId === rider.rider_id ? saved.scope : undefined
@@ -48,13 +50,15 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
   const setQ2Evidence = (scope: Q2EvidenceScope | undefined) => {
     writeQ2Evidence(rider.rider_id, scope)
     setQ2EvidenceValue(scope)
-    if (scope) { writeEvidence(rider.rider_id, undefined); setEvidenceValue(undefined); revealEvidence('Contributing Q2 records') }
+    if (scope) { writeEvidence(rider.rider_id, undefined); setEvidenceValue(undefined); q2Focus.reveal() }
+    else q2Focus.restore()
   }
   const [evidence, setEvidenceValue] = useState<EvidenceScope | undefined>(() => readEvidence(rider.rider_id)?.scope)
   const setEvidence = (scope: EvidenceScope | undefined) => {
     writeEvidence(rider.rider_id, scope)
     setEvidenceValue(scope)
-    if (scope) { writeQ2Evidence(rider.rider_id, undefined); setQ2EvidenceValue(undefined); revealEvidence('Contributing classifications') }
+    if (scope) { writeQ2Evidence(rider.rider_id, undefined); setQ2EvidenceValue(undefined); raceFocus.reveal() }
+    else raceFocus.restore()
   }
   const numberArtwork = useResource<NumberArtwork>(`/api/riders/${encodeURIComponent(rider.rider_id)}/number-identity`)
   const racing = data.seasons.filter((row) => row.gp_appearances > 0)
@@ -586,6 +590,7 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
     return matchesTimingScope(saved?.scope) ? saved?.scope : undefined
   }
   const [timingEvidence, setTimingEvidenceValue] = useState<TimingEvidenceScope | undefined>(readTimingScope)
+  const timingFocus = useEvidenceFocus('Contributing timing records')
   useEffect(() => {
     const restore = () => setTimingEvidenceValue(savedTimingEvidence(window.history.state?.paddock?.timingEvidence)?.scope)
     window.addEventListener('popstate', restore)
@@ -597,7 +602,8 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
   }, [])
   const setTimingEvidence = (scope: TimingEvidenceScope | undefined) => {
     writeTimingEvidence(scope); setTimingEvidenceValue(scope)
-    if (scope) revealEvidence('Contributing timing records')
+    if (scope) timingFocus.reveal()
+    else timingFocus.restore()
   }
   const openTiming: OpenTimingEvidence = (metric, expected, riderIds, sector) => setTimingEvidence({
     metric, expected, sessionId: data.session.session_id, category, selection: selected,
