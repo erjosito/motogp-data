@@ -162,6 +162,56 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_exact_session_link_does_not_guess_between_restarted_labels(self):
+        session_id = "00000000-0000-0000-0000-000000000001"
+        other_session = "00000000-0000-0000-0000-000000000003"
+        event_id = "00000000-0000-0000-0000-000000000002"
+        rider_id = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
+
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT s.session_id, s.event_id, s.category, e.season_year" in sql:
+                return pd.DataFrame([dict(session_id=session_id, event_id=event_id,
+                                         category="MotoGP", season_year=2026)])
+            if "SELECT rider_id FROM riders WHERE" in sql or "UNION SELECT l.rider_id" in sql:
+                return pd.DataFrame({"rider_id": [rider_id]})
+            if "SELECT event_id, short_name" in sql:
+                rows = sample_query(sql, conn, params).iloc[:1].copy()
+                rows["event_id"] = event_id
+                return rows
+            if "SELECT session_id, session_type" in sql:
+                rows = sample_query(sql, conn, params)
+                rows["session_id"] = session_id
+                return pd.concat([rows, rows.assign(session_id=other_session)], ignore_index=True)
+            rows = sample_query(sql, conn, params)
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = [rider_id, "other-rider", "third-rider"]
+            if "l.lap_number, l.lap_time" in sql:
+                rows["rider_id"] = rows["rider"].map({
+                    "Sample Rider 1": rider_id, "Sample Rider 2": "other-rider", "Sample Rider 3": "third-rider",
+                })
+            return rows
+
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=30)
+        app.query_params.update(view="results", session=session_id, event=event_id, season="2026",
+                                category="premier", highlight=rider_id)
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_classification")
+        self.assertEqual(app.selectbox(key="sb_gp").value, event_id)
+        self.assertEqual(app.selectbox(key="sb_sess").value, f"Race · {session_id}")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), [rider_id])
+        classification_calls = [call for call in self.read_sql.call_args_list if "SELECT c.position" in call.args[0]]
+        self.assertTrue(all(call.kwargs["params"][1] == session_id for call in classification_calls))
+        app.query_params.update(view="laps", riders="", highlight=rider_id)
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertIn(get_translator("en")("no_lap_data"), [info.value for info in app.info])
+        app.query_params.update(event="00000000-0000-0000-0000-000000000099")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+
     def test_report_navigation_restores_scope_and_supports_same_report_entities(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         names = {"navigate_report", "return_to_report", "activate_view_scope"}

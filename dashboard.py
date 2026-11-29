@@ -22,6 +22,7 @@ from category_scope import (
     recorded_q2_poles,
 )
 from circuit_catalog import circuit_details, circuit_key, projected_outline
+from classic_navigation import parse_link, resolve_link
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -214,6 +215,8 @@ VIEW_FILTER_KEYS = (
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination",
+    "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
+    "_linked_session_scope",
 )
 RACE_VIEWS = (
     "viz_classification", "viz_rhythm", "viz_laptimes", "viz_position",
@@ -427,6 +430,32 @@ NAV_GROUPS = {
     "nav_history": ["viz_circuits", "viz_crossyear"],
 }
 
+if st.query_params:
+    query_values = {key: st.query_params.get_all(key) for key in st.query_params}
+    signature = tuple(sorted((key, tuple(values)) for key, values in query_values.items()))
+    if st.session_state.get("_navigation_query") != signature:
+        try:
+            if any(len(values) != 1 for values in query_values.values()):
+                raise ValueError("Navigation parameters must not be repeated")
+            link = parse_link({key: values[0] for key, values in query_values.items()})
+            group, target, filters = resolve_link(link, lambda sql, params: q(sql, params).to_dict("records"))
+            saved = dict(st.session_state.get("_view_filters", {}))
+            saved[target] = filters
+            st.session_state["_view_filters"] = saved
+            st.session_state["selected_nav_group"] = group
+            st.session_state[f"selected_view_{group}"] = target
+            st.session_state["_filter_view"] = None
+            st.session_state["_report_pending_controls"] = {
+                key: value for key, value in filters.items() if key in DEPENDENT_WIDGETS
+            }
+            st.session_state["_navigation_query"] = signature
+            st.session_state["_navigation_native_theme"] = "clawpilotTheme" in link
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+if st.session_state.get("_navigation_native_theme"):
+    st.caption(t("navigation_native_theme"))
+
 
 def remember_selection(widget_key, state_key):
     st.session_state[state_key] = st.session_state[widget_key]
@@ -562,6 +591,8 @@ if st.session_state.get("_event_scope") != event_scope:
     st.session_state["sel_event_id"] = None
     st.session_state["sel_session_label"] = None
     st.session_state["_event_scope"] = event_scope
+if "_requested_event_id" in st.session_state:
+    st.session_state["sel_event_id"] = st.session_state.pop("_requested_event_id")
 
 if all_years:
     events_df = premier_q(
@@ -651,6 +682,18 @@ if needs_session:
             [event.event_id])
         if sessions_df.empty:
             st.warning(t("no_sessions")); st.stop()
+        duplicates = sessions_df["session_label"].duplicated(keep=False)
+        sessions_df.loc[duplicates, "session_label"] = (
+            sessions_df.loc[duplicates, "session_label"] + " · "
+            + sessions_df.loc[duplicates, "session_id"].astype(str)
+        )
+        requested_session = st.session_state.pop("_requested_session_id", None)
+        if requested_session:
+            match = sessions_df[sessions_df["session_id"].astype(str).eq(requested_session)]
+            if len(match) != 1:
+                st.error(t("navigation_error", reason="Requested session is no longer available"))
+                st.stop()
+            st.session_state["sel_session_label"] = match.iloc[0]["session_label"]
 
         if supports_all:
             sess_options = ["All"] + sessions_df["session_label"].tolist()
@@ -713,7 +756,7 @@ reset_analysis_selection(st.session_state, (
 ))
 st.session_state.update(st.session_state.pop("_report_pending_controls", {}))
 
-_LAPS_COLS = ("r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, l.session_id, "
+_LAPS_COLS = ("r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, l.session_id, l.rider_id, "
               "l.lap_number, l.lap_time, l.t1, l.t2, l.t3, l.t4, "
               "l.speed_kmh, l.is_pit, l.run_number, l.front_tyre, l.rear_tyre")
 
@@ -770,7 +813,7 @@ def load_laps_multi(event_id=None, year=None, family="premier"):
 
 @st.cache_data(ttl=300)
 def load_class(sid, yr, family="premier"):
-    return premier_q("SELECT c.position, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, "
+    return premier_q("SELECT c.position, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, c.rider_id, "
              "t.team_name, COALESCE(c.constructor_name, t.constructor) AS constructor, "
              "c.total_laps, c.time_text, c.gap_first, "
              "c.best_lap_time, c.top_speed, c.points, c.status, c.source_kind "
@@ -1166,6 +1209,25 @@ else:
     laps_df = clean = class_df = pd.DataFrame()
 
 has_context = "gp" in laps_df.columns if not laps_df.empty else False
+linked_session = st.session_state.get("_linked_session_scope")
+if linked_session and (sel_session is None or str(sel_session.session_id) != linked_session):
+    for key in ("_linked_session_scope", "_requested_rider_ids", "_requested_highlight"):
+        st.session_state.pop(key, None)
+if "_requested_rider_ids" in st.session_state and not laps_df.empty:
+    requested = st.session_state["_requested_rider_ids"]
+    laps_df = laps_df[laps_df["rider_id"].astype(str).isin(requested)]
+    clean = clean[clean["rider_id"].astype(str).isin(requested)]
+    if laps_df.groupby("rider")["rider_id"].nunique().gt(1).any():
+        st.error(t("navigation_error", reason="Selected riders share a name; this timing report cannot distinguish them"))
+        st.stop()
+highlight = st.session_state.get("_requested_highlight")
+if highlight and not class_df.empty:
+    focused = class_df[class_df["rider_id"].astype(str).eq(highlight)]
+    if focused.empty:
+        st.error(t("navigation_error", reason="Highlighted rider has no classification in this session"))
+        st.stop()
+    with st.expander(t("selected_record"), expanded=True):
+        st.dataframe(focused, hide_index=True, width="stretch")
 
 if comparison_categories and len(comparison_categories) > 1:
     comparisons = []
@@ -3069,6 +3131,9 @@ elif viz == "👤 Pilot Profile":
         st.session_state["pp_yr"] = "All"
         st.session_state["_profile_rider"] = pilot_id
     st.session_state["profile_categories"] = st.session_state.get("profile_categories", category_options)
+    st.session_state["profile_categories"] = [
+        category for category in st.session_state["profile_categories"] if category in category_options
+    ]
     profile_categories = st.sidebar.multiselect(t("categories"), category_options, key="profile_categories")
     if not profile_categories:
         st.info(t("select_category")); st.stop()
