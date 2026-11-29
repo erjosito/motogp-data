@@ -636,6 +636,7 @@ and exact UUID `rider`, `event`, `session`, `highlight` and comma-separated
 `riders` parameters. Race reports require an exact session; repeated parameters,
 source-context conflicts and unavailable profile/season scopes are rejected.
 Restarted sessions with identical labels are disambiguated by their IDs.
+Missing session labels use the exact session UUID, never an inferred race label.
 An empty `riders=` explicitly selects no timing records. Classic retains its
 fixed pit/slow-lap exclusion methodology and rejects links requesting those
 exclusions be disabled. A supplied Paddock theme is explicitly not applied to

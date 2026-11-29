@@ -276,6 +276,7 @@ class DashboardTests(unittest.TestCase):
         other_session = "00000000-0000-0000-0000-000000000003"
         event_id = "00000000-0000-0000-0000-000000000002"
         rider_id = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
+        missing_names = False
 
         def linked_query(sql, conn=None, params=None):
             if "SELECT s.session_id, s.event_id, s.category, e.season_year" in sql:
@@ -290,7 +291,10 @@ class DashboardTests(unittest.TestCase):
             if "SELECT session_id, session_type" in sql:
                 rows = sample_query(sql, conn, params)
                 rows["session_id"] = session_id
-                return pd.concat([rows, rows.assign(session_id=other_session)], ignore_index=True)
+                result = pd.concat([rows, rows.assign(session_id=other_session)], ignore_index=True)
+                if missing_names:
+                    result["session_label"] = [None, " "]
+                return result
             rows = sample_query(sql, conn, params)
             if "SELECT c.position" in sql:
                 rows["rider_id"] = [rider_id, "other-rider", "third-rider"]
@@ -312,6 +316,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), [rider_id])
         classification_calls = [call for call in self.read_sql.call_args_list if "SELECT c.position" in call.args[0]]
         self.assertTrue(all(call.kwargs["params"][1] == session_id for call in classification_calls))
+        missing_names = True
+        app.query_params.update(lang="en")
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_sess").value, session_id)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), [rider_id])
         app.query_params.update(view="laps", riders="", highlight=rider_id)
         app.run()
         self.assertFalse(app.exception)

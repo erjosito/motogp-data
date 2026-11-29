@@ -219,7 +219,7 @@ VIEW_FILTER_KEYS = (
     "_category_scope", "_event_scope", "_session_scope", "_analysis_scope",
     "scope_categories", "selected_scope_categories", "profile_rider", "profile_categories",
     "profile_rival", "_profile_rider", "circuit_selection",
-    "_circuit_year", "_circuit_class",
+    "_circuit_year", "_circuit_class", "_requested_circuit_key",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination",
@@ -696,6 +696,8 @@ if needs_session:
             [event.event_id])
         if sessions_df.empty:
             st.warning(t("no_sessions")); st.stop()
+        missing_labels = sessions_df["session_label"].isna() | sessions_df["session_label"].astype(str).str.strip().eq("")
+        sessions_df.loc[missing_labels, "session_label"] = sessions_df.loc[missing_labels, "session_id"].astype(str)
         duplicates = sessions_df["session_label"].duplicated(keep=False)
         sessions_df.loc[duplicates, "session_label"] = (
             sessions_df.loc[duplicates, "session_label"] + " · "
@@ -2684,6 +2686,10 @@ elif viz == "🏟 Circuits":
                       for _, r in circuits.iterrows()}
     circuit_list = list(circuit_labels.keys())
 
+    requested_circuit = st.session_state.pop("_requested_circuit_key", None)
+    if requested_circuit is not None and requested_circuit not in circuit_list:
+        st.error(t("navigation_error", reason="Requested physical circuit is unavailable in this source scope"))
+        st.stop()
     if st.session_state.get("circuit_selection") not in circuit_list:
         st.session_state["circuit_selection"] = circuit_list[0]
     sel_circuit = st.sidebar.selectbox(t("circuit_label"), circuit_list, key="circuit_selection",
