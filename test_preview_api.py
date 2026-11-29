@@ -608,6 +608,87 @@ class CategoryApiTests(unittest.TestCase):
         sql = sql.replace("cs.source_json AS source_json", "'{}' AS source_json")
         return [dict(row) for row in self.db.execute(sql, params)]
 
+    def test_championship_sources_include_entire_prefix_with_raw_null_zero_negative_and_declared_parts(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second',7)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('session-1','second',2,0)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('last',2026,'LAST','2026-11-29')")
+        for sid, kind, part in (("sprint", "SPR", 1), ("z-race", "RAC", 1), ("a-restart", "RAC", 2)):
+            self.db.execute("INSERT INTO sessions VALUES (?, 'last','Moto2',?, ?,NULL,?,'FINISHED',NULL,NULL,NULL)",
+                            (sid, kind, kind, part))
+            for rid, pts in (("rider", -2 if kind == "SPR" else 0), ("second", None if sid == "z-race" else 3)):
+                self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES (?,?,1,?)",
+                                (sid, rid, pts))
+        for prefix in ("", "/paddock"):
+            url = f"{prefix}/api/championship/source-evidence?season=2026&category=intermediate&metric=cumulative&riders=rider,second&through=a-restart"
+            response = self.client.get(url + "&limit=3")
+            self.assertEqual(response.status_code, 200, response.text)
+            first = response.json()
+            rest = self.client.get(url + "&limit=100&offset=3").json()
+            records = first["records"] + rest["records"]
+            self.assertEqual(first["total"], 8)
+            self.assertEqual([row["session_id"] for row in records],
+                             ["session-1", "session-1", "sprint", "sprint", "z-race", "z-race", "a-restart", "a-restart"])
+            self.assertEqual(len({row["id"] for row in records}), 8)
+            self.assertIn(-2, [row["points"] for row in records])
+            self.assertIn(0, [row["points"] for row in records])
+            missing = next(row for row in records if row["missing_score"])
+            self.assertIsNone(missing["points"])
+            self.assertFalse(missing["contributes"])
+            self.assertTrue(all(row["class"] == "Moto2" for row in records))
+            self.assertTrue(all(not row["derived"] for row in records))
+            self.assertEqual(self.client.get(url.replace("a-restart", "session-0")).status_code, 404)
+            self.assertEqual(self.client.get(url.replace("rider,second", "unknown")).status_code, 404)
+            self.assertEqual(self.client.get(url.replace("rider,second", "")).json()["records"], [])
+
+    def test_cumulative_sources_mark_absent_classifications_including_empty_finished_races(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second',7)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('last',2026,'LAST','2026-11-30')")
+        self.db.execute("INSERT INTO sessions VALUES ('empty','last','Moto2','RAC','Race',NULL,1,'FINISHED',NULL,NULL,NULL)")
+        for prefix in ("", "/paddock"):
+            base = f"{prefix}/api/championship/source-evidence?season=2026&category=intermediate&metric=cumulative&riders=rider,second"
+            early = self.client.get(base + "&through=session-1").json()
+            self.assertEqual(early["total"], 2)
+            missing = next(row for row in early["records"] if row["rider_id"] == "second")
+            self.assertEqual(missing["kind"], "missing-classification")
+            self.assertIsNone(missing["points"])
+            self.assertIsNone(missing["source_kind"])
+            self.assertFalse(missing["contributes"])
+            final = self.client.get(base + "&through=empty").json()
+            self.assertEqual(final["total"], 4)
+            self.assertEqual(len({row["id"] for row in final["records"]}), 4)
+            self.assertTrue(all(row["kind"] == "missing-classification" and row["missing_score"]
+                                for row in final["records"][-2:]))
+            self.assertEqual(final["records"][0]["points"], 11)
+
+    def test_source_win_predicate_and_snapshot_scores_do_not_substitute_race_totals(self):
+        self.db.execute("INSERT INTO sessions VALUES ('zero','gp','Moto2','RAC','Zero',NULL,10,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('zero','rider',1,0)")
+        self.db.execute("INSERT INTO sessions VALUES ('sprint','gp','Moto2','SPR','Sprint',NULL,11,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('sprint','rider',1,12)")
+        for prefix in ("", "/paddock"):
+            base = f"{prefix}/api/championship/source-evidence?season=2026&category=intermediate&riders=rider"
+            wins = self.client.get(base + "&metric=gp_wins").json()
+            self.assertEqual([(r["session_id"], r["points"]) for r in wins["records"]], [("session-1", 11)])
+            standing = self.client.get(base + "&metric=standings").json()["records"][0]
+            self.assertEqual(standing["points"], 123)
+            self.assertEqual(standing["raw_points"], 123)
+            self.assertEqual(standing["source_url"], "https://example.com/standings")
+            combined = self.client.get(base + "&metric=standings_and_wins").json()
+            self.assertEqual([r["kind"] for r in combined["records"]], ["standing", "gp-win"])
+            self.assertEqual(self.client.get(base + "&metric=standings&through=zero").status_code, 422)
+
+    def test_coverage_sources_retain_empty_finished_sessions_and_count_all_session_types(self):
+        self.db.execute("INSERT INTO sessions VALUES ('empty','gp','Moto2','FP','Practice',NULL,7,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO sessions VALUES ('future','gp','Moto2','RAC','Race',NULL,8,'NOTSTARTED',NULL,NULL,NULL)")
+        for prefix in ("", "/paddock"):
+            base = f"{prefix}/api/championship/source-evidence?season=2026&category=intermediate"
+            self.assertEqual([r["session_id"] for r in self.client.get(base + "&metric=coverage_without").json()["records"]], ["empty"])
+            self.assertEqual(self.client.get(base + "&metric=coverage_with").json()["total"], 1)
+            self.assertEqual(self.client.get(base + "&metric=coverage_classifications").json()["total"], 1)
+            laps = self.client.get(base + "&metric=coverage_laps").json()
+            self.assertEqual(laps["total"], 1)
+            self.assertEqual(laps["records"][0]["lap_time"], "1:02.345")
+
     def test_declared_race_parts_order_gp_provenance_despite_missing_dates_and_reversed_ids(self):
         self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
         self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")

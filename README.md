@@ -66,6 +66,36 @@ Every GP is a desktop axis tick; narrow charts reduce visible ticks while
 retaining all GP points, exact-session actions and the cumulative-points table. Rider colors,
 line styles and legend toggles remain consistent with other Paddock charts.
 
+Every championship chart marker has a deliberate source action. Raw session
+markers open their exact classification; standings, shares, recovery and
+cumulative markers first disclose their actual input cohort. GP progression
+sources include every preceding finished RAC/SPR part through the selected GP,
+not just that GP's endpoint. Missing classifications are explicitly marked and
+never receive fabricated exact-row links. NULL, zero and negative scores retain
+their original meaning; legacy curves separately disclose their existing
+NULL-as-zero calculation. Standings sources preserve supplied ranks, raw points,
+corrections and official source URLs independently of race inputs.
+
+`GET /api/championship/source-evidence` accepts `season`, family or actual-class
+`category`, optional comma-separated `riders` (explicit empty selects none),
+and `metric`: `standings`, `standings_and_wins`, `race_points`, `legacy_curve`,
+`cumulative`, `gp_wins`, `gp_other_podiums`, `coverage_classifications`,
+`coverage_laps`, `coverage_with`, or `coverage_without`. Curve metrics optionally
+accept an exact `through` session ID. `limit` is 1-100 (default 50), with `offset`;
+the response provides total count and stable physical record identities. GP
+win/podium cohorts retain the original RAC/positive-session-score predicate;
+coverage retains the original finished-session inventory, including empty sessions.
+Pagination bounds responses; source retrieval currently scans the matching inventory.
+
+Results' classification-count and fastest-lap tiles disclose their actual inputs.
+The count includes the full classification before table search. Fastest uses
+every parsed non-pit lap time and classification best time, marking every tied
+minimum without applying other reports' selectable timing filters. Its drawer
+reuses the exact session analysis API rather than a different timing metric.
+Source drawers page 50 records at a time and retain page, report scope and scroll
+on exact-session return or language changes. These actions do not change report
+metrics, reviewed finality, or the existing exact circuit-history contract.
+
 Career season bars, comeback/session points and recorded laps expose compact
 scoped actions before navigation. Expand **Explore chart points** for keyboard
 equivalents; legends still control visibility. Exact session actions use stored

@@ -5,6 +5,8 @@ import { selectedLanguage } from './i18n'
 import type { Language } from './i18n'
 import { savedCircuitHistory, savedEvidence, savedQ2Evidence, savedTimingEvidence } from './drillDown'
 import type { SavedCircuitHistory, SavedEvidence, SavedQ2Evidence, SavedTimingEvidence } from './drillDown'
+import { savedSourceEvidence } from './sourceRecords'
+import type { SavedSourceEvidence } from './sourceRecords'
 
 export interface ReportLocation {
   search: string
@@ -14,6 +16,7 @@ export interface ReportLocation {
   circuitHistory?: SavedCircuitHistory
   timingEvidence?: SavedTimingEvidence
   q2Evidence?: SavedQ2Evidence
+  sourceEvidence?: SavedSourceEvidence
   returnTo?: ReportLocation
 }
 
@@ -31,6 +34,7 @@ interface ReportHistory {
   circuitHistory?: SavedCircuitHistory
   timingEvidence?: SavedTimingEvidence
   q2Evidence?: SavedQ2Evidence
+  sourceEvidence?: SavedSourceEvidence
 }
 
 function reportLocation(value: unknown, depth = 0): ReportLocation | undefined {
@@ -41,6 +45,7 @@ function reportLocation(value: unknown, depth = 0): ReportLocation | undefined {
   if ('circuitHistory' in value) result.circuitHistory = savedCircuitHistory(value.circuitHistory)
   if ('timingEvidence' in value) result.timingEvidence = savedTimingEvidence(value.timingEvidence)
   if ('q2Evidence' in value) result.q2Evidence = savedQ2Evidence(value.q2Evidence)
+  if ('sourceEvidence' in value) result.sourceEvidence = savedSourceEvidence(value.sourceEvidence)
   if ('disclosures' in value && Array.isArray(value.disclosures) && value.disclosures.every((item) => typeof item === 'boolean')) {
     result.disclosures = value.disclosures
   }
@@ -56,6 +61,7 @@ function historyReport(): ReportHistory {
   if ('circuitHistory' in state) result.circuitHistory = savedCircuitHistory(state.circuitHistory)
   if ('timingEvidence' in state) result.timingEvidence = savedTimingEvidence(state.timingEvidence)
   if ('q2Evidence' in state) result.q2Evidence = savedQ2Evidence(state.q2Evidence)
+  if ('sourceEvidence' in state) result.sourceEvidence = savedSourceEvidence(state.sourceEvidence)
   if ('disclosures' in state && Array.isArray(state.disclosures) && state.disclosures.every((value) => typeof value === 'boolean')) {
     result.disclosures = state.disclosures
   }
@@ -76,13 +82,15 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
   const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation, presentationOnly = false) => {
     const previous = historyReport()
     const source: ReportLocation = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(),
-      riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, timingEvidence: previous.timingEvidence, q2Evidence: previous.q2Evidence, returnTo: previous.returnTo }
+      riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, timingEvidence: previous.timingEvidence, q2Evidence: previous.q2Evidence,
+      sourceEvidence: previous.sourceEvidence, returnTo: previous.returnTo }
     // A language change is a history entry, not a new analysis scope.
     if (presentationOnly) restore = reportLanguage(source, selectedLanguage(params))
     window.history.replaceState({ ...window.history.state, paddock: { ...previous, scroll: source.scroll, disclosures: source.disclosures } }, '')
     const nextReturn = restore != null ? restore.returnTo : drillDown ? source : previous.returnTo
     window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures,
-      riderEvidence: restore?.riderEvidence, circuitHistory: restore?.circuitHistory, timingEvidence: restore?.timingEvidence, q2Evidence: restore?.q2Evidence, returnTo: nextReturn } }, '',
+      riderEvidence: restore?.riderEvidence, circuitHistory: restore?.circuitHistory, timingEvidence: restore?.timingEvidence,
+      q2Evidence: restore?.q2Evidence, sourceEvidence: restore?.sourceEvidence, returnTo: nextReturn } }, '',
       `${window.location.pathname}?${params}`)
     window.dispatchEvent(new Event('paddock-report-navigation'))
     setReturnTo(nextReturn)
