@@ -2,11 +2,66 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
-import { savedQ2Evidence, savedTimingEvidence, timingEvidencePath } from './drillDown'
+import { createEvidenceFocus, savedQ2Evidence, savedTimingEvidence, timingEvidencePath } from './drillDown'
 import type { TimingEvidenceScope } from './drillDown'
 import * as api from './api'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each(['Contributing timing records', 'Contributing classifications', 'Contributing Q2 records'])(
+  'returns focus to the opening control after closing %s', (label) => {
+    class Element {
+      isConnected = true
+      focus = vi.fn()
+      scrollIntoView = vi.fn()
+    }
+    const opener = new Element()
+    const panel = new Element()
+    const document = { activeElement: opener, body: new Element(), querySelector: vi.fn(() => panel) }
+    let nextFrame = 0
+    const frames = new Map<number, FrameRequestCallback>()
+    vi.stubGlobal('HTMLElement', Element)
+    vi.stubGlobal('document', document)
+    vi.stubGlobal('window', {
+      requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame },
+      cancelAnimationFrame: (id: number) => frames.delete(id),
+    })
+    const flush = () => { const pending = [...frames.values()]; frames.clear(); pending.forEach((run) => run(0)) }
+    const focus = createEvidenceFocus(label)
+    focus.reveal()
+    document.activeElement = panel
+    flush()
+    expect(document.querySelector).toHaveBeenCalledWith(`section[aria-label="${label}"]`)
+    expect(panel.focus).toHaveBeenCalledWith({ preventScroll: true })
+    focus.restore()
+    expect(opener.focus).not.toHaveBeenCalled()
+    flush()
+    expect(opener.focus).toHaveBeenCalledOnce()
+
+    opener.focus.mockClear()
+    document.activeElement = opener
+    focus.reveal()
+    focus.restore()
+    flush()
+    expect(panel.focus).toHaveBeenCalledOnce()
+    expect(opener.focus).toHaveBeenCalledOnce()
+
+    opener.focus.mockClear()
+    focus.reveal()
+    flush()
+    opener.isConnected = false
+    focus.restore()
+    flush()
+    expect(opener.focus).not.toHaveBeenCalled()
+
+    opener.isConnected = true
+    focus.reveal()
+    focus.restore()
+    focus.dispose()
+    flush()
+    expect(opener.focus).not.toHaveBeenCalled()
+  },
+)
 
 const scope: TimingEvidenceScope = { metric: 'paddock_timed_laps', sessionId: 'exact-session', category: 'premier',
   selection: ['one'], riders: ['one'], excludePit: false, excludeSlow: true, expected: 4 }

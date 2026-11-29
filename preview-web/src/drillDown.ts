@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { profilePath, reportQueryError, selectedCategory } from './selection'
 import type { Category } from './selection'
 import type { Round } from './types'
@@ -112,12 +113,42 @@ export function timingEvidencePath(scope: TimingEvidenceScope, offset: number) {
   return `/api/sessions/${encodeURIComponent(scope.sessionId)}/timing-evidence?${query}`
 }
 
-export function revealEvidence(label: string) {
-  window.requestAnimationFrame(() => {
-    const panel = document.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
-    panel?.scrollIntoView({ block: 'start' })
-    panel?.focus({ preventScroll: true })
-  })
+export function createEvidenceFocus(label: string) {
+  let opener: HTMLElement | null = null
+  let frame: number | undefined
+  const cancel = () => {
+    if (frame != null) window.cancelAnimationFrame(frame)
+    frame = undefined
+  }
+  return {
+    reveal() {
+      cancel()
+      opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement : null
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined
+        const panel = document.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
+        panel?.scrollIntoView({ block: 'start' })
+        panel?.focus({ preventScroll: true })
+      })
+    },
+    restore() {
+      cancel()
+      const target = opener
+      opener = null
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined
+        if (target?.isConnected) target.focus()
+      })
+    },
+    dispose() { cancel(); opener = null },
+  }
+}
+
+export function useEvidenceFocus(label: string) {
+  const [focus] = useState(() => createEvidenceFocus(label))
+  useEffect(() => () => focus.dispose(), [focus])
+  return focus
 }
 
 export interface SavedEvidence {
