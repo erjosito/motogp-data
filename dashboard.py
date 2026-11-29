@@ -225,6 +225,7 @@ VIEW_FILTER_KEYS = (
     "profile_rival", "_profile_rider", "circuit_selection",
     "_circuit_year", "_circuit_class",
     "_requested_circuit_key",
+    "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination", "_championship_class",
@@ -354,6 +355,15 @@ def selected_race_record(points, records):
     if len(matches) != 1:
         raise ValueError("Chart selection does not identify one scoped source record")
     return matches.iloc[0]
+
+
+def selected_chart_group(points, groups):
+    if len(points) != 1:
+        return None
+    values = points[0].get("customdata", [])
+    if not values or values[0] not in groups:
+        raise ValueError("Chart selection does not identify one scoped source group")
+    return values[0]
 
 
 def render_session_actions(records, key, chart_record=None):
@@ -2836,7 +2846,9 @@ elif viz == "🏟 Circuits":
         SELECT e.circuit_name, e.short_name, e.circuit_place, e.country_name,
             e.season_year, s.category, r.full_name AS rider, COALESCE(c.constructor_name, t.constructor) AS constructor,
             COALESCE(ta.canonical_name, t.team_name) AS team_name,
-            c.position, c.points, c.best_lap_time, c.top_speed
+            c.position, c.points, c.best_lap_time, c.top_speed,
+            e.event_id, s.session_id, c.rider_id, s.session_label, s.session_type,
+            s.status AS session_status, c.source_kind
         FROM classifications c
         JOIN sessions s ON c.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
@@ -2878,6 +2890,8 @@ elif viz == "🏟 Circuits":
 
     if cd.empty:
         st.info(t("no_race_data")); st.stop()
+    cd["category"] = cd["category"].map(canonical_category)
+    cd["circuit_key"] = sel_circuit
 
     # --- Key stats ---
     n_races = cd[cd["position"] == 1].shape[0]
@@ -2893,6 +2907,7 @@ elif viz == "🏟 Circuits":
 
     # --- Top winners ---
     col_l, col_r = st.columns(2)
+    selected_winner_group = None
 
     with col_l:
         st.subheader(t("top_winners_riders"))
@@ -2900,11 +2915,20 @@ elif viz == "🏟 Circuits":
         wins.columns = ["Rider", "Wins"]
         if not wins.empty:
             fig = px.bar(wins.head(10), x="Rider", y="Wins", text="Wins",
-                         color="Wins", color_continuous_scale="YlOrRd")
+                         color="Wins", color_continuous_scale="YlOrRd", custom_data=["Rider"])
             fig.update_layout(height=380, coloraxis_showscale=False, xaxis_tickangle=-45,
                               yaxis=dict(range=[0, wins["Wins"].max() * 1.3]))
             fig.update_traces(textposition="outside")
-            st.plotly_chart(fig, width="stretch")
+            chart_key = (f"circuit_wins_{sel_circuit}_{selected_category}_"
+                         f"{st.session_state.get('_circuit_year')}_{st.session_state.get('_circuit_class')}")
+            selection = st.plotly_chart(fig, width="stretch", key=chart_key,
+                                        on_select="rerun", selection_mode="points")
+            try:
+                selected_winner_group = selected_chart_group(selection["selection"]["points"],
+                                                             wins.head(10)["Rider"].tolist())
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
 
     with col_r:
         st.subheader(t("top_winners_constructors"))
@@ -2927,6 +2951,39 @@ elif viz == "🏟 Circuits":
     winners_display = winners[["Year", "category", "rider", "team_name", "constructor"]].copy()
     winners_display.columns = ["Year", t("category"), "Winner", "Team", "Constructor"]
     st.dataframe(winners_display, width="stretch", hide_index=True)
+
+    with st.expander(t("contributing_records")):
+        source_scope = (sel_circuit, selected_category, st.session_state.get("_circuit_year"),
+                        st.session_state.get("_circuit_class"), selected_winner_group)
+        if (selected_winner_group is not None
+                and st.session_state.get("_circuit_winner_selection") != source_scope):
+            st.session_state["circuit_evidence_metric"] = "classic_gp_wins"
+            st.session_state["circuit_evidence_rider"] = selected_winner_group
+            st.session_state["_circuit_winner_selection"] = source_scope
+        labels = {"classic_gp_wins": t("race_wins_label"), "classic_gp_podiums": t("podiums")}
+        metric = st.selectbox(t("metric"), list(labels), key="circuit_evidence_metric", format_func=labels.get)
+        evidence = profile_contributors(cd, metric)
+        names = sorted(evidence["rider"].dropna().unique())
+        if st.session_state.get("circuit_evidence_rider") not in names:
+            st.session_state["circuit_evidence_rider"] = None
+        group = st.selectbox(t("source_display_group"), names, index=None, key="circuit_evidence_rider")
+        if group is not None:
+            evidence = evidence[evidence["rider"].eq(group)]
+            st.caption(t("source_group_identity_count", count=evidence["rider_id"].nunique()))
+        st.caption(t("contributing_record_count", count=len(evidence)))
+        st.caption(t("circuit_evidence_method"))
+        columns = [
+            "season_year", "category", "rider", "session_label", "position", "points", "event_id",
+            "session_id", "rider_id", "circuit_key", "session_status", "source_kind",
+        ]
+        st.dataframe(evidence[columns], hide_index=True, width="stretch", column_config={
+            "season_year": t("year"), "category": t("category"), "rider": t("rider"),
+            "position": t("position"), "points": t("points"), "source_kind": t("classification_source"),
+            "event_id": t("source_event_id"), "session_id": t("source_session_id"),
+            "rider_id": t("source_rider_id"), "circuit_key": t("source_circuit_key"),
+        })
+        if not evidence.empty:
+            render_session_actions(evidence, "circuit_evidence_destination")
 
     st.divider()
 

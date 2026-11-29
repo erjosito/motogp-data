@@ -43,7 +43,9 @@ def sample_query(sql, conn=None, params=None):
                  country_name="Spain", season_year=year, rider=f"Sample Rider {position}",
                  category="MotoGP",
                  constructor="Sample Bike", team_name="Sample Team",
-                 position=position, points=26 - position, best_lap_time=None, top_speed=None)
+                 position=position, points=26 - position, best_lap_time=None, top_speed=None,
+                 event_id=params[0], session_id=f"{year}-race", rider_id=f"sample-rider-{position}",
+                 session_label="Race", session_type="RAC", session_status="FINISHED", source_kind="official-api")
             for year in [2025, 2026] for position in [1, 2, 3]
         ])
     if "MIN(l.lap_time) AS best_lap" in sql:
@@ -163,6 +165,74 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
+        def grouped_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[0, "event_id"] = "jerez"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = "2026-race"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["identity-modern", "other", "third"]
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                historic = rows["position"].eq(1) & rows["season_year"].eq(2025)
+                modern = rows["position"].eq(1) & rows["season_year"].eq(2026)
+                rows.loc[historic, ["rider_id", "points", "session_status", "source_kind"]] = [
+                    "identity-historic", None, "CANCELLED", "external",
+                ]
+                rows.loc[modern, "rider_id"] = "identity-modern"
+            return rows
+        self.read_sql.side_effect = grouped_query
+        native_plotly = st.plotly_chart
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("circuit_wins_"):
+                return {"selection": {"points": [{"customdata": ["Sample Rider 1"]}]}}
+            return result
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="circuit_evidence_rider").value, "Sample Rider 1")
+        self.assertEqual(next(metric.value for metric in app.metric
+                              if metric.label == get_translator("en")("races_in_db")), "2")
+        app.selectbox(key="circuit_evidence_rider").set_value("Sample Rider 1").run()
+        evidence = next(table.value for table in app.dataframe
+                        if set(["rider_id", "source_kind", "session_status"]).issubset(table.value.columns))
+        self.assertEqual(evidence["rider_id"].tolist(), ["identity-historic", "identity-modern"])
+        self.assertTrue(pd.isna(evidence["points"].iloc[0]))
+        self.assertEqual(evidence["source_kind"].tolist(), ["external", "official-api"])
+        self.assertTrue(any("contains 2 recorded rider identities" in caption.value for caption in app.caption))
+        app.selectbox(key="circuit_evidence_destination").set_value(("2025-race", "identity-historic")).run()
+        self.assertTrue(app.button(key="circuit_evidence_destination_open").disabled)
+        app.selectbox(key="circuit_evidence_destination").set_value(("2026-race", "identity-modern")).run()
+        app.button(key="circuit_evidence_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "jerez")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-modern"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="circuit_evidence_rider").value, "Sample Rider 1")
+        app.selectbox(key="circuit_evidence_metric").set_value("classic_gp_podiums").run()
+        app.selectbox(key="circuit_evidence_rider").set_value(None).run()
+        evidence = next(table.value for table in app.dataframe
+                        if set(["rider_id", "source_kind", "session_status"]).issubset(table.value.columns))
+        self.assertEqual(len(evidence), 6)
+
+    def test_circuit_chart_group_selection_is_scoped_without_resolving_a_rider_by_name(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "selected_chart_group")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        select = namespace["selected_chart_group"]
+        self.assertEqual(select([{"customdata": ["Shared Name"]}], ["Shared Name"]), "Shared Name")
+        self.assertIsNone(select([], ["Shared Name"]))
+        self.assertIsNone(select([{}, {}], ["Shared Name"]))
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["Unrelated Name"]}], ["Shared Name"])
+
     def test_modified_lap_comparison_and_explicit_empty_selection_survive_circuit_return(self):
         def circuit_query(sql, conn=None, params=None):
             rows = sample_query(sql, conn, params)
@@ -1361,6 +1431,8 @@ class DashboardTests(unittest.TestCase):
                     circuit_name="Jerez", short_name="SPA", circuit_place="Jerez", country_name="Spain",
                     season_year=year, category=category, rider=f"Winner {year}", constructor="Bike",
                     team_name="Team", position=1, points=25, best_lap_time=None, top_speed=None,
+                    event_id=params[0], session_id=f"{year}-race", rider_id=f"winner-{year}",
+                    session_label="Race", session_type="RAC", session_status="FINISHED", source_kind="official-api",
                 ) for year, category in classes])
             return sample_query(sql, conn, params)
 
