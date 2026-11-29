@@ -163,11 +163,16 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       </section>
     </div>
     <DetailSection title="season-by-season record" note={`${data.seasons.length} season/class records`}><div className="section-heading"><div><p className="eyebrow">CHAPTER BY CHAPTER</p><h2>The season record</h2><p>Open any season to explore the title fight.</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Season / class</th><th>Rank</th><th>GP wins</th><th>GP podiums</th>
+      <p className="panel-note">Ranks reflect the available standings snapshot. Rows without a "verified final" badge have not been independently verified as final.
+        This snapshot verification status does not mean the season is still running.</p>
+      <div className="table-scroll"><table><thead><tr><th>Season / class</th><th>Standings rank</th><th>GP wins</th><th>GP podiums</th>
         <th title="First-place finishes in available supported Q2 sessions, not complete historical or penalty-adjusted grid poles">Q2 poles</th></tr></thead>
         <tbody>{[...data.seasons].reverse().map((row) => <tr key={`${row.season}-${row.category}`}>
           <td><a href={profilePath(params, { view: 'championship', season: String(row.season), category: row.category })}>{seasonLabel(row)} <ArrowUpRight size={12} /></a></td>
-          <td className="numeric">{row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · final' : ' · finality unverified'}`}</td>
+          <td className="numeric" title={row.position == null ? 'Standings rank unavailable'
+            : confirmedFinal(row.lifecycle) ? 'This exact standings snapshot has been reviewed as final'
+            : 'Final snapshot verification pending; season completion is a separate status'}>
+            {row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · verified final' : ''}`}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP wins`} onClick={() => setEvidence({ metric: 'gp_wins', season: row.season, category: row.category, expected: row.gp_wins })}>{row.gp_wins}</button> : '\u2014'}</td>
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP podiums`} onClick={() => setEvidence({ metric: 'gp_podiums', season: row.season, category: row.category, expected: row.gp_podiums })}>{row.gp_podiums}</button> : '\u2014'}</td>
           <td className="numeric" title={row.gp_poles == null ? 'No supported classified Q2 evidence available'
