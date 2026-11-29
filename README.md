@@ -479,6 +479,12 @@ for a labeled comparison of imported race/session coverage. The detailed
 analytics underneath are for the selected **Detailed analysis category**;
 they never silently pool championships or point totals. Empty selections show
 an explicit prompt. Navigation and language changes retain each task's filters.
+Classic provides internal drill-down actions from Home rider cards to the
+stable-ID rider profile, from a Race Centre event to its physical circuit, and
+from profile season records to the matching championship class/year.
+**Back to previous report** restores the source report's saved filters and
+entity selections without changing language or browser theme. This initial
+slice uses native buttons, not external URLs or chart-click heuristics.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
