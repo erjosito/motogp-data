@@ -1,5 +1,7 @@
 """One allowlisted class/lineage contract for ingestion and both dashboards."""
 
+import math
+
 CATEGORY_FAMILIES = {
     "premier": ("MotoGP", "500cc"),
     "intermediate": ("Moto2", "250cc"),
@@ -45,6 +47,49 @@ def qualifying_format(category, year):
     if category in ("moto2", "moto3") and year >= 2019:
         return 18, 4
     return None
+
+
+def qualifying_proxy_order(rows, category, year):
+    """Return a complete two-stage rider order, or None when evidence is insufficient."""
+    spec = qualifying_format(category, year)
+    if spec is None:
+        return None
+    size, promoted = spec
+    q1 = [row for row in rows if row["session_number"] == 1]
+    q2 = [row for row in rows if row["session_number"] == 2]
+    if not q1 or len(q2) != size:
+        return None
+    for stage in (q1, q2):
+        positions = [row["position"] for row in stage]
+        riders = [row["rider_id"] for row in stage]
+        if (any(position is None or isinstance(position, float) and math.isnan(position)
+                for position in positions)
+                or len(set(riders)) != len(riders)
+                or sorted(positions) != list(range(1, len(stage) + 1))):
+            return None
+    front_riders = {row["rider_id"] for row in q2}
+    advancing = {row["rider_id"] for row in q1 if row["position"] <= promoted}
+    if {row["rider_id"] for row in q1} & front_riders != advancing:
+        return None
+    order = {row["rider_id"]: row["position"] for row in q2}
+    tail = sorted((row for row in q1 if row["rider_id"] not in front_riders),
+                  key=lambda row: row["position"])
+    order.update({row["rider_id"]: size + index for index, row in enumerate(tail, 1)})
+    return order
+
+
+def qualifying_proxy_starters(rows, order):
+    """Validate a whole race before selecting any qualifying-proxy contributors."""
+    starters = [row for row in rows if row["status"] != "NOTSTARTED"]
+    allowed = {"INSTND", "FINISHEDTHRUPITS", "OUTSTND", "NOTFINISHFIRST", "DISQUALIFIED"}
+    riders = [row["rider_id"] for row in starters]
+    if (not starters or len(set(riders)) != len(riders)
+            or any(row["status"] not in allowed or row["rider_id"] not in order for row in starters)
+            or any(row["status"] in ("INSTND", "FINISHEDTHRUPITS")
+                   and (row["finish_pos"] is None or isinstance(row["finish_pos"], float)
+                        and math.isnan(row["finish_pos"])) for row in starters)):
+        return None
+    return starters
 
 
 def recorded_q2_poles(rows):

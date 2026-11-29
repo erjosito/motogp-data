@@ -4,6 +4,7 @@ import logging
 import math
 import re
 import os
+import statistics
 from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from sql_connection import connect_to_sql
 from category_scope import (
     CATEGORY_FAMILIES, canonical_category, category_sql, normalize_category, official_points_inconsistent,
-    recorded_q2_poles,
+    qualifying_proxy_order, qualifying_proxy_starters, recorded_q2_poles,
 )
 from rider_profiles import read_enrichment
 from circuit_catalog import catalog as circuit_catalog, circuit_details, circuit_key, projected_outline
@@ -120,6 +121,20 @@ def seconds(value) -> float | None:
             return None
         return result if math.isfinite(result) and result > 0 else None
     except ValueError:
+        return None
+
+
+def classic_lap_seconds(value):
+    """Match Classic's lap_to_sec parsing, which differs from preview seconds()."""
+    if not value or not isinstance(value, str):
+        return None
+    value = value.strip().replace("'", ":")
+    try:
+        if ":" in value:
+            parts = value.split(":")
+            return float(parts[0]) * 60 + float(parts[1])
+        return float(value)
+    except (ValueError, IndexError):
         return None
 
 
@@ -736,6 +751,73 @@ def rider_race_evidence(
     return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
 
 
+@api.get("/api/riders/{rider_id}/q2-evidence")
+def rider_q2_evidence(
+    rider_id: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
+    actual_class: str | None = Query(default=None, alias="class"), metric: str = "poles",
+    event: str | None = None, session: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    scope = selected_class(category)
+    standings_scope = selected_class(category, "cs.category")
+    validate_actual_class(actual_class, category)
+    if metric not in ("poles", "observed"):
+        raise HTTPException(422, "Unsupported Q2 evidence metric.")
+    if not query("SELECT rider_id FROM riders WHERE rider_id = ?", (rider_id,)):
+        raise HTTPException(404, "Rider not found.")
+    races = query(f"""
+        SELECT COUNT(*) AS total FROM dbo.vw_effective_classifications c
+        JOIN sessions s ON s.session_id = c.session_id JOIN events e ON e.event_id = s.event_id
+        WHERE c.rider_id = ? AND e.season_year = ? AND {scope} AND {PROFILE_RACE_FILTER}
+    """, (rider_id, season))[0]["total"]
+    standings = query(f"""
+        SELECT COUNT(*) AS total FROM championship_standings cs
+        WHERE cs.rider_id = ? AND cs.season_year = ? AND {standings_scope}
+    """, (rider_id, season))[0]["total"]
+    if not races and not standings:
+        return {"metric": metric, "total": 0, "observed_events": 0,
+                "limit": limit, "offset": offset, "records": []}
+    rows = query(f"""
+        SELECT e.event_id, e.season_year, e.event_name, e.short_name, e.circuit_name, e.circuit_place,
+               s.category, s.session_id, s.session_type, s.session_number, s.session_date,
+               s.status AS session_status, c.rider_id, c.position, c.status, c.source_kind,
+               CASE WHEN c.source_kind IN ('external', 'official-api+external')
+                    THEN candidate.evidence_url ELSE NULL END AS source_url
+        FROM dbo.vw_effective_classifications c JOIN sessions s ON s.session_id = c.session_id
+        JOIN events e ON e.event_id = s.event_id
+        LEFT JOIN dbo.external_classifications external_result
+            ON external_result.session_id = c.session_id AND external_result.rider_id = c.rider_id
+        LEFT JOIN dbo.external_candidates candidate ON candidate.candidate_id = external_result.candidate_id
+        WHERE c.rider_id = ? AND e.season_year = ? AND {scope}
+          AND s.status = 'FINISHED' AND s.session_type = 'Q' AND s.session_number = 2
+        ORDER BY e.event_id, s.session_id
+    """, (rider_id, season))
+    groups = defaultdict(list)
+    for row in rows:
+        class_name = canonical_category(row["category"])
+        if actual_class is None or actual_class == class_name:
+            groups[(row["event_id"], class_name)].append(row)
+    observed = []
+    for (event_id, class_name), group in sorted(groups.items()):
+        counts = recorded_q2_poles(group)
+        if not counts or event is not None and event_id != event:
+            continue
+        if session is not None and not any(row["session_id"] == session and recorded_q2_poles([row])
+                                           for row in group):
+            continue
+        count = counts[(season, class_name)]
+        classifications = [{**row, "contributes": bool(recorded_q2_poles([row]))} for row in group]
+        observed.append({"event_id": event_id, "season": season, "category": category,
+                         "class": class_name, "event_name": group[0]["event_name"],
+                         "short_name": group[0]["short_name"],
+                         "circuit_name": group[0]["circuit_name"], "circuit_place": group[0]["circuit_place"],
+                         "circuit_key": event_circuit_key(group[0]["circuit_name"], group[0]["circuit_place"]),
+                         "pole": bool(count["gp_poles"]), "classifications": classifications})
+    records = [row for row in observed if metric == "observed" or row["pole"]]
+    return {"metric": metric, "total": len(records), "observed_events": len(observed),
+            "limit": limit, "offset": offset, "records": records[offset:offset + limit]}
+
+
 @api.get("/api/evidence/classifications")
 def classification_evidence(
     metric: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
@@ -819,6 +901,77 @@ def classification_evidence(
     return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
 
 
+@api.get("/api/events/{event_id}/qualifying-grid-evidence")
+def qualifying_grid_evidence(
+    event_id: str, actual_class: str = Query(alias="class"), category: str = "premier",
+    metric: str = "starters", race_type: str = "both", session: str | None = None,
+    rider: str | None = None, max_grid: int | None = Query(default=None, ge=1),
+    max_finish: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    scope = selected_class(category)
+    validate_actual_class(actual_class, category)
+    if metric not in ("starters", "finishers") or race_type not in ("both", "RAC", "SPR"):
+        raise HTTPException(422, "Unsupported qualifying proxy scope.")
+    if metric == "finishers" and max_finish is None:
+        raise HTTPException(422, "max_finish is required for finishers.")
+    if metric == "starters" and max_finish is not None:
+        raise HTTPException(422, "max_finish applies only to finishers.")
+    if not query("SELECT event_id FROM events WHERE event_id = ?", (event_id,)):
+        raise HTTPException(404, "Grand Prix not found.")
+    rows = query(f"""
+        SELECT e.season_year AS season, e.event_id, e.event_name, e.short_name,
+               e.circuit_name, e.circuit_place, s.category, s.session_id, s.session_type,
+               s.session_label, s.session_number, s.session_date, c.rider_id, r.full_name AS rider,
+               c.position AS finish_pos, c.position, c.status, c.points, c.source_kind,
+               CASE WHEN c.source_kind IN ('external', 'official-api+external')
+                    THEN candidate.evidence_url ELSE NULL END AS source_url
+        FROM dbo.vw_effective_classifications c
+        JOIN sessions s ON s.session_id = c.session_id JOIN events e ON e.event_id = s.event_id
+        JOIN riders r ON r.rider_id = c.rider_id
+        LEFT JOIN dbo.external_classifications external_result
+            ON external_result.session_id = c.session_id AND external_result.rider_id = c.rider_id
+        LEFT JOIN dbo.external_candidates candidate ON candidate.candidate_id = external_result.candidate_id
+        WHERE e.event_id = ? AND {scope}
+          AND LOWER(REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')) = ?
+          AND s.status = 'FINISHED' AND
+              ((s.session_type = 'Q' AND s.session_number IN (1,2))
+                OR s.session_type IN ('RAC','SPR'))
+        ORDER BY s.session_id, c.rider_id
+    """, (event_id, normalize_category(actual_class)))
+    qualifying = [row for row in rows if row["session_type"] == "Q"]
+    races = defaultdict(list)
+    for row in rows:
+        if row["session_type"] in ("RAC", "SPR") and (race_type == "both" or row["session_type"] == race_type):
+            if session is None or row["session_id"] == session:
+                races[row["session_id"]].append(row)
+    order = qualifying_proxy_order(qualifying, actual_class, rows[0]["season"]) if rows else None
+    q_sessions = {str(stage): sorted({row["session_id"] for row in qualifying if row["session_number"] == stage})
+                  for stage in (1, 2)}
+    records, unavailable = [], []
+    for session_id, race_rows in sorted(races.items()):
+        starters = qualifying_proxy_starters(race_rows, order) if order is not None else None
+        if starters is None:
+            unavailable.append(session_id)
+            continue
+        for row in starters:
+            grid = order[row["rider_id"]]
+            finish = row["finish_pos"]
+            if (rider is not None and row["rider_id"] != rider
+                    or max_grid is not None and grid > max_grid
+                    or metric == "finishers" and (finish is None or finish > max_finish)):
+                continue
+            record = dict(row)
+            record["category"] = category
+            record["class"] = actual_class
+            record["grid_pos"] = grid
+            record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
+            records.append(record)
+    return {"metric": metric, "total": len(records), "limit": limit, "offset": offset,
+            "qualifying_session_ids": q_sessions, "unavailable_sessions": unavailable,
+            "records": records[offset:offset + limit]}
+
+
 @api.get("/api/evidence/laps")
 def lap_evidence(
     metric: str, season: int = Query(ge=1949, le=3000), category: str = "premier",
@@ -869,6 +1022,95 @@ def lap_evidence(
         record["category"] = category
         record["circuit_key"] = event_circuit_key(record["circuit_name"], record["circuit_place"])
     return {"metric": metric, "total": total, "limit": limit, "offset": offset, "records": records}
+
+
+@api.get("/api/sessions/{session_id}/timing-evidence")
+def timing_evidence(
+    session_id: str, metric: str = "paddock_timed_laps", category: str = "premier",
+    exclude_pit: int = Query(default=1, ge=0, le=1),
+    exclude_slow: int = Query(default=1, ge=0, le=1),
+    riders: str | None = Query(default=None, max_length=4000),
+    sector: int | None = Query(default=None, ge=1, le=4),
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    metrics = {"paddock_timed_laps", "paddock_sector_best", "paddock_sector_benchmark", "classic_clean_laps"}
+    if metric not in metrics:
+        raise HTTPException(422, "Unsupported timing evidence metric.")
+    if sector is not None and metric not in ("paddock_sector_best", "paddock_sector_benchmark"):
+        raise HTTPException(422, "Sector scope requires a sector metric.")
+    if metric == "classic_clean_laps" and (exclude_pit != 1 or exclude_slow != 1):
+        raise HTTPException(422, "Classic clean laps always exclude pit and slow laps.")
+    if metric == "paddock_sector_benchmark" and riders is not None:
+        raise HTTPException(422, "The sector benchmark includes all session riders.")
+    selected = None if riders is None else set(riders.split(",")) if riders else set()
+    if selected is not None and ("" in selected or len(selected) > 100):
+        raise HTTPException(422, "Invalid rider selection.")
+    scope = selected_class(category)
+    metadata = query(f"""
+        SELECT e.season_year AS season, e.event_id, e.event_name, e.short_name,
+               e.circuit_name, e.circuit_place, s.category, s.session_id, s.session_type,
+               s.session_label, s.session_number, s.session_date, s.status AS session_status
+        FROM sessions s JOIN events e ON e.event_id = s.event_id
+        WHERE s.session_id = ? AND {scope}
+    """, (session_id,))
+    if not metadata:
+        raise HTTPException(404, "Session not found.")
+    context = metadata[0]
+    context["class"] = canonical_category(context.pop("category"))
+    context["category"] = category
+    context["circuit_key"] = event_circuit_key(context["circuit_name"], context["circuit_place"])
+    rows = query("""
+        SELECT l.rider_id, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number,
+               l.lap_number, l.lap_time, l.t1, l.t2, l.t3, l.t4, l.speed_kmh,
+               l.is_pit, l.run_number, l.front_tyre, l.rear_tyre
+        FROM laps l JOIN riders r ON r.rider_id = l.rider_id
+        LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = l.session_id AND c.rider_id = l.rider_id
+        WHERE l.session_id = ? ORDER BY l.rider_id, l.lap_number
+    """, (session_id,))
+    classic = metric == "classic_clean_laps"
+    usable = []
+    for row in rows:
+        value = classic_lap_seconds(row["lap_time"]) if classic else seconds(row["lap_time"])
+        if (value is None or not math.isfinite(value) or value <= 0
+                or (classic and row["is_pit"] != False)
+                or (not classic and exclude_pit and row["is_pit"])):
+            continue
+        row["lap_seconds"] = value
+        if not classic:
+            row["sectors"] = [seconds(row[key]) for key in ("t1", "t2", "t3", "t4")]
+        usable.append(row)
+    if exclude_slow and usable:
+        if classic:
+            median = statistics.median(row["lap_seconds"] for row in usable)
+            usable = [row for row in usable if row["lap_seconds"] < median * 1.15]
+        else:
+            times = defaultdict(list)
+            for row in usable:
+                times[row["rider_id"]].append(math.floor(row["lap_seconds"] * 1000 + 0.5))
+            medians = {rider_id: statistics.median(values) for rider_id, values in times.items()}
+            usable = [row for row in usable if math.floor(row["lap_seconds"] * 1000 + 0.5) * 100
+                      <= medians[row["rider_id"]] * 115]
+    if metric in ("paddock_sector_best", "paddock_sector_benchmark"):
+        best = {}
+        for row in usable:
+            group = row["rider_id"] if metric == "paddock_sector_best" else None
+            for index, value in enumerate(row["sectors"], 1):
+                if value is not None and (sector is None or sector == index):
+                    key = (group, index)
+                    best[key] = min(best.get(key, value), value)
+        contributions = []
+        for row in usable:
+            group = row["rider_id"] if metric == "paddock_sector_best" else None
+            indexes = [index for index, value in enumerate(row["sectors"], 1)
+                       if value is not None and (group, index) in best and value == best[(group, index)]]
+            if indexes:
+                row["contributing_sectors"] = indexes
+                contributions.append(row)
+        usable = contributions
+    if selected is not None:
+        usable = [row for row in usable if row["rider_id"] in selected]
+    return {"metric": metric, "session": context, "total": len(usable), "limit": limit, "offset": offset,
+            "records": usable[offset:offset + limit]}
 
 
 @api.get("/api/evidence/standings")

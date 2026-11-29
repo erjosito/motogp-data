@@ -819,6 +819,112 @@ class CategoryApiTests(unittest.TestCase):
             self.assertEqual(self.client.get(prefix + "/api/circuits/unknowncircuit%3Atownb/events").json()["total"], 1)
             self.assertEqual(self.client.get(url + "&class=Moto2").status_code, 422)
 
+    def test_grid_evidence_validates_full_starter_and_qualifying_cohorts(self):
+        for i in range(14):
+            self.db.execute("INSERT INTO riders VALUES (?, ?, NULL)", (f"r{i}", f"Rider {i}"))
+        for stage in (1, 2):
+            self.db.execute("INSERT INTO sessions VALUES (?, 'gp', 'MotoGP', 'Q', ?, NULL, ?, 'FINISHED', NULL, NULL, NULL)",
+                            (f"q{stage}", f"Q{stage}", stage))
+        for stage, riders in ((1, [0, 1, 12, 13]), (2, list(range(12)))):
+            for position, rider in enumerate(riders, 1):
+                self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,source_kind) VALUES (?, ?, ?, 'official-api')",
+                                (f"q{stage}", f"r{rider}", position))
+        self.db.execute("DELETE FROM dbo.vw_effective_classifications WHERE session_id='session-0'")
+        for rider, finish, status in ((0, 1, "INSTND"), (1, None, "OUTSTND"), (12, 3, "INSTND"), (13, None, "NOTSTARTED")):
+            self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,status,source_kind) VALUES ('session-0', ?, ?, ?, 'official-api')",
+                            (f"r{rider}", finish, status))
+        self.db.execute("INSERT INTO sessions VALUES ('sprint','gp','MotoGP','SPR','Sprint',NULL,3,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,status) VALUES ('sprint','rider',1,'INSTND')")
+        for prefix in ("", "/paddock"):
+            base = prefix + "/api/events/gp/qualifying-grid-evidence?class=MotoGP"
+            first = self.client.get(base + "&limit=2").json()
+            self.assertEqual(first["total"], 3)
+            self.assertEqual(first["qualifying_session_ids"], {"1": ["q1"], "2": ["q2"]})
+            self.assertEqual(first["unavailable_sessions"], ["sprint"])
+            rows = first["records"] + self.client.get(base + "&limit=2&offset=2").json()["records"]
+            self.assertEqual({row["rider_id"]: row["grid_pos"] for row in rows}, {"r0": 1, "r1": 2, "r12": 13})
+            self.assertIsNone(next(row for row in rows if row["rider_id"] == "r1")["finish_pos"])
+            self.assertEqual(self.client.get(base + "&metric=finishers&max_grid=13&max_finish=3").json()["total"], 2)
+            self.assertEqual(self.client.get(base + "&metric=starters&max_grid=2").json()["total"], 2)
+            self.assertEqual(self.client.get(base + "&session=sprint").json()["records"], [])
+            self.assertEqual(self.client.get(base + "&rider=r1").json()["total"], 1)
+            self.assertEqual(self.client.get(base + "&metric=finishers").status_code, 422)
+            self.assertEqual(self.client.get(base + "&category=intermediate").status_code, 422)
+        self.db.execute("DELETE FROM dbo.vw_effective_classifications WHERE session_id='q2' AND rider_id='r11'")
+        self.assertEqual(self.client.get(base).json()["total"], 0)
+        self.assertEqual(set(self.client.get(base).json()["unavailable_sessions"]), {"session-0", "sprint"})
+
+    def test_rider_q2_evidence_matches_profile_deduplication_and_conflicts(self):
+        self.db.execute("INSERT INTO events(event_id,season_year,event_name) VALUES ('gp2',2026,'Second GP')")
+        for sid, event_id, position in (("q-one", "gp", 1), ("q-duplicate", "gp", 1),
+                                        ("q-invalid", "gp", 0), ("q-second", "gp2", 3)):
+            self.db.execute("INSERT INTO sessions VALUES (?, ?, 'MotoGP', 'Q', 'Q2', NULL, 2, 'FINISHED', NULL, NULL, NULL)",
+                            (sid, event_id))
+            self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,source_kind) VALUES (?, 'rider', ?, 'official-api')",
+                            (sid, position))
+        for prefix in ("", "/paddock"):
+            base = prefix + "/api/riders/rider/q2-evidence?season=2026&category=premier"
+            profile = self.client.get(prefix + "/api/riders/rider").json()
+            season = next(row for row in profile["seasons"] if row["season"] == 2026 and row["category"] == "premier")
+            poles = self.client.get(base).json()
+            self.assertEqual((poles["total"], poles["observed_events"]), (season["gp_poles"], season["gp_poles_q2_events"]))
+            self.assertEqual(poles["records"][0]["event_id"], "gp")
+            self.assertEqual({row["session_id"] for row in poles["records"][0]["classifications"] if row["contributes"]},
+                             {"q-one", "q-duplicate"})
+            self.assertEqual(self.client.get(base + "&session=q-invalid").json()["total"], 0)
+            self.assertEqual(self.client.get(base + "&metric=observed&limit=1&offset=1").json()["records"][0]["event_id"], "gp2")
+            self.assertEqual(self.client.get(base + "&class=500cc").json()["total"], 0)
+        self.db.execute("UPDATE dbo.vw_effective_classifications SET position=2 WHERE session_id='q-duplicate'")
+        self.assertEqual(self.client.get(base).json()["total"], 0)
+        observed = self.client.get(base + "&metric=observed").json()
+        self.assertEqual((observed["total"], observed["observed_events"]), (1, 1))
+
+    def test_timing_evidence_preserves_each_consumer_filter_and_sector_ties(self):
+        for rider in ("one", "two"):
+            self.db.execute("INSERT INTO riders VALUES (?, ?, NULL)", (rider, rider))
+        laps = [
+            ("one", 1, "100", "20", "25", "30", "25", 0),
+            ("one", 2, "100", "20", "24", None, "26", 0),
+            ("one", 3, "115", "21", "24", "29", "25", 0),
+            ("one", 4, "10", "1", "1", "1", "1", 1),
+            ("one", 5, None, "1", "1", "1", "1", 0),
+            ("one", 6, "100", None, None, None, None, 0),
+            ("one", 7, "116", None, None, None, None, 0),
+            ("two", 1, "200", "22", "26", "32", "25", 0),
+            ("two", 2, "200", "23", "26", "32", "26", 0),
+            ("two", 3, "230", "24", "27", "32", "27", 0),
+        ]
+        for rider, number, time, t1, t2, t3, t4, pit in laps:
+            self.db.execute("INSERT INTO laps VALUES ('session-0',?,?,?,?,?,?,?,?,?,1,NULL,NULL)",
+                            (rider, number, time, t1, t2, t3, t4, None, pit))
+        for prefix in ("", "/paddock"):
+            base = prefix + "/api/sessions/session-0/timing-evidence?"
+            timed = self.client.get(base + "metric=paddock_timed_laps&limit=2").json()
+            self.assertEqual(timed["total"], 7)
+            self.assertEqual(len(timed["records"]), 2)
+            self.assertEqual(self.client.get(base + "metric=paddock_timed_laps&riders=").json()["total"], 0)
+            one = self.client.get(base + "metric=paddock_timed_laps&riders=one").json()
+            self.assertEqual([row["lap_number"] for row in one["records"]], [1, 2, 3, 6])
+            self.assertEqual(self.client.get(base + "metric=paddock_timed_laps&exclude_slow=0").json()["total"], 8)
+            self.assertEqual(self.client.get(base + "metric=paddock_timed_laps&exclude_pit=0&exclude_slow=0").json()["total"], 9)
+            classic = self.client.get(base + "metric=classic_clean_laps").json()
+            self.assertEqual(classic["total"], 5)
+            self.assertEqual({row["rider_id"] for row in classic["records"]}, {"one"})
+            self.assertEqual(self.client.get(base + "metric=classic_clean_laps&riders=two").json()["total"], 0)
+            best = self.client.get(base + "metric=paddock_sector_best&riders=one&sector=2").json()
+            self.assertEqual([row["lap_number"] for row in best["records"]], [2, 3])
+            self.assertTrue(all(row["contributing_sectors"] == [2] for row in best["records"]))
+            benchmark = self.client.get(base + "metric=paddock_sector_benchmark&sector=4").json()
+            self.assertEqual({(row["rider_id"], row["lap_number"]) for row in benchmark["records"]},
+                             {("one", 1), ("one", 3), ("two", 1)})
+            self.assertEqual(self.client.get(base + "metric=paddock_sector_benchmark&riders=one").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=classic_clean_laps&exclude_slow=0").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=paddock_timed_laps&sector=1").status_code, 422)
+            self.assertEqual(self.client.get(base + "category=intermediate").status_code, 404)
+        self.db.execute("DELETE FROM laps WHERE session_id='session-0' AND rider_id='two'")
+        boundary = self.client.get("/api/sessions/session-0/timing-evidence?metric=classic_clean_laps").json()
+        self.assertEqual([row["lap_number"] for row in boundary["records"]], [1, 2, 6])
+
     def test_unsupported_keys_are_rejected_before_database_access(self):
         with patch.object(preview_api, "query") as query:
             for endpoint in ["/seasons", "/events?season=2026", "/events/gp/sessions",
