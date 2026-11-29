@@ -9,6 +9,7 @@
 !standings_corrections.py
 !archive_analytics.py
 !circuit_catalog.py
+!classic_navigation.py
 !circuit_catalog.json
 !rider_profiles.py
 !rider_profiles.reviewed.json

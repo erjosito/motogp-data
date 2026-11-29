@@ -630,7 +630,16 @@ stable-ID rider profile, from a Race Centre event to its physical circuit, and
 from profile season records to the matching championship class/year.
 **Back to previous report** restores the source report's saved filters and
 entity selections without changing language or browser theme. This initial
-slice uses native buttons, not external URLs or chart-click heuristics.
+slice uses native buttons. Classic also accepts validated deep links using
+`view=riders|championship|results|laps|sectors`, family `category`, `season`,
+and exact UUID `rider`, `event`, `session`, `highlight` and comma-separated
+`riders` parameters. Race reports require an exact session; repeated parameters,
+source-context conflicts and unavailable profile/season scopes are rejected.
+Restarted sessions with identical labels are disambiguated by their IDs.
+An empty `riders=` explicitly selects no timing records. Classic retains its
+fixed pit/slow-lap exclusion methodology and rejects links requesting those
+exclusions be disabled. A supplied Paddock theme is explicitly not applied to
+Classic's browser-local theme. Circuit/class URL extensions remain provisional.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,

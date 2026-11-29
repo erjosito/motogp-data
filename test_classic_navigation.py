@@ -1,0 +1,64 @@
+import unittest
+from classic_navigation import parse_link, resolve_link
+
+
+RIDER = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
+SESSION = "00000000-0000-0000-0000-000000000001"
+EVENT = "00000000-0000-0000-0000-000000000002"
+
+
+class ClassicNavigationTests(unittest.TestCase):
+    def test_rejects_malformed_and_unsupported_links(self):
+        for values in [
+            {"view": "results", "session": "not-an-id"},
+            {"view": "championship", "season": "2026", "category": "500cc"},
+            {"view": "laps", "session": SESSION, "return": "https://other.test"},
+            {"view": "riders"}, {"view": "results", "event": EVENT},
+            {"view": "riders", "rider": RIDER, "riders": f"{RIDER},{RIDER}"},
+        ]:
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                parse_link(values)
+
+    def test_exact_session_source_context_and_conflicts(self):
+        def query(sql, params):
+            return [{"session_id": SESSION, "event_id": EVENT, "category": "500cc", "season_year": 2001}]
+        link = parse_link({"view": "results", "session": SESSION, "event": EVENT,
+                           "season": "2001", "category": "premier", "riders": ""})
+        group, view, filters = resolve_link(link, query)
+        self.assertEqual((group, view), ("nav_race", "viz_classification"))
+        self.assertEqual(filters["_requested_session_id"], SESSION)
+        self.assertEqual(filters["_requested_rider_ids"], [])
+        for key, value in [("event", RIDER), ("season", 2002), ("category", "intermediate")]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                resolve_link({**link, key: value}, query)
+
+    def test_rider_and_filter_context_must_be_supported(self):
+        link = parse_link({"view": "riders", "rider": RIDER, "season": "2026", "category": "premier"})
+        filters = resolve_link(link, lambda *args: [{"rider_id": RIDER, "category": "MotoGP"}])[2]
+        self.assertEqual(filters["pp_yr"], 2026)
+        self.assertEqual(filters["profile_categories"], ["MotoGP"])
+        with self.assertRaises(ValueError):
+            resolve_link(link, lambda *args: [])
+        with self.assertRaises(ValueError):
+            resolve_link({**link, "exclude_pit": "0"}, lambda *args: [{"rider_id": RIDER}])
+
+    def test_profile_and_championship_reject_unavailable_scopes(self):
+        for values in (
+            {"view": "riders", "rider": RIDER, "season": "2026", "category": "premier"},
+            {"view": "championship", "season": "2026", "category": "premier"},
+        ):
+            def query(sql, params):
+                return [{"rider_id": RIDER}] if "SELECT rider_id FROM riders" in sql else []
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                resolve_link(parse_link(values), query)
+
+    def test_profile_without_family_uses_all_allowlisted_classes(self):
+        calls = []
+        def query(sql, params):
+            calls.append((sql, params))
+            return [{"rider_id": RIDER, "category": "MotoGP"}]
+        filters = resolve_link(parse_link({"view": "riders", "rider": RIDER}), query)[2]
+        self.assertEqual(filters["pp_yr"], "All")
+        self.assertNotIn("profile_categories", filters)
+        self.assertIn("'350cc'", calls[-1][0])
+        self.assertEqual(calls[-1][1], [RIDER, RIDER])
