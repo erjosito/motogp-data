@@ -25,6 +25,7 @@ from category_scope import (
 from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
+from classic_reliability_evidence import reliability_contributors
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -157,6 +158,7 @@ DEPENDENT_WIDGETS = (
     "pos_r", "dist_r", "dist_sector", "tyre_r", "spd_r", "rel_yrs",
     "grid_yrs", "grid_race_type", "grid_finish_top", "grid_start_top",
     "grid_source_threshold", "grid_source_metric", "grid_source_destination",
+    "rel_source_group", "rel_source_outcome", "rel_source_destination",
     "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
@@ -228,6 +230,7 @@ VIEW_FILTER_KEYS = (
     "_circuit_year", "_circuit_class",
     "_requested_circuit_key",
     "_grid_evidence_scope", "_grid_source_chart",
+    "_rel_evidence_scope", "_rel_source_chart",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -2358,7 +2361,8 @@ elif viz == "🔧 Reliability":
         "NOTSTARTED": "DNS",
     }
 
-    sel_years = st.multiselect(t("seasons"), year_list, default=year_list[:3], key="rel_yrs")
+    st.session_state.setdefault("rel_yrs", year_list[:3])
+    sel_years = st.multiselect(t("seasons"), year_list, key="rel_yrs")
     if not sel_years:
         st.info(t("select_season")); st.stop()
 
@@ -2401,6 +2405,7 @@ elif viz == "🔧 Reliability":
 
     fig = px.bar(
         pivot, y="rider", x=["Finished", "DNF", "DNF Lap 1", "DNS"],
+        custom_data=["rider"],
         orientation="h", barmode="stack",
         title=t("race_outcomes_title", years=', '.join(str(y) for y in sorted(sel_years))),
         labels={"value": t("races"), "rider": ""},
@@ -2408,7 +2413,29 @@ elif viz == "🔧 Reliability":
                             "DNF Lap 1": "#e67e22", "DNS": "#95a5a6"},
     )
     fig.update_layout(height=max(450, len(pivot) * 28), legend_title=t("outcome"))
-    st.plotly_chart(fig, width="stretch")
+    source_scope = (selected_category, tuple(sorted(sel_years)))
+    if st.session_state.get("_rel_evidence_scope") != source_scope:
+        st.session_state.update(
+            rel_source_group=None, rel_source_outcome=None, rel_source_destination=None,
+            _rel_evidence_scope=source_scope, _rel_source_chart=None,
+        )
+    source_groups = {
+        f"{outcome}:{rider}": (rider, outcome)
+        for rider in pivot["rider"] for outcome in ["Finished", "DNF", "DNF Lap 1", "DNS"]
+    }
+    for trace in fig.data:
+        if trace.customdata is not None:
+            trace.customdata = [[f"{trace.name}:{row[0]}"] for row in trace.customdata]
+    selection = st.plotly_chart(fig, width="stretch", key=f"reliability_outcomes_{source_scope}",
+                                on_select="rerun", selection_mode="points")
+    try:
+        selected_group = selected_chart_group(selection["selection"]["points"], list(source_groups))
+    except ValueError as exc:
+        st.error(t("navigation_error", reason=str(exc)))
+        st.stop()
+    if selected_group is not None and st.session_state.get("_rel_source_chart") != (source_scope, selected_group):
+        st.session_state["rel_source_group"], st.session_state["rel_source_outcome"] = source_groups[selected_group]
+        st.session_state["_rel_source_chart"] = (source_scope, selected_group)
 
     # Finish rate comparison per year (for riders with races in multiple years)
     if len(sel_years) > 1:
@@ -2447,6 +2474,59 @@ elif viz == "🔧 Reliability":
                 xaxis=dict(type="category"),
             )
             st.plotly_chart(fig2, width="stretch")
+
+    with st.expander(t("contributing_records")):
+        st.caption(t("classic_reliability_evidence_method"))
+        groups = sorted(agg["rider"].unique())
+        if st.session_state.get("rel_source_group") not in groups:
+            st.session_state["rel_source_group"] = None
+        source_rider = st.selectbox(t("source_display_group"), groups, index=None, key="rel_source_group")
+        outcomes = {
+            None: t("rel_source_all"), "Finished": t("rel_source_finished"),
+            "DNF": "DNF", "DNF Lap 1": t("rel_source_first_lap"), "DNS": "DNS",
+            "Other": t("rel_source_other"),
+        }
+        source_outcome = st.selectbox(t("outcome"), list(outcomes), key="rel_source_outcome",
+                                     format_func=lambda value: outcomes[value])
+        if source_rider is not None:
+            rows = premier_q(f"""
+                SELECT e.season_year, r.full_name AS rider, cl.status,
+                    e.event_id, s.session_id, s.session_type, s.category, cl.rider_id,
+                    s.session_label, s.status AS session_status, cl.points, cl.source_kind,
+                    e.short_name, e.circuit_name, e.circuit_place
+                FROM classifications cl
+                JOIN sessions s ON cl.session_id = s.session_id
+                JOIN events e ON s.event_id = e.event_id
+                JOIN riders r ON cl.rider_id = r.rider_id
+                WHERE e.season_year IN ({ph}) AND s.session_type = 'RAC'
+            """, sel_years)
+            try:
+                cohort = reliability_contributors(rows, seasons=sel_years, rider=source_rider, outcome=source_outcome)
+            except (TypeError, ValueError) as exc:
+                st.error(t("navigation_error", reason=str(exc)))
+                st.stop()
+            parent = agg[agg["rider"].eq(source_rider)].set_index("outcome")["cnt"]
+            raw_outcomes = rows.loc[rows["rider"].eq(source_rider), "status"].map(STATUS_MAP).fillna("Other").value_counts()
+            mapped_outcomes = [*STATUS_MAP.values(), "Other"]
+            expected_rows = int(parent.sum()) if source_outcome is None else int(parent.get(source_outcome, 0))
+            if (not raw_outcomes.reindex(mapped_outcomes, fill_value=0).eq(parent.reindex(mapped_outcomes, fill_value=0)).all()
+                    or cohort["race_count"] != int(parent.sum())
+                    or cohort["finished_count"] != int(parent.get("Finished", 0))
+                    or cohort["chart_count"] != int(parent.reindex(["Finished", "DNF", "DNF Lap 1", "DNS"], fill_value=0).sum())
+                    or len(cohort["records"]) != expected_rows):
+                st.error(t("reliability_evidence_mismatch"))
+                st.stop()
+            st.caption(t("reliability_source_counts", finished=cohort["finished_count"], total=cohort["race_count"],
+                         chart=cohort["chart_count"], rate=f"{cohort['finish_pct']}%"))
+            if len(cohort["name_group_rider_ids"]) > 1:
+                st.caption(t("source_group_identity_count", count=len(cohort["name_group_rider_ids"])))
+                st.caption(", ".join(cohort["name_group_rider_ids"]))
+            records = cohort["records"].copy()
+            records["category"] = records["category"].map(canonical_category)
+            st.caption(t("contributing_record_count", count=len(records)))
+            st.dataframe(records, width="stretch", hide_index=True)
+            if not records.empty:
+                render_session_actions(records, "rel_source_destination")
 
 
 # =====================================================================
