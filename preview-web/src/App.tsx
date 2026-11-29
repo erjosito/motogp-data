@@ -428,10 +428,10 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
         </div>
         <div className="comeback-score">
           <span className="eyebrow">{statisticText(narrative.metric_label)}</span>
-          <div className="recovery-value">{narrative.metric}<ArrowUpRight size={35} aria-hidden="true" /></div>
+          <div className="recovery-value">{number(narrative.metric)}<ArrowUpRight size={35} aria-hidden="true" /></div>
           <p>{official && !final && narrative.metric_label === t("OFFICIAL RANK")
             ? t("Official rank") : statisticText(narrative.metric_note)}</p>
-          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? t("final rank") : t("standings rank")}</span></div><div><strong>{featured && marc ? marc.points : leader.points}</strong><span>{t("points")}</span></div></div>
+          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? t("final rank") : t("standings rank")}</span></div><div><strong>{number(featured && marc ? marc.points : leader.points)}</strong><span>{t("points")}</span></div></div>
         </div>
       </div>
       {featured && story && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">

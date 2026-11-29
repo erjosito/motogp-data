@@ -59,6 +59,32 @@ it.each(['es', 'it'] as const)('localizes %s timing reports without changing rid
   expect(sector).not.toContain('missing sectors are not zero')
 })
 
+it.each([
+  ['en', '302.5'], ['es', '302,5'], ['it', '302,5'],
+] as const)('formats %s fractional championship hero and mini scores without changing supplied points', (language, score) => {
+  const data: Championship = {
+    season: 2026, category: 'intermediate', standings_source: 'official', is_final: true, lifecycle: reviewedFinal,
+    official_points_inconsistent: false, points_warning: null, external_sources_used: false,
+    rounds: [], gp_results: 0, weekends: 0, scoring_sessions: 0, comeback: null,
+    standings: [{
+      rider: 'Canonical rider', rider_id: 'canonical-rider', number: null, position: 1,
+      points: 302.5, gap: null, wins: null, podiums: null, team: null, constructor: null, series: [],
+    }],
+    story: {
+      kind: 'standings', headline: 'Canonical rider: officially ranked first.',
+      accent: 'Official standings, in source order.', summary: 'Official scores are preserved.',
+      metric_label: 'POINTS', metric: 302.5, metric_note: 'Points', context_url: null,
+    },
+  }
+  const markup = renderToStaticMarkup(<LanguageProvider language={language}>
+    <ChampionshipContent data={data} category="intermediate" theme="dark" />
+  </LanguageProvider>)
+  expect(markup).toContain(`class="recovery-value">${score}<svg`)
+  expect(markup).toContain(`<div><strong>${score}</strong><span>`)
+  expect(data.story.metric).toBe(302.5)
+  expect(data.standings[0].points).toBe(302.5)
+})
+
 it('keeps timing takeaways scoped to selected samples and separates theoretical sums from all-rider benchmarks', () => {
   const riders = [{ rider_id: 'one', rider: 'One Rider', number: 1 }, { rider_id: 'two', rider: 'Two Rider', number: 2 }]
   const lap = (rider_id: string, lap_number: number, time: number, sectors: (number | null)[]): Lap => ({
