@@ -1,3 +1,4 @@
+import { useI18n } from './i18n'
 import Plotly from 'plotly.js-basic-dist-min'
 import { useEffect, useRef, useState } from 'react'
 import type { Data, Layout, PlotMouseEvent } from 'plotly.js'
@@ -37,6 +38,13 @@ export interface PlotChartProps {
 }
 
 export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, showLegend, gpTicks = false, annotations, onPoint }: PlotChartProps) {
+  const { t, number, language } = useI18n()
+  const units: Record<string, string> = {
+    points: t('points'), rows: t('rows'), sessions: t('sessions'), records: t('records'),
+    wins: t('Wins').toLowerCase(), podiums: t('GP podiums').toLowerCase(),
+    appearances: t('GP appearances').toLowerCase(), rank: t('Championship rank').toLowerCase(),
+  }
+  const displayedUnit = units[valueUnit] ?? valueUnit
   const container = useRef<HTMLDivElement>(null)
   const [error, setError] = useState(false)
   const [compact, setCompact] = useState(false)
@@ -68,18 +76,18 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
         type: 'pie', name: statisticText(line.name), labels: line.x, values: line.y, hole: 0.58,
         marker: { colors: line.colors == null ? undefined : typeof markerColor === 'string' ? line.x.map(() => markerColor) : markerColor }, sort: false,
         textinfo: 'percent', textposition: 'inside',
-        hovertemplate: `%{label}<br>%{value:,.3~f} ${valueUnit}<br>%{percent}<extra></extra>`,
+        hovertemplate: `%{label}<br>%{value:,.3~f} ${displayedUnit}<br>%{percent}<extra></extra>`,
       }
       if (line.type === 'bar') {
         const bar: Data & { base?: number[] } = {
           type: 'bar', name: statisticText(line.name), x: line.x, y: line.y,
-          text: line.showValues ? (line.orientation === 'h' ? line.x : line.y).map((value) => value == null ? '' : String(value)) : line.text,
+          text: line.showValues ? (line.orientation === 'h' ? line.x : line.y).map((value) => value == null ? '' : typeof value === 'number' ? number(value) : value) : line.text,
           textposition: line.showValues ? 'outside' : 'none', cliponaxis: false,
           orientation: line.orientation ?? 'v', base: line.base,
           marker: { color: markerColor },
           hovertemplate: line.hovertemplate ? statisticText(line.hovertemplate) : (line.orientation === 'h'
-            ? `%{y}<br>%{x:,.3~f} ${valueUnit}<extra>%{fullData.name}</extra>`
-            : `%{x}<br>%{y:,.3~f} ${valueUnit}<extra>%{fullData.name}</extra>`),
+            ? `%{y}<br>%{x:,.3~f} ${displayedUnit}<extra>%{fullData.name}</extra>`
+            : `%{x}<br>%{y:,.3~f} ${displayedUnit}<extra>%{fullData.name}</extra>`),
         }
         return bar
       }
@@ -89,7 +97,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
         line: { color: color(rider.token), width: 3, dash: rider.dash },
         marker: { size: line.type === 'scatter' ? 10 : 5, color: markerColor, symbol: line.markerSymbol ?? 'circle' }, connectgaps: false,
         ...(baseline ? { fill: 'tozeroy', fillcolor: color('--cp-accent-soft') } : {}),
-        hovertemplate: line.hovertemplate ? statisticText(line.hovertemplate) : `%{x}<br>${timing ? '%{text}' : `%{y:,.3~f} ${valueUnit}`}<extra>%{fullData.name}</extra>`,
+        hovertemplate: line.hovertemplate ? statisticText(line.hovertemplate) : `%{x}<br>${timing ? '%{text}' : `%{y:,.3~f} ${displayedUnit}`}<extra>%{fullData.name}</extra>`,
       }
     })
     const ticks = categoryTicks(series, compact ? 4 : gpTicks ? Infinity : 8)
@@ -131,6 +139,8 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     }
     Plotly.react(element, data, layout, {
       responsive: true, displaylogo: false, displayModeBar: false, scrollZoom: false, doubleClick: false,
+      locale: language,
+      locales: { [language]: { dictionary: {}, format: { decimal: language === 'en' ? '.' : ',', thousands: language === 'en' ? ',' : '.', grouping: [3] } } },
     }).then((plot) => {
       if (!active) return
       setError(false)
@@ -169,10 +179,10 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     return () => {
       active = false
     }
-  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, showLegend, gpTicks, compact, annotations])
+  }, [series, yTitle, xTitle, height, baseline, theme, timing, displayedUnit, stacked, rank, showLegend, gpTicks, compact, annotations, language, number])
   return <>
-    {error && <p role="alert">This chart could not be rendered. The values remain available in the tables.</p>}
+    {error && <p role="alert">{t("This chart could not be rendered. The values remain available in the tables.")}</p>}
     <div ref={container} style={{ width: '100%', height }} />
-    {compact && <SourceNote><p>Axis labels are reduced on narrow charts; every point remains plotted. Full labels are available on hover or tap.</p></SourceNote>}
+    {compact && <SourceNote><p>{t("Axis labels are reduced on narrow charts; every point remains plotted. Full labels are available on hover or tap.")}</p></SourceNote>}
   </>
 }

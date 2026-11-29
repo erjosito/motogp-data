@@ -9,7 +9,7 @@ it('defaults to English while invalid or ambiguous language links retain explici
     expect(selectedLanguage(new URLSearchParams(search))).toBe('en')
   }
   expect(reportQueryError(new URLSearchParams('lang=unknown'))).toContain('unsupported')
-  expect(reportQueryError(new URLSearchParams('lang=es&lang=it'))).toContain('ambiguous')
+  expect(reportQueryError(new URLSearchParams('lang=es&lang=it'))).toContain('ambiguos')
   for (const language of Object.keys(languages) as Language[]) {
     expect(selectedLanguage(new URLSearchParams(`lang=${language}`))).toBe(language)
   }
@@ -34,6 +34,13 @@ it('requires interpolation values at compile time and reports missing values at 
     // @ts-expect-error A message with placeholders requires its typed values.
     return localizer('es').t('shell.footer')
   }).toThrow('Missing translation value: shell.footer.language')
+})
+
+it('preserves Plotly substitutions while interpolating only application placeholders', () => {
+  expect(localizer('es').t('%{text}<br>%{x:,.3~f} points<extra></extra>')).toBe('%{text}<br>%{x:,.3~f} puntos<extra></extra>')
+  expect(localizer('it').t('%{x:,.3~f} {points}<br>Source rank %{y}<extra>%{fullData.name}</extra>', {
+    points: '%{literal}',
+  })).toBe('%{x:,.3~f} %{literal}<br>Posizione sorgente %{y}<extra>%{fullData.name}</extra>')
 })
 
 it('formats numbers and UTC dates by selected locale without turning missing values into zero', () => {

@@ -31,7 +31,7 @@ it.each(['Contributing timing records', 'Contributing classifications', 'Contrib
     focus.reveal()
     document.activeElement = panel
     flush()
-    expect(document.querySelector).toHaveBeenCalledWith(`section[aria-label="${label}"]`)
+    expect(document.querySelector).toHaveBeenCalledWith(`section[data-evidence="${label}"]`)
     expect(panel.focus).toHaveBeenCalledWith({ preventScroll: true })
     focus.restore()
     expect(opener.focus).not.toHaveBeenCalled()

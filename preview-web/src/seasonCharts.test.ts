@@ -8,6 +8,7 @@ import { leadingPairChart, seasonCharts } from './seasonCharts'
 import type { Championship, Standing } from './types'
 import { ChampionshipContent } from './App'
 import { contenderPointsPoint, leadingPairPoint } from './drillDown'
+import { localizer } from './i18n'
 
 function standing(rider_id: string, points: number, position: number, extra: Partial<Omit<Standing, 'constructor'>> = {}): Standing {
   return { rider_id, rider: rider_id, points, position, number: null, gap: 100 - points,
@@ -141,6 +142,20 @@ describe('evidence-led season chart pairs', () => {
     expect(html).not.toMatch(/pending|inconclusive/i)
   })
 
+  it.each(['es', 'it'] as const)('localizes %s display metadata while preserving source order, fractional points and chart identities', (language) => {
+    const data = championship([standing('Source Rider', 46.5, 1), standing('Other Rider', 41.25, 2)])
+    const original = structuredClone(data)
+    const englishCharts = seasonCharts(data)
+    const translated = seasonCharts(data, localizer(language))
+    expect(translated.layout).toBe(englishCharts.layout)
+    expect(translated.charts.map(chart => chart.id)).toEqual(englishCharts.charts.map(chart => chart.id))
+    expect(translated.charts.map(chart => chart.series.map(series => ({ id: series.id, x: series.x, y: series.y }))))
+      .toEqual(englishCharts.charts.map(chart => chart.series.map(series => ({ id: series.id, x: series.x, y: series.y }))))
+    expect(translated.charts[0].title).not.toBe(englishCharts.charts[0].title)
+    expect(translated.charts[0].series[0].hovertemplate).toContain('%{x:,.3~f}')
+    expect(translated.charts[0].series[0].hovertemplate).toContain(language === 'es' ? 'puntos' : 'punti')
+    expect(data).toEqual(original)
+  })
   it('keeps supplied 9/28/46 scores paired with official ranks without warnings or derived margins', () => {
     const standings = [standing('Agostini', 9, 1, { gap: null }), standing('Carruthers', 28, 2, { gap: null }),
       standing('Pasolini', 46, 3, { gap: null })]
