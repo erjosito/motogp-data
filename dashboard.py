@@ -27,6 +27,7 @@ from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
 from standings_corrections import corrected_standings
+from season_lifecycle import season_activity_status
 from archive_analytics import (
     CATEGORY_ORDER, archive_availability, career_seasons, constructor_eras,
     complete_points, nominal_maximum, points_efficiency, qualifying_proxy,
@@ -1115,6 +1116,8 @@ def show_official_standings(standings, year, correction=None, *, lifecycle_statu
         st.stop()
     needs_verification = final_points_need_verification(standings)
     confirmed_final = lifecycle_status == "official_final"
+    if season_activity_status(int(year)) == "ended":
+        st.caption(t("season_ended"))
     st.subheader(t("official_final_standings" if confirmed_final else "official_unconfirmed_standings"))
     st.caption(t("season_finality_confirmed" if confirmed_final else "season_finality_unknown"))
     if not needs_verification and not correction:
@@ -1138,6 +1141,8 @@ def show_official_standings(standings, year, correction=None, *, lifecycle_statu
 def show_historical_standings(year, family="premier", actual_class=None):
     standings = load_official_standings(year, family, actual_class)
     if standings.empty or not standings["is_final"].all():
+        if season_activity_status(int(year)) == "ended":
+            st.caption(t("season_ended"))
         st.caption(t("historical_standings_method"))
         st.info(t("historical_standings_missing"))
         return
@@ -1312,6 +1317,8 @@ if viz == "🏠 Home":
                 st.button(t("home_explore_championship"), key="home_open_championship", type="primary", width="stretch",
                           on_click=open_championship, args=(selected_year,))
                 st.stop()
+            if season_activity_status(int(selected_year)) == "ended":
+                st.caption(t("season_ended"))
             st.info(t("no_race_sprint_data_for_year", year=selected_year))
             st.caption(t("data_source"))
             st.stop()
@@ -1350,6 +1357,8 @@ if viz == "🏠 Home":
             if not official.empty:
                 show_official_standings(official, selected_year)
             else:
+                if season_activity_status(int(selected_year)) == "ended":
+                    st.caption(t("season_ended"))
                 st.subheader(t("current_standings"))
                 st.dataframe(
                     standings, width="stretch", hide_index=True,
@@ -2195,6 +2204,8 @@ elif viz == "🌍 Championship":
         if not official.empty:
             show_official_standings(official, selected_year)
             st.stop()
+        if season_activity_status(int(selected_year)) == "ended":
+            st.caption(t("season_ended"))
         st.info(t("no_race_sprint_data_for_year", year=selected_year)); st.stop()
 
     events_order, cum, final_pts = championship_points(champ)
@@ -2238,6 +2249,8 @@ elif viz == "🌍 Championship":
     if not official.empty:
         show_official_standings(official, selected_year)
     else:
+        if season_activity_status(int(selected_year)) == "ended":
+            st.caption(t("season_ended"))
         st.subheader(t("current_standings"))
     standings = final_pts.reset_index()
     standings.columns = ["Rider", "Points"]

@@ -25,7 +25,7 @@ from circuit_catalog import catalog as circuit_catalog, circuit_details, circuit
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number, read_number
 from standings_corrections import corrected_standings
-from season_lifecycle import read_season_status, standings_digest
+from season_lifecycle import read_season_status, season_activity_status, standings_digest
 
 app = FastAPI(title="MotoGP Preview API", docs_url="/api/docs", openapi_url="/api/openapi.json")
 api = APIRouter()
@@ -1339,6 +1339,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         data["official_points_inconsistent"] = inconsistent
         data["points_warning"] = points_warning
         data["points_correction"] = correction
+        data["season_activity"] = season_activity_status(season)
         data["lifecycle"] = lifecycle
         data["is_final"] = lifecycle["status"] == "official_final"
         data["story"] = season_story(data)
@@ -1363,6 +1364,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
     data = build_championship(rows, season, category)
     data["standings_source"] = "computed"
     data["is_final"] = False
+    data["season_activity"] = season_activity_status(season)
     data["lifecycle"] = lifecycle
     if official_rows:
         first_points = float(official_rows[0]["points"])

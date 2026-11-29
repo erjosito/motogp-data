@@ -348,7 +348,7 @@ function ChampionshipPage({ season, category, theme }: { season: number; categor
 export function ChampionshipContent({ data, category, theme }: { data: Championship; category: Category; theme: string }) {
   const season = data.season
   const visual = seasonCharts(data)
-  if (!data.standings.length) return <><div className="page-heading"><div><p className="eyebrow">{season} / SEASON STORY</p><h1>{statisticText(data.story.headline)}</h1><p>{statisticText(data.story.accent)}</p></div></div>
+  if (!data.standings.length) return <><div className="page-heading"><div><p className="eyebrow">{season} / SEASON STORY</p><h1>{statisticText(data.story.headline)}</h1><p>{statisticText(data.story.accent)}</p></div>{data.season_activity === 'ended' && <span className="quiet-badge">{season} · Season ended</span>}</div>
     <DataState empty="Standings are unavailable for this season." /><SourceNote><p>{data.story.summary}</p></SourceNote>
     <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
       <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} />)}</div></>
@@ -375,7 +375,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   return <>
     <div className="page-heading"><div><p className="eyebrow">THE BIG PICTURE</p><h1>The title fight.</h1>
       <p>Not just the standings. The story behind them.</p></div>
-      <span className="quiet-badge"><span className="status-dot" />{official ? `${season} · ${officialLabel}` : `Through ${last?.event} · ${dateLabel(last?.date)}`}</span>
+      <span className="quiet-badge">{data.season_activity !== 'ended' && <span className="status-dot" />}{data.season_activity === 'ended' ? `${season} · Season ended` : official ? `${season} · ${officialLabel}` : `Through ${last?.event} · ${dateLabel(last?.date)}`}</span>
     </div>
     <section className="story-card championship-story" aria-labelledby="season-story-title">
       <div className="story-intro">

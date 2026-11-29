@@ -139,6 +139,7 @@ export interface Standing extends Rider {
 
 export interface Championship {
   lifecycle?: SeasonLifecycle
+  season_activity?: 'ended' | 'unknown'
   season: number
   category: Category
   standings: Standing[]

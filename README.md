@@ -975,6 +975,11 @@ python -m unittest test_import_standings test_export_data
 
 ### Reviewed season/class finality
 
+Season completion is recorded separately through 2026 (`season_activity` is
+`ended` for seasons 1949–2026 and `unknown` outside that declared range). This
+operator declaration does not certify standings finality or data completeness;
+2026 imports remain incomplete and are being updated.
+
 The official feed does not assert that a championship is final. `is_final` is
 legacy inferred metadata, not proof. A reviewer can explicitly confirm one
 actual source category after verifying an authoritative final classification and

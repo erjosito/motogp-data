@@ -259,6 +259,18 @@ describe('category selector and navigation', () => {
         expect(updated).toContain('does not establish complete race or timing archives')
       }
     }
+    const ended = renderToStaticMarkup(<ChampionshipContent data={{
+      ...data, season: 2026, season_activity: 'ended', lifecycle: { status: 'unknown', evidence: null },
+    }} category="350cc" theme="dark" />)
+    expect(ended).toContain('2026 · Season ended')
+    expect(ended).toContain('Championship finality is not verified')
+    expect(ended).not.toContain('>CHAMPION</span>')
+    const emptyEnded = renderToStaticMarkup(<ChampionshipContent data={{
+      ...data, season: 2026, season_activity: 'ended', standings: [],
+      coverage: { sessions: 0, classified_sessions: 0, classification_rows: 0, lap_rows: 0 },
+    }} category="350cc" theme="dark" />)
+    expect(emptyEnded).toContain('2026 · Season ended')
+    expect(emptyEnded).toContain('Standings are unavailable for this season.')
   })
 
   it('identifies independently corrected points and preserves the no-margin guard', () => {

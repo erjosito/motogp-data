@@ -85,6 +85,7 @@ class LifecyclePresentationTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 data = response.json()
                 self.assertEqual(data["lifecycle"], status)
+                self.assertEqual(data["season_activity"], "unknown")
                 self.assertEqual(data["is_final"], status["status"] == "official_final")
                 self.assertEqual([(row["position"], row["points"]) for row in data["standings"]], [(1, 100), (2, 99.5)])
                 self.assertEqual((data["rounds"], data["gp_results"]), ([], 0))
@@ -93,6 +94,21 @@ class LifecyclePresentationTests(unittest.TestCase):
                     self.assertEqual(data["story"]["kind"], "close-finish")
                 else:
                     self.assertIn("Finality has not been verified", data["story"]["summary"])
+
+    def test_season_ended_is_independent_of_standings_finality_and_availability(self):
+        client = TestClient(preview_api.app)
+        for season, rows in ((1969, [raw_standing(1969, "500cc")]),
+                             (2026, [raw_standing(2026, "MotoGP")]), (2026, [])):
+            with self.subTest(season=season, rows=len(rows)):
+                results = [rows] if season < 1990 else [rows, []]
+                with patch.object(preview_api, "query", side_effect=results), \
+                     patch.object(preview_api, "championship_coverage", return_value={}):
+                    response = client.get(f"/api/championship?season={season}")
+                self.assertEqual(response.status_code, 200)
+                data = response.json()
+                self.assertEqual(data["season_activity"], "ended")
+                self.assertEqual(data["lifecycle"]["status"], "unknown")
+                self.assertFalse(data["is_final"])
 
     def test_operational_lifecycle_failure_is_not_a_success_shaped_unknown_response(self):
         self.reader.side_effect = pyodbc.OperationalError("08001", "Database unavailable")

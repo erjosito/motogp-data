@@ -1289,7 +1289,8 @@ class DashboardTests(unittest.TestCase):
             display = Mock()
             namespace = {"st": display, "t": translator, "canonical_category": canonical_category,
                          "comparison_categories": ["premier", "intermediate"],
-                         "final_points_need_verification": lambda rows: False}
+                         "final_points_need_verification": lambda rows: False,
+                         "season_activity_status": __import__("season_lifecycle").season_activity_status}
             exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
             for year, source, expected in [(2001, "500cc", "500cc"), (2002, " MotoGP™ ", "MotoGP"),
                                            (2009, "250cc", "250cc"), (2010, "Moto2", "Moto2")]:
@@ -2005,6 +2006,7 @@ class DashboardTests(unittest.TestCase):
                     display = Mock()
                     namespace = {"st": display, "t": translator,
                                  "final_points_need_verification": lambda rows: False,
+                                 "season_activity_status": __import__("season_lifecycle").season_activity_status,
                                  "comparison_categories": None}
                     exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
                     standings = pd.DataFrame([dict(
@@ -2016,6 +2018,7 @@ class DashboardTests(unittest.TestCase):
                     display.subheader.assert_called_once_with(translator(expected))
                     method = "season_finality_confirmed" if status == "official_final" else "season_finality_unknown"
                     self.assertIn(translator(method), [call.args[0] for call in display.caption.call_args_list])
+                    self.assertEqual(translator("season_ended") in [call.args[0] for call in display.caption.call_args_list], year == 1969)
                     self.assertEqual(display.dataframe.call_args.args[0][translator("points")].tolist(), [90])
 
     def test_lifecycle_binds_confirmation_to_exact_displayed_source_snapshot(self):

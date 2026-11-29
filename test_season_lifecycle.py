@@ -21,6 +21,14 @@ def standing_rows(data):
     return rows
 
 
+class SeasonActivityTests(unittest.TestCase):
+    def test_explicit_completion_range_does_not_confirm_future_seasons(self):
+        for year in (1949, 1969, 2025, 2026):
+            self.assertEqual(lifecycle.season_activity_status(year), "ended")
+        for year in (1948, 2027, 2032):
+            self.assertEqual(lifecycle.season_activity_status(year), "unknown")
+
+
 class SeasonLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.data = fixture(2026)

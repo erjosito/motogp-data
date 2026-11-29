@@ -438,9 +438,9 @@ TRANSLATIONS = {
         "it": "Classifica ufficiale attuale (non finale)",
     },
     "official_unconfirmed_standings": {
-        "en": "Official standings (finality unconfirmed)",
-        "es": "Clasificación oficial (finalización sin confirmar)",
-        "it": "Classifica ufficiale (conclusione del campionato non confermata)",
+        "en": "Official standings (final snapshot unverified)",
+        "es": "Clasificación oficial (instantánea final sin verificar)",
+        "it": "Classifica ufficiale (istantanea finale non verificata)",
     },
     "season_finality_confirmed": {
         "en": "Reviewed final-import confirmation matches this season/class snapshot. Championship finality does not establish complete race or timing archives.",
@@ -448,9 +448,14 @@ TRANSLATIONS = {
         "it": "La conferma verificata dell'importazione finale corrisponde a questa istantanea di stagione e categoria. La conclusione del campionato non garantisce archivi completi di gare o tempi.",
     },
     "season_finality_unknown": {
-        "en": "No matching reviewed final-import confirmation is available for this season/class snapshot. Completion is unknown; race and timing coverage remains separate.",
-        "es": "No hay una confirmación revisada de importación final que coincida con esta instantánea de temporada y categoría. La finalización es desconocida; la cobertura de carreras y tiempos es independiente.",
-        "it": "Non è disponibile una conferma verificata dell'importazione finale per questa istantanea di stagione e categoria. La conclusione è sconosciuta; la copertura di gare e tempi resta indipendente.",
+        "en": "No matching reviewed final-import confirmation is available for this stored season/class standings snapshot. This does not indicate whether this season has ended. Race and timing archive coverage is assessed separately.",
+        "es": "No hay una confirmación revisada de importación final que coincida con esta instantánea almacenada de clasificación de temporada y categoría. Esto no indica si la temporada ha terminado. La cobertura de archivos de carreras y tiempos se evalúa por separado.",
+        "it": "Non è disponibile una conferma verificata dell'importazione finale per questa istantanea memorizzata della classifica di stagione e categoria. Questo non indica se la stagione è terminata. La copertura degli archivi di gare e tempi viene valutata separatamente.",
+    },
+    "season_ended": {
+        "en": "Season ended",
+        "es": "Temporada terminada",
+        "it": "Stagione conclusa",
     },
     "season_status_error": {
         "en": "Cannot verify season lifecycle status: {reason}",
