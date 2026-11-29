@@ -162,7 +162,8 @@ def reset_category_selection(state, family):
     """Discard selections that belong to a different category, not navigation."""
     if state.get("_category_scope") != family:
         for key in (*DEPENDENT_WIDGETS, "sel_year", "sel_event_id", "sel_session_label",
-                    "sb_year", "sb_gp", "sb_sess", "_event_scope", "_session_scope", "_analysis_scope"):
+                    "sb_year", "sb_gp", "sb_sess", "_event_scope", "_session_scope", "_analysis_scope",
+                    "_championship_class"):
             state.pop(key, None)
         state["_category_scope"] = family
 
@@ -222,7 +223,7 @@ VIEW_FILTER_KEYS = (
     "_circuit_year", "_circuit_class", "_requested_circuit_key",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
-    "profile_season_destination",
+    "profile_season_destination", "_championship_class",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
     "_linked_session_scope",
 )
@@ -315,6 +316,7 @@ def open_season_report(year, category):
     family = next(family for family, labels in CATEGORY_FAMILIES.items() if actual in labels)
     navigate_report(st.session_state, "nav_season", "viz_championship", {
         "sel_year": int(year), "selected_category": family, "_category_scope": family,
+        "_championship_class": actual,
     })
 
 
@@ -841,21 +843,29 @@ def load_class(sid, yr, family="premier"):
 
 
 @st.cache_data(ttl=300)
-def load_championship(year, family="premier"):
+def load_championship(year, family="premier", actual_class=None):
     if year < 1990:
         return pd.DataFrame()
-    return premier_q("""
+    actual_filter = ""
+    params = [year]
+    if actual_class is not None:
+        actual = canonical_category(actual_class)
+        if actual not in CATEGORY_FAMILIES[family]:
+            raise ValueError("Championship class does not belong to the selected category")
+        actual_filter = " AND REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=?"
+        params.append(actual)
+    return premier_q(f"""
         SELECT e.short_name, e.date_end, r.full_name AS rider, cl.rider_id,
             SUM(cl.points) AS race_pts
         FROM classifications cl
         JOIN sessions s ON cl.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
         JOIN riders r ON cl.rider_id = r.rider_id
-        WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR')
+        WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR'){actual_filter}
         GROUP BY e.short_name, e.date_end, r.full_name, cl.rider_id
         HAVING COUNT(cl.points) = COUNT(*)
         ORDER BY e.date_end
-    """, [year], family=family)
+    """, params, family=family)
 
 
 def championship_points(champ):
@@ -869,15 +879,23 @@ def championship_points(champ):
 
 
 @st.cache_data(ttl=300)
-def load_official_standings(year, family="premier"):
+def load_official_standings(year, family="premier", actual_class=None):
+    actual_filter = ""
+    params = [year]
+    if actual_class is not None:
+        actual = canonical_category(actual_class)
+        if actual not in CATEGORY_FAMILIES[family]:
+            raise ValueError("Championship class does not belong to the selected category")
+        actual_filter = " AND REPLACE(LTRIM(RTRIM(cs.category)), N'™', N'')=?"
+        params.append(actual)
     standings = q(f"""
         SELECT cs.position, cs.rider_id, r.full_name AS rider, cs.points, cs.constructor_name AS constructor,
             cs.category, cs.constructor_id, cs.constructor_name, cs.source_json,
             cs.is_final, cs.source_url
         FROM championship_standings cs JOIN riders r ON r.rider_id=cs.rider_id
-        WHERE cs.season_year=? AND {category_sql(family, 'cs.category')}
+        WHERE cs.season_year=? AND {category_sql(family, 'cs.category')}{actual_filter}
         ORDER BY cs.is_final DESC, cs.position
-    """, [year])
+    """, params)
     if not standings.empty and standings["is_final"].any():
         standings = standings[standings["is_final"].eq(True)]
     return standings
@@ -1117,8 +1135,8 @@ def show_official_standings(standings, year, correction=None, *, lifecycle_statu
         st.caption(f"{t('standings_source')}: {url}")
 
 
-def show_historical_standings(year, family="premier"):
-    standings = load_official_standings(year, family)
+def show_historical_standings(year, family="premier", actual_class=None):
+    standings = load_official_standings(year, family, actual_class)
     if standings.empty or not standings["is_final"].all():
         st.caption(t("historical_standings_method"))
         st.info(t("historical_standings_missing"))
@@ -2159,16 +2177,19 @@ elif viz == "🏆 Classification":
 # =====================================================================
 elif viz == "🌍 Championship":
     st.header(t("championship_header", year=selected_year))
+    actual_class = st.session_state.get("_championship_class")
+    if actual_class is not None:
+        st.caption(f'{t("category")}: {actual_class}')
     if selected_year < 1990:
-        show_historical_standings(selected_year, selected_category)
+        show_historical_standings(selected_year, selected_category, actual_class)
         st.stop()
     st.caption(t("championship_caption"))
 
-    official = load_official_standings(selected_year, selected_category)
+    official = load_official_standings(selected_year, selected_category, actual_class)
     if final_points_need_verification(official):
         show_official_standings(official, selected_year)
         st.stop()
-    champ = load_championship(selected_year, selected_category)
+    champ = load_championship(selected_year, selected_category, actual_class)
 
     if champ.empty:
         if not official.empty:

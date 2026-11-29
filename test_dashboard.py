@@ -398,10 +398,17 @@ class DashboardTests(unittest.TestCase):
         app = self.start_app()
         app.selectbox(key="nav_group").set_value("nav_riders").run()
         app.selectbox(key="profile_season_destination").set_value((2026, "Moto2")).run()
+        self.read_sql.reset_mock()
         app.button(key="profile_open_championship").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox(key="sb_category").value, "intermediate")
         self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        self.assertEqual(app.session_state["_championship_class"], "Moto2")
+        scoped_queries = [call for call in self.read_sql.call_args_list
+                          if "SUM(cl.points) AS race_pts" in call.args[0]
+                          or "FROM championship_standings cs JOIN riders" in call.args[0]]
+        self.assertEqual(len(scoped_queries), 2)
+        self.assertTrue(all(call.kwargs["params"] == [2026, "Moto2"] for call in scoped_queries))
         app.button(key="return_to_report").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox(key="profile_rider").value, "sample-rider")
@@ -2396,6 +2403,37 @@ class PremierScopeTests(unittest.TestCase):
         self.assertEqual(queries[-1][1], {"family": "intermediate"})
         self.assertEqual(queries[-1][0][1], [2026])
 
+    def test_championship_loaders_bind_actual_class_without_changing_family_defaults(self):
+        from category_scope import canonical_category, category_sql
+
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        names = {"load_championship", "load_official_standings"}
+        loaders = [node for node in tree.body
+                   if isinstance(node, ast.FunctionDef) and node.name in names]
+        for loader in loaders:
+            loader.decorator_list = []
+        classification_query = Mock(return_value=pd.DataFrame())
+        standings_query = Mock(return_value=pd.DataFrame())
+        namespace = {
+            "pd": pd, "premier_q": classification_query, "q": standings_query,
+            "CATEGORY_FAMILIES": CATEGORY_FAMILIES,
+            "canonical_category": canonical_category, "category_sql": category_sql,
+        }
+        exec(compile(ast.Module(body=loaders, type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        namespace["load_championship"](2001, "premier", "500cc")
+        self.assertEqual(classification_query.call_args.args[1], [2001, "500cc"])
+        self.assertIn("REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=?",
+                      classification_query.call_args.args[0])
+        namespace["load_official_standings"](1969, "350cc", "350cc")
+        self.assertEqual(standings_query.call_args.args[1], [1969, "350cc"])
+        self.assertIn("REPLACE(LTRIM(RTRIM(cs.category)), N'™', N'')=?",
+                      standings_query.call_args.args[0])
+        namespace["load_official_standings"](1969, "intermediate")
+        self.assertEqual(standings_query.call_args.args[1], [1969])
+        self.assertNotIn("N'™', N'')=?", standings_query.call_args.args[0])
+        with self.assertRaisesRegex(ValueError, "does not belong"):
+            namespace["load_official_standings"](1969, "intermediate", "500cc")
+
     def test_scope_reset_removes_only_dependent_selections(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         names = {"reset_category_selection", "reset_analysis_selection"}
@@ -2408,6 +2446,7 @@ class PremierScopeTests(unittest.TestCase):
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(DASHBOARD), "exec"), namespace)
         state = {"_category_scope": "premier", "sel_year": 2026, "sel_event_id": "old",
                  "sel_session_label": "Race", "sb_gp": "old", "pos_r": ["Old rider"],
+                 "_championship_class": "500cc",
                  "language": "🇮🇹 Italiano", "selected_nav_group": "nav_race"}
         namespace["reset_category_selection"](state, "lightweight")
         self.assertEqual(state, {
