@@ -197,6 +197,9 @@ DEPENDENT_WIDGETS = (
     "constructor_era_source_group", "constructor_era_source_destination", "constructor_era_source_destination_page",
     "bar_race_source_frame", "bar_race_source_item",
     "bar_race_source_destination", "bar_race_source_destination_page",
+    "dominance_source_year", "dominance_source_mode",
+    "dominance_source_destination", "dominance_source_destination_page",
+    "dominance_source_standing_destination", "dominance_source_standing_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -352,6 +355,10 @@ VIEW_FILTER_KEYS = (
     "bar_race_metric", "bar_race_step", "_bar_race_source_scope",
     "_bar_race_source_destination_page_scope", "_bar_race_source_destination_page_chart",
     "_bar_race_source_destination_chart",
+    "_dominance_source_scope", "_dominance_source_chart",
+    "_dominance_source_destination_page_scope", "_dominance_source_destination_page_chart",
+    "_dominance_source_destination_chart", "_dominance_source_standing_page_scope",
+    "_dominance_source_standing_page_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -998,12 +1005,12 @@ def load_championship_source_rows(groups, year, family, actual_class=None):
     ])
 
 
-def load_efficiency_source_rows(groups, year, family, *, include_qualifying=False):
+def load_efficiency_source_rows(groups, year, family, *, include_qualifying=False, race_only=False):
     bindings = []
     for _, group in groups.iterrows():
         bindings.extend([group["rider_season_group_id"], None if pd.isna(group["rider"]) else group["rider"]])
     values = ", ".join(["(CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"] * len(groups))
-    session_types = "'RAC','SPR','Q'" if include_qualifying else "'RAC','SPR'"
+    session_types = "'RAC'" if race_only else "'RAC','SPR','Q'" if include_qualifying else "'RAC','SPR'"
     return premier_q(f"""
         SELECT g.rider_season_group_id, e.event_id, e.season_year, s.category,
             s.session_id, s.session_type, s.session_number, c.rider_id, r.full_name AS rider, c.points,
@@ -1941,6 +1948,81 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def render_dominance_sources(champ, sources, family, channels):
+    scope = (family, tuple((int(year), source["champion"]) for year, source in sources.items()))
+    choices = {json.dumps([int(year), mode]): (int(year), mode)
+               for year in sources for mode in ("standings", "rates", "all")}
+    if st.session_state.get("_dominance_source_scope") != scope:
+        st.session_state["dominance_source_year"] = None
+        st.session_state["dominance_source_mode"] = "standings"
+        st.session_state["_dominance_source_scope"] = scope
+        st.session_state["_dominance_source_chart"] = {}
+    chart_state = st.session_state.setdefault("_dominance_source_chart", {})
+    for channel, selection in channels:
+        try:
+            chosen = selected_chart_group(selection["selection"]["points"], choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            chart_state.pop(channel, None)
+        elif chart_state.get(channel) != chosen:
+            st.session_state["dominance_source_year"], st.session_state["dominance_source_mode"] = choices[chosen]
+            chart_state[channel] = chosen
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("dominance_source_method"))
+        if st.session_state.get("dominance_source_year") not in sources:
+            st.session_state["dominance_source_year"] = None
+        year = st.selectbox(t("season"), list(sources), index=None, key="dominance_source_year")
+        modes = {"standings": t("dominance_source_standings"), "rates": t("champion_rates_title"),
+                 "all": t("dominance_source_all")}
+        mode = st.selectbox(t("metric"), list(modes), key="dominance_source_mode", format_func=modes.get)
+        if year is None:
+            return
+        if mode == "standings":
+            records = sources[year]["standings"]
+            records = page_source_records(records, "dominance_source_standing",
+                                          scope=(scope, year, mode),
+                                          identity_columns=("season_year", "category", "rider_id"))
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_standing_actions(records, "dominance_source_standing")
+            return
+        parents = champ[champ["season_year"].eq(year)].copy()
+        if mode == "rates":
+            parents = parents[parents["rider"].eq(sources[year]["champion"])]
+        st.caption(t("contributing_record_count", count=int(parents["races"].sum())))
+        if parents.empty:
+            return
+        parents["rider_season_group_id"] = [
+            json.dumps([int(row.season_year), None if pd.isna(row.rider) else row.rider])
+            for row in parents.itertuples()
+        ]
+        records = load_efficiency_source_rows(parents, year, family, race_only=True)
+        counts = records.groupby("rider_season_group_id").size()
+        expected = parents.set_index("rider_season_group_id")["races"]
+        if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
+            st.error(t("navigation_error", reason="Source rows do not match original dominance SQL race counts"))
+            st.stop()
+        for row in parents.itertuples():
+            members = records[records["rider_season_group_id"].eq(row.rider_season_group_id)]
+            points = pd.to_numeric(members["points"])
+            if (points.isna().any() or
+                not math.isclose(float(points.sum()), float(row.pts), rel_tol=1e-12, abs_tol=1e-9) or
+                members["position"].eq(1).sum() != row.wins or
+                members["position"].le(3).sum() != row.podiums):
+                st.error(t("navigation_error", reason="Source totals do not match original dominance SQL groups"))
+                st.stop()
+        records["win_input"] = records["position"].eq(1)
+        records["podium_input"] = records["position"].le(3)
+        champion_groups = parents.loc[parents["rider"].eq(sources[year]["champion"]), "rider_season_group_id"]
+        records["champion_input"] = records["rider_season_group_id"].isin(champion_groups)
+        records = page_source_records(records, "dominance_source_destination", scope=(scope, year, mode))
+        st.dataframe(records, hide_index=True, width="stretch")
+        if not records.empty:
+            render_session_actions(records, "dominance_source_destination")
 
 
 def load_bar_race_source_rows(groups, constructor, family):
@@ -7598,6 +7680,7 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         rows = []
+        dominance_sources = {}
         for yr, grp in champ.groupby("season_year"):
             official = load_official_standings(int(yr), selected_category)
             if final_points_need_verification(official):
@@ -7613,6 +7696,10 @@ elif viz == "📈 Cross-Year":
             if len(top2) < 2:
                 continue
             p1, p2 = top2.iloc[0], top2.iloc[1]
+            dominance_sources[int(yr)] = {
+                "standings": official.head(2).assign(season_year=int(yr)),
+                "champion": p1["rider"],
+            }
             rows.append({
                 "Year": str(int(yr)),
                 "Champion": p1["rider"],
@@ -7631,26 +7718,40 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         # Margin over runner-up
+        dom["_standing_source"] = [json.dumps([int(year), "standings"]) for year in dom["Year"]]
+        dom["_rate_source"] = [json.dumps([int(year), "rates"]) for year in dom["Year"]]
         fig = px.bar(dom, x="Year", y="Margin", text="Champion",
+                     custom_data=["_standing_source"],
                      title=t("champion_margin_title"),
                      color="Margin", color_continuous_scale="RdYlGn")
         fig.update_layout(height=420, coloraxis_showscale=False)
         fig.update_traces(textposition="outside", textfont_size=10)
-        st.plotly_chart(fig, width="stretch")
+        margin_selection = st.plotly_chart(
+            fig, width="stretch", key=f"dominance_margin_{selected_category}_{tuple(dom['Year'])}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Win rate + podium rate
         fig2 = go.Figure()
         fig2.add_trace(go.Bar(x=dom["Year"], y=dom["Win Rate %"], name=t("ranking_win_rate"),
+                              customdata=dom[["_rate_source"]].values,
                               marker_color="#FFD700", text=dom["Win Rate %"].astype(str) + "%",
                               textposition="outside"))
         fig2.add_trace(go.Bar(x=dom["Year"], y=dom["Podium Rate %"], name=t("ranking_podium_rate"),
+                              customdata=dom[["_rate_source"]].values,
                               marker_color="#C0C0C0", text=dom["Podium Rate %"].astype(str) + "%",
                               textposition="outside"))
         fig2.update_layout(height=420, title=t("champion_rates_title"),
                            barmode="group", yaxis_title="%")
-        st.plotly_chart(fig2, width="stretch")
+        rate_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"dominance_rates_{selected_category}_{tuple(dom['Year'])}",
+            on_select="rerun", selection_mode="points",
+        )
 
-        st.dataframe(with_season_category(dom, "Year", selected_category), width="stretch", hide_index=True)
+        st.dataframe(with_season_category(dom.drop(columns=["_standing_source", "_rate_source"]),
+                                        "Year", selected_category), width="stretch", hide_index=True)
+        render_dominance_sources(champ, dominance_sources, selected_category,
+                                 [("margin", margin_selection), ("rates", rate_selection)])
 
     # --- Nationality Trends ---
     elif cross == t("cross_nationality_trends"):

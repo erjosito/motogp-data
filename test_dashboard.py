@@ -4783,6 +4783,107 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
+    def test_dominance_sources_separate_standings_scores_from_full_race_rates_and_return(self):
+        incomplete = False
+
+        def query(sql, conn=None, params=None):
+            if "HAVING COUNT(c.points)=COUNT(*)" in sql and "COUNT(*) AS races" in sql:
+                self.assertIn("s.session_type = 'RAC' AND e.season_year>=1990", sql)
+                return pd.DataFrame([
+                    dict(season_year=2026, rider="Shared Name", pts=24, wins=1, podiums=2, races=53),
+                    dict(season_year=2026, rider="Runner", pts=20, wins=0, podiums=1, races=1),
+                ])
+            if "SELECT cs.position, cs.rider_id" in sql:
+                return pd.DataFrame([
+                    dict(position=position, rider_id=identity, rider=name, points=points,
+                         constructor="Ducati", category=" MotoGP™ ", constructor_id="bike",
+                         constructor_name="Ducati", source_json="{}", is_final=True,
+                         source_url="https://example.test/standings")
+                    for position, identity, name, points in [
+                        (1, "a", "Shared Name", 100), (2, "b", "Runner", 75), (3, "c", "Other", 60),
+                    ]
+                ])
+            if "SELECT g.rider_season_group_id" in sql:
+                self.assertIn("s.session_type IN ('RAC')", sql)
+                rows = []
+                for group, name in zip(params[:-1:2], params[1:-1:2]):
+                    entries = [
+                        (f"aaa-{index:03d}", "a", 0, 5, "INSTND", "FINISHED") for index in range(50)
+                    ] + [
+                        ("por-race", "a", 25, 1, "INSTND", "FINISHED"),
+                        ("zz-negative", "b", -1, 2, "OUTSTND", "FINISHED"),
+                        ("zz-dns", "b", 0, None, "NOTSTARTED", "CANCELLED"),
+                    ] if name == "Shared Name" else [("zz-runner", "c", 20, 2, "INSTND", "FINISHED")]
+                    for session, identity, points, position, status, session_status in entries:
+                        rows.append(dict(
+                            rider_season_group_id=group, season_year=2026, event_id="por", category="MotoGP",
+                            session_id=session, session_type="RAC", session_number=None, rider_id=identity,
+                            rider=name.upper(), points=points, position=position, status=status,
+                            source_kind="official-api", session_status=session_status, session_label="Race",
+                            short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City",
+                        ))
+                result = pd.DataFrame(rows)
+                return result[result["session_id"].ne("por-race")] if incomplete else result
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+
+        def select_rates(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("dominance_rates_"):
+                return {"selection": {"points": [{"customdata": [json.dumps([2026, "rates"])]}]}}
+            return result
+
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_season_dominance")},
+        }
+        with patch("streamlit.plotly_chart", side_effect=select_rates):
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            dom = next(table.value for table in app.dataframe if "Margin" in table.value)
+            self.assertEqual(dom[["Points", "Runner-up Pts", "Margin", "Races"]].iloc[0].tolist(),
+                             [100, 75, 25, 53])
+            self.assertEqual(dom[["Win Rate %", "Podium Rate %"]].iloc[0].tolist(), [1.9, 3.8])
+            app.number_input(key="dominance_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "champion_input" in table.value)
+            self.assertEqual(len(records), 3)
+            self.assertEqual(set(records["points"]), {25, -1, 0})
+            self.assertEqual(records["win_input"].sum(), 1)
+            self.assertEqual(records["podium_input"].sum(), 2)
+            record = ("por-race", "a")
+            app.selectbox(key="dominance_source_destination").set_value(record).run()
+            app.button(key="dominance_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="dominance_source_year").value, 2026)
+            self.assertEqual(app.selectbox(key="dominance_source_mode").value, "rates")
+            self.assertEqual(app.number_input(key="dominance_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="dominance_source_destination").value, record)
+            app.selectbox(key="dominance_source_mode").set_value("all").run()
+            app.number_input(key="dominance_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "champion_input" in table.value)
+            self.assertEqual(len(records), 4)
+            self.assertEqual(records["champion_input"].sum(), 3)
+            app.selectbox(key="dominance_source_mode").set_value("standings").run()
+            standings = next(table.value for table in app.dataframe if "source_url" in table.value)
+            self.assertEqual(standings["points"].tolist(), [100, 75])
+            self.assertEqual(standings["category"].tolist(), [" MotoGP™ "] * 2)
+            app.selectbox(key="dominance_source_standing_destination").set_value(
+                (2026, " MotoGP™ ", "a")
+            ).run()
+            self.assertTrue(any(button.key == "dominance_source_standing_open_season" for button in app.button))
+            self.assertTrue(any(button.key == "dominance_source_standing_open_rider" for button in app.button))
+            self.assertTrue(any(button.url == "https://example.test/standings" for button in app.link_button))
+        incomplete = True
+        app.selectbox(key="dominance_source_mode").set_value("rates").run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("SQL race counts" in value.value for value in app.error))
+
     def test_bar_race_frame_sources_keep_intervening_inputs_and_exact_return(self):
         translator = get_translator("en")
 

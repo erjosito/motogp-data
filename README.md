@@ -622,6 +622,13 @@ Wins/points eligibility, original cumulative order and animation are unchanged.
 Exact bounded actions retain metric, sampling step, frame, item, page and row.
 Animation-frame tap navigation is not claimed.
 
+Season Dominance margin sources retain the original stored top-two standing
+rows, including raw class and rider UUIDs, with exact standing actions. Rate
+sources retain the champion's complete SQL year/name RAC cohort; all-group mode
+exposes every eligible 1990+ complete-point group from the original query.
+Standings and race scores remain separate, and the stored-final selection is
+unchanged rather than newly reviewed. Sources retain year, mode, page and row.
+
 Race Competitiveness sources expose the complete original RAC position-at-most-5
 query rows for each year. Winner and parsed-gap flags identify inputs to the
 existing race counts, distinct display-name counts and P2/P3/P5 means without
