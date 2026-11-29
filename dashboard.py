@@ -189,6 +189,8 @@ DEPENDENT_WIDGETS = (
     "career_source_destination", "career_source_destination_page",
     "sector_min_source_rider", "sector_min_source_metric",
     "sector_min_source_destination", "sector_min_source_destination_page",
+    "speed_max_source_rider", "speed_max_source_destination", "speed_max_source_destination_page",
+    "speed_sample_source_destination", "speed_sample_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -307,6 +309,10 @@ VIEW_FILTER_KEYS = (
     "_career_source_destination_page_chart", "_career_source_destination_chart",
     "_sector_min_source_destination_page_scope", "_sector_min_source_destination_page_chart",
     "_sector_min_source_destination_chart",
+    "_speed_max_source_chart", "_speed_max_source_destination_page_scope",
+    "_speed_max_source_destination_page_chart", "_speed_max_source_destination_chart",
+    "_speed_sample_source_destination_page_scope", "_speed_sample_source_destination_page_chart",
+    "_speed_sample_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -2730,19 +2736,48 @@ elif viz == "⚡ Speed Trap":
         fig = px.bar(ms.head(22), x="Rider", y="Top Speed (km/h)",
                      hover_data={"Season": True, "GP": True, "Session": True},
                      title=t("max_speed_per_rider"), color="Top Speed (km/h)",
-                     color_continuous_scale="Turbo")
+                     color_continuous_scale="Turbo", custom_data=["Rider"])
     else:
         ms = vf.groupby("rider")["speed_kmh"].max().sort_values(ascending=False).reset_index()
         ms.columns = ["Rider", "Top Speed (km/h)"]
         fig = px.bar(ms.head(22), x="Rider", y="Top Speed (km/h)",
                      title=t("max_speed_per_rider"), color="Top Speed (km/h)",
-                     color_continuous_scale="Turbo")
+                     color_continuous_scale="Turbo", custom_data=["Rider"])
 
     smin, smax = ms["Top Speed (km/h)"].min(), ms["Top Speed (km/h)"].max()
     margin = max(2, (smax - smin) * 0.15)
     fig.update_layout(height=450, xaxis_tickangle=-45, coloraxis_showscale=False,
                       yaxis=dict(range=[smin - margin, smax + margin]))
-    st.plotly_chart(fig, width="stretch")
+    maximum_selection = st.plotly_chart(
+        fig, width="stretch", key=f"speed_maxima_{tuple(vf['session_id'].unique())}_{tuple(sel)}",
+        on_select="rerun", selection_mode="points",
+    )
+    try:
+        selected = selected_chart_group(maximum_selection["selection"]["points"], ms["Rider"].tolist())
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    if selected is None:
+        st.session_state.pop("_speed_max_source_chart", None)
+    elif st.session_state.get("_speed_max_source_chart") != selected:
+        st.session_state["speed_max_source_rider"] = selected
+        st.session_state["_speed_max_source_chart"] = selected
+    if st.session_state.get("speed_max_source_rider") not in ms["Rider"].tolist():
+        st.session_state["speed_max_source_rider"] = None
+    source_rider = st.selectbox(
+        t("speed_max_source_rider"), ms["Rider"].tolist(), index=None, key="speed_max_source_rider",
+    )
+    if source_rider is not None:
+        inputs = vf[vf["rider"].eq(source_rider)].copy()
+        inputs["maximum_input"] = inputs["speed_kmh"].eq(
+            ms.loc[ms["Rider"].eq(source_rider), "Top Speed (km/h)"].iloc[0])
+        if has_context:
+            inputs["parent_context_input"] = inputs.index == idx.loc[source_rider]
+        render_lap_sources(
+            inputs, "speed_max_source_destination",
+            scope=(tuple(vf["session_id"].unique()), tuple(sel), source_rider),
+            caption=t("classic_speed_maximum_evidence_method"),
+        )
 
     if sel:
         f = vf
@@ -2766,13 +2801,24 @@ elif viz == "⚡ Speed Trap":
                               hover_data=["season", "session", "lap_number"],
                               title=t("speed_across_gp"),
                               labels={"gp": t("grand_prix_label"), "speed_kmh": t("kmh")},
-                              category_orders={"gp": gp_order})
+                              category_orders={"gp": gp_order},
+                              custom_data=["session_id", "rider_id", "lap_number"])
             fig3.update_layout(height=400, xaxis_tickangle=-45, yaxis=dict(range=[spd_floor, spd_ceil]))
         else:
             fig3 = px.line(f, x="lap_number", y="speed_kmh", color="rider", markers=True,
-                           title=t("speed_per_lap"), labels={"lap_number": t("lap"), "speed_kmh": t("kmh")})
+                           title=t("speed_per_lap"), labels={"lap_number": t("lap"), "speed_kmh": t("kmh")},
+                           custom_data=["session_id", "rider_id", "lap_number"])
             fig3.update_layout(height=400, hovermode="x unified", yaxis=dict(range=[spd_floor, spd_ceil]))
-        st.plotly_chart(fig3, width="stretch")
+        speed_selection = st.plotly_chart(
+            fig3, width="stretch", key=f"speed_samples_{tuple(f['session_id'].unique())}_{tuple(sel)}",
+            on_select="rerun", selection_mode="points",
+        )
+        render_lap_sources(
+            f, "speed_sample_source_destination",
+            scope=(tuple(f["session_id"].unique()), tuple(sel)),
+            caption=t("classic_speed_sample_evidence_method"),
+            chart_record=lap_selection_record(speed_selection, f),
+        )
 
 
 # =====================================================================

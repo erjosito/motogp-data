@@ -1700,6 +1700,96 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(inputs["Best_minimum_input"].all())
         self.assertEqual(inputs["T1_minimum_input"].sum(), 1)
 
+    def test_speed_sources_keep_raw_pit_invalid_time_ties_exact_points_and_empty_scope(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                first = rows["rider_id"].eq("rider-1")
+                rows.loc[first & rows["lap_number"].eq(1), "speed_kmh"] = 0
+                rows.loc[first & rows["lap_number"].isin([2, 3]), "speed_kmh"] = 350
+                rows.loc[first & rows["lap_number"].eq(3), ["lap_time", "is_pit"]] = ["invalid", True]
+                rows.loc[rows["rider_id"].eq("rider-2") & rows["lap_number"].eq(3), "speed_kmh"] = -1
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        native_plotly = st.plotly_chart
+        record = ("por-race", "rider-1", 3)
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("speed_maxima_"):
+                self.assertIn("Sample Rider 1", figure.data[0].customdata[:, 0].tolist())
+                self.assertIn(350, figure.data[0].y.tolist())
+                return {"selection": {"points": [{"customdata": ["Sample Rider 1"]}]}}
+            if kwargs.get("key", "").startswith("speed_samples_"):
+                trace = next(trace for trace in figure.data if trace.name == "Sample Rider 1")
+                self.assertEqual([row[:3] for row in trace.customdata.tolist()], [
+                    ["por-race", "rider-1", 2], list(record),
+                ])
+                return {"selection": {"points": [{"customdata": list(record)}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.radio(key="view_nav_race").set_value("viz_speed").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            maximum = next(table.value for table in app.dataframe if "maximum_input" in table.value)
+            self.assertEqual(maximum["lap_number"].tolist(), [2, 3])
+            self.assertTrue(maximum["maximum_input"].all())
+            self.assertEqual(maximum["is_pit"].tolist(), [False, True])
+            self.assertEqual(app.selectbox(key="speed_sample_source_destination").value, record)
+            inputs = [table.value for table in app.dataframe if "lap_number" in table.value]
+            self.assertEqual([len(rows) for rows in inputs], [2, 7, 1])
+            self.assertEqual(inputs[-1]["lap_time"].tolist(), ["invalid"])
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="speed_max_source_rider").value, "Sample Rider 1")
+            self.assertEqual(app.selectbox(key="speed_sample_source_destination").value, record)
+            app.multiselect(key="spd_r").set_value([]).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="spd_r").value, [])
+            self.assertEqual(app.selectbox(key="speed_max_source_rider").value, "Sample Rider 1")
+            self.assertFalse(any(widget.key == "speed_sample_source_destination" for widget in app.selectbox))
+            maximum = next(table.value for table in app.dataframe if "maximum_input" in table.value)
+            self.assertEqual(len(maximum), 2)
+            app.selectbox(key="speed_max_source_rider").set_value("Sample Rider 2").run()
+            self.assertEqual(app.selectbox(key="speed_max_source_rider").value, "Sample Rider 2")
+
+    def test_speed_context_sources_keep_original_first_idxmax_row_and_all_session_ties(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "l.lap_number, l.lap_time" in sql:
+                rows["session_id"] = "por-race"
+                rows.loc[rows["rider_id"].eq("rider-1"), "speed_kmh"] = 400
+                if "WHERE s.event_id = ?" in sql:
+                    sprint = rows[rows["rider_id"].eq("rider-1")].copy()
+                    sprint["session_id"] = "por-sprint"
+                    sprint["session"] = "Sprint"
+                    sprint["session_type"] = "SPR"
+                    rows = pd.concat([rows, sprint], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_speed").run()
+        app.selectbox(key="sb_sess").set_value("All").run()
+        app.selectbox(key="speed_max_source_rider").set_value("Sample Rider 1").run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        inputs = next(table.value for table in app.dataframe if "maximum_input" in table.value)
+        self.assertEqual(len(inputs), 6)
+        self.assertTrue(inputs["maximum_input"].all())
+        context = inputs[inputs["parent_context_input"]]
+        self.assertEqual(context["session_id"].tolist(), ["por-race"])
+        self.assertEqual(context["lap_number"].tolist(), [1])
+        self.assertEqual(context["session"].tolist(), ["Race"])
+        self.assertEqual(set(inputs["session_id"]), {"por-race", "por-sprint"})
+
     def test_degradation_sources_identify_dots_preserve_raw_labels_and_known_order_return(self):
         missing_run = False
 

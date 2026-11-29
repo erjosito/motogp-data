@@ -513,6 +513,14 @@ Derived cells and ideal laps are not assigned fabricated raw lap identities.
 Heatmap cell-click selection is not claimed: bounded keyboard lap selection,
 manual pages and source/metric/row circuit return provide the evidence path.
 
+Speed Trap maximum bars select name groups with complete raw positive-speed
+inputs and all maximum ties. Context mode retains the original first-`idxmax`
+row separately. Observed speed-trend points select exact session/rider/lap
+records; the bounded keyboard sample table also covers distribution inputs,
+without assigning raw identities to derived box statistics. Pit laps and
+invalid/missing lap times remain eligible when speed is positive: no pace
+cleaning is added. Empty rider selection still means all names for maxima.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

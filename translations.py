@@ -69,6 +69,17 @@ TRANSLATIONS = {
         "it": "Evidenza da tastiera di una cella derivata: tutti i campioni interpretati non mancanti del settore nel gruppo caricato, inclusa la base delta. Indicatori dei minimi del nome selezionato e globale conservano i pari merito. Zeri restano ammissibili; nessun filtro positivo o nuova pulizia. Un minimo/delta non è un singolo giro.",
     },
     "sector_min_source_rider": {"en": "Inspect rider-name minima", "es": "Examinar mínimos del nombre del piloto", "it": "Esamina minimi del nome pilota"},
+    "speed_max_source_rider": {"en": "Inspect rider-name maximum speed", "es": "Examinar velocidad máxima del nombre del piloto", "it": "Esamina velocità massima del nome pilota"},
+    "classic_speed_maximum_evidence_method": {
+        "en": "Complete raw positive-speed inputs for this maximum-speed name group, not pace-cleaned laps. Maximum flags retain every tie; when context is shown, parent_context_input retains the original first idxmax row. Pit laps and missing/invalid lap times are still eligible. A maximum bar identifies a derived name group, not one raw lap.",
+        "es": "Entradas completas de velocidad positiva sin limpieza de ritmo para este nombre. Marcas de máximo conservan empates; parent_context_input conserva el primer idxmax cuando se muestra contexto. Vueltas en boxes y tiempos ausentes/inválidos siguen elegibles. La barra identifica un grupo derivado, no una vuelta.",
+        "it": "Input completi di velocità positiva senza pulizia ritmo per questo nome. Indicatori di massimo conservano pari merito; parent_context_input conserva il primo idxmax quando il contesto è mostrato. Giri ai box e tempi mancanti/non validi restano ammissibili. La barra identifica un gruppo derivato, non un giro.",
+    },
+    "classic_speed_sample_evidence_method": {
+        "en": "All raw positive-speed samples used by the selected rider-name distribution and observed trend. Exact trend dots identify session/rider/lap records; derived box statistics do not. No pit, pace, or lap-time validity filter is added, and missing/zero/negative speed exclusions remain unchanged.",
+        "es": "Todas las muestras de velocidad positiva usadas por la distribución y tendencia. Puntos observados identifican sesión/piloto/vuelta; estadísticas de caja no. No se añaden filtros de boxes, ritmo o validez del tiempo; exclusiones de velocidad ausente/cero/negativa no cambian.",
+        "it": "Tutti i campioni di velocità positiva usati da distribuzione e andamento. Punti osservati identificano sessione/pilota/giro; statistiche box no. Nessun filtro box, ritmo o validità tempo aggiunto; esclusioni di velocità mancante/zero/negativa restano invariate.",
+    },
     "classic_sector_ideal_evidence_method": {
         "en": "Complete cleaned inputs for this rider-name Best/Ideal comparison. Best and each sector's minimum flag preserve ties and their exact recorded laps; an ideal lap may combine different laps and is never assigned one fabricated lap identity. All four sector minima are still required for Ideal, and raw missing/invalid sector text is retained.",
         "es": "Entradas limpias completas del nombre para Mejor/Ideal. Marcas de mejor vuelta y mínimos conservan empates y vueltas exactas; una ideal puede combinar vueltas distintas y no recibe identidad inventada. Se requieren cuatro mínimos; se conserva texto ausente/inválido.",
