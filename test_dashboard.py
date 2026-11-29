@@ -164,6 +164,38 @@ def sample_query(sql, conn=None, params=None):
     raise AssertionError(f"Unmocked dashboard query: {sql}")
 
 
+def sample_grid_query(sql, conn=None, params=None):
+    if "s.category, s.session_number" in sql:
+        return pd.DataFrame([
+            dict(event_id="por", season_year=2026, category="MotoGP",
+                 session_number=stage, rider_id=rider, position=position)
+            for stage, riders in [(1, ["a", "b", "q1-only", "dns"]),
+                                  (2, ["a", "b", *map(str, range(10))])]
+            for position, rider in enumerate(riders, 1)
+        ])
+    if "c.position AS finish_pos, c.status" in sql:
+        return pd.DataFrame([
+            dict(event_id="por", season_year=2026, short_name="POR", category="MotoGP",
+                 session_id=f"por-{suffix}", session_type=race_type, rider_id=rider,
+                 rider="Shared Name" if rider in ("a", "b") else rider,
+                 finish_pos=position, status=status, session_label=label,
+                 session_status="FINISHED", source_kind="external" if position is None else "official-api",
+                 points=None if position is None else 25 - position,
+                 circuit_name="Sample Circuit", circuit_place="Sample City")
+            for race_type, suffix, label, entries in [
+                ("RAC", "race", "Race", [("a", 1, "INSTND"), ("b", None, "OUTSTND"),
+                                       ("q1-only", 3, "INSTND"), ("dns", None, "NOTSTARTED")]),
+                ("SPR", "sprint", "Sprint", [("a", 1, "INSTND"), ("b", 2, "INSTND")]),
+            ]
+            for rider, position, status in entries
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "q1-only"]
+        rows.loc[1, ["position", "points", "status", "source_kind"]] = [None, None, "OUTSTND", "external"]
+    return rows
+
+
 class DashboardTests(unittest.TestCase):
     def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
         def grouped_query(sql, conn=None, params=None):
@@ -1313,27 +1345,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(table["Champion Pts"].tolist(), [900])
 
     def test_grid_proxy_includes_unclassified_starters_in_conversion_denominator(self):
-        def qualifying(sql, conn=None, params=None):
-            if "s.category, s.session_number" in sql:
-                return pd.DataFrame([
-                    dict(event_id="por", season_year=2026, category="MotoGP",
-                         session_number=stage, rider_id=rider, position=position)
-                    for stage, riders in [(1, ["a", "b", "q1-only", "dns"]),
-                                          (2, ["a", "b", *map(str, range(10))])]
-                    for position, rider in enumerate(riders, 1)
-                ])
-            if "c.position AS finish_pos, c.status" in sql:
-                return pd.DataFrame([
-                    dict(event_id="por", season_year=2026, short_name="POR", category="MotoGP",
-                         session_id="por-race", session_type="RAC", rider_id=rider,
-                         rider=rider, finish_pos=position, status=status)
-                    for rider, position, status in [
-                        ("a", 1, "INSTND"), ("b", None, "OUTSTND"),
-                        ("q1-only", 3, "INSTND"), ("dns", None, "NOTSTARTED"),
-                    ]
-                ])
-            return sample_query(sql, conn, params)
-        self.read_sql.side_effect = qualifying
+        self.read_sql.side_effect = sample_grid_query
         app = self.start_app()
         app.session_state["selected_view_nav_season"] = "viz_grid"
         app.selectbox(key="nav_group").set_value("nav_season").run()
@@ -1342,6 +1354,69 @@ class DashboardTests(unittest.TestCase):
         app.slider[1].set_value(13).run()
         self.assertFalse(app.exception)
         self.assertIn("66.7%", " ".join(element.value for element in app.markdown))
+        records = app.dataframe[0].value
+        self.assertEqual(records["rider_id"].tolist(), ["a", "b", "q1-only"])
+        self.assertEqual(records["category"].unique().tolist(), ["MotoGP"])
+        unclassified = records[records["rider_id"].eq("b")].iloc[0]
+        self.assertTrue(pd.isna(unclassified["finish_pos"]))
+        self.assertTrue(pd.isna(unclassified["points"]))
+        self.assertEqual(unclassified["source_kind"], "external")
+        app.selectbox(key="grid_source_metric").set_value("in_top").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a", "q1-only"])
+        app.selectbox(key="grid_source_metric").set_value("starters").run()
+        app.radio(key="grid_race_type").set_value("both").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 5)
+        app.selectbox(key="grid_source_destination").set_value(("por-race", "b")).run()
+        app.button(key="grid_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_season").value, "viz_grid")
+        self.assertEqual(app.radio(key="grid_race_type").value, "both")
+        self.assertEqual(app.slider(key="grid_start_top").value, 13)
+        self.assertEqual(app.selectbox(key="grid_source_destination").value, ("por-race", "b"))
+        self.assertEqual(len(app.dataframe[0].value), 5)
+
+    def test_grid_bar_selection_and_keyboard_scope_use_exact_contributors(self):
+        self.read_sql.side_effect = sample_grid_query
+        native_plotly = st.plotly_chart
+        source_groups = []
+        selected_points = [{"customdata": ["top:1"]}]
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("grid_conversion_"):
+                source_groups.extend(row[0] for row in figure.data[0].customdata)
+                return {"selection": {"points": selected_points}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_grid"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 1)
+            self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+            self.assertEqual(source_groups[:10], [f"top:{value}" for value in range(1, 11)])
+            app.selectbox(key="grid_source_threshold").set_value(10).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a", "b"])
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 10)
+            self.assertTrue(any("por-race · a" in label for label in app.selectbox(key="grid_source_destination").options))
+            self.assertTrue(any("por-race · b" in label for label in app.selectbox(key="grid_source_destination").options))
+            app.selectbox(key="language").select("🇪🇸 Español").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 10)
+            self.assertEqual(app.radio(key="grid_race_type").value, "RAC")
+            selected_points = [{"customdata": ["top:999"]}]
+            app.run()
+            self.assertTrue(app.error)
+            self.assertFalse(app.exception)
 
     def test_views_restore_their_own_filters_without_inheriting_category(self):
         app = self.start_race_analysis()

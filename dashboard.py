@@ -24,6 +24,7 @@ from category_scope import (
 )
 from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
+from classic_grid_evidence import grid_contributors
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
@@ -155,7 +156,9 @@ def premier_q(sql, params=None, family=None):
 DEPENDENT_WIDGETS = (
     "lap_r", "rhythm_n", "dist_chart_type",
     "pos_r", "dist_r", "dist_sector", "tyre_r", "spd_r", "rel_yrs",
-    "grid_yrs", "pp_yr", "bump_yr", "bump_n", "career_riders",
+    "grid_yrs", "grid_race_type", "grid_finish_top", "grid_start_top",
+    "grid_source_threshold", "grid_source_metric", "grid_source_destination",
+    "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
 
@@ -225,6 +228,7 @@ VIEW_FILTER_KEYS = (
     "profile_rival", "_profile_rider", "circuit_selection",
     "_circuit_year", "_circuit_class",
     "_requested_circuit_key",
+    "_grid_evidence_scope", "_grid_source_chart",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -385,7 +389,7 @@ def render_session_actions(records, key, chart_record=None):
         t("select_source_race"), list(choices), index=None, key=key,
         format_func=lambda value: (
             f"{choices[value]['season_year']} · {choices[value]['category']} · "
-            f"{choices[value]['short_name']} · {choices[value]['session_label']} · {value[0]}"
+            f"{choices[value]['short_name']} · {choices[value]['session_label']} · {value[0]} · {value[1]}"
         ),
     )
     if identity is None:
@@ -1274,7 +1278,9 @@ def load_qualifying_proxy(family="premier"):
     """, family=family)
     races = premier_q("""
         SELECT e.event_id, e.season_year, e.short_name, s.category, s.session_id,
-            s.session_type, c.rider_id, r.full_name AS rider, c.position AS finish_pos, c.status
+            s.session_type, c.rider_id, r.full_name AS rider, c.position AS finish_pos, c.status,
+            s.session_label, s.status AS session_status, c.source_kind, c.points,
+            e.circuit_name, e.circuit_place
         FROM classifications c JOIN sessions s ON c.session_id=s.session_id
         JOIN events e ON e.event_id=s.event_id JOIN riders r ON r.rider_id=c.rider_id
         WHERE s.session_type IN ('RAC','SPR') AND s.status='FINISHED'
@@ -2659,16 +2665,19 @@ elif viz == "🏁 Grid Advantage":
     st.header(t("grid_advantage_header"))
     st.caption(t("qualifying_proxy_method"))
 
-    sel_yrs = st.multiselect(t("seasons"), year_list, default=year_list, key="grid_yrs")
-    race_type = st.radio(t("race_type_label"), [t("main_race"), t("sprint_race"), t("both")], horizontal=True)
+    st.session_state.setdefault("grid_yrs", year_list)
+    sel_yrs = st.multiselect(t("seasons"), year_list, key="grid_yrs")
+    race_labels = {"RAC": t("main_race"), "SPR": t("sprint_race"), "both": t("both")}
+    race_type = st.radio(t("race_type_label"), list(race_labels), key="grid_race_type",
+                         format_func=lambda value: race_labels[value], horizontal=True)
 
     if not sel_yrs:
         st.info(t("select_season")); st.stop()
 
-    types = {t("main_race"): ["RAC"], t("sprint_race"): ["SPR"], t("both"): ["RAC", "SPR"]}[race_type]
-    grid_data = load_qualifying_proxy(selected_category)
-    grid_data = grid_data[
-        grid_data["season_year"].isin(sel_yrs) & grid_data["session_type"].isin(types)
+    types = ["RAC", "SPR"] if race_type == "both" else [race_type]
+    proxy_rows = load_qualifying_proxy(selected_category)
+    grid_data = proxy_rows[
+        proxy_rows["season_year"].isin(sel_yrs) & proxy_rows["session_type"].isin(types)
     ]
 
     if grid_data.empty:
@@ -2676,16 +2685,18 @@ elif viz == "🏁 Grid Advantage":
 
     col1, col2 = st.columns(2)
     max_grid = int(grid_data["grid_pos"].max())
+    st.session_state.setdefault("grid_finish_top", 3)
+    if st.session_state.get("grid_start_top") not in range(1, max_grid + 1):
+        st.session_state["grid_start_top"] = min(10, max_grid)
     with col1:
-        top_x = st.slider(t("finish_top_x"), 1, 10, 3)
+        top_x = st.slider(t("finish_top_x"), 1, 10, key="grid_finish_top")
     with col2:
-        max_y = st.slider(t("starting_from_y"), 1, max_grid, min(10, max_grid))
+        max_y = st.slider(t("starting_from_y"), 1, max_grid, key="grid_start_top")
 
     # --- Key metric tile ---
-    starters_xy = grid_data[grid_data["grid_pos"] <= max_y]
-    total_xy = len(starters_xy)
-    in_top_xy = len(starters_xy[starters_xy["finish_pos"] <= top_x])
-    pct_xy = round(in_top_xy / total_xy * 100, 1) if total_xy > 0 else np.nan
+    contributors = grid_contributors(proxy_rows, seasons=sel_yrs, race_types=types,
+                                     max_grid=max_y, max_finish=top_x)
+    total_xy, in_top_xy, pct_xy = contributors["total"], contributors["in_top_count"], contributors["pct"]
     pct_label = f"{pct_xy}%" if pd.notna(pct_xy) else "—"
 
     st.markdown(f"""
@@ -2704,21 +2715,55 @@ elif viz == "🏁 Grid Advantage":
     # --- Bar chart: % for each starting-from-top-Y ---
     results = []
     for grid_pos in range(1, max_y + 1):
-        starters = grid_data[grid_data["grid_pos"] <= grid_pos]
-        total = len(starters)
-        in_top = len(starters[starters["finish_pos"] <= top_x])
-        pct = round(in_top / total * 100, 1) if total > 0 else np.nan
-        results.append({"Starting from top": grid_pos, "pct": pct, "Count": total, "In top": in_top})
+        cohort = grid_contributors(proxy_rows, seasons=sel_yrs, race_types=types,
+                                   max_grid=grid_pos, max_finish=top_x)
+        results.append({"Starting from top": grid_pos, "pct": cohort["pct"],
+                        "Count": cohort["total"], "In top": cohort["in_top_count"],
+                        "source_group": f"top:{grid_pos}"})
 
     res_df = pd.DataFrame(results)
 
     fig = px.bar(res_df, x="Starting from top", y="pct", text="pct",
+                 custom_data=["source_group"],
                  title=t("grid_pct_title", top_x=top_x),
                  color="pct", color_continuous_scale="Greens",
                  labels={"pct": t("finished_top_x_pct", top_x=top_x)})
     fig.update_layout(height=450, coloraxis_showscale=False, xaxis=dict(dtick=1))
     fig.update_traces(texttemplate="%{text}%", textposition="outside")
-    st.plotly_chart(fig, width="stretch")
+    source_scope = (selected_category, tuple(sorted(sel_yrs)), race_type, top_x, max_y)
+    if st.session_state.get("_grid_evidence_scope") != source_scope:
+        st.session_state.update(
+            grid_source_threshold=max_y, grid_source_metric="starters", grid_source_destination=None,
+            _grid_evidence_scope=source_scope, _grid_source_chart=None,
+        )
+    selection = st.plotly_chart(fig, width="stretch", key=f"grid_conversion_{source_scope}",
+                                on_select="rerun", selection_mode="points")
+    source_groups = {f"top:{value}": value for value in range(1, max_y + 1)}
+    try:
+        selected_group = selected_chart_group(selection["selection"]["points"], list(source_groups))
+    except ValueError as exc:
+        st.error(t("navigation_error", reason=str(exc)))
+        st.stop()
+    if selected_group is not None and st.session_state.get("_grid_source_chart") != (source_scope, selected_group):
+        st.session_state["grid_source_threshold"] = source_groups[selected_group]
+        st.session_state["_grid_source_chart"] = (source_scope, selected_group)
+    with st.expander(t("contributing_records")):
+        st.caption(t("classic_grid_evidence_method"))
+        source_top = st.selectbox(t("grid_source_threshold"), list(range(1, max_y + 1)),
+                                 key="grid_source_threshold")
+        metric = st.selectbox(t("metric"), ["starters", "in_top"], key="grid_source_metric",
+                              format_func=lambda value: t(f"grid_source_{value}"))
+        cohort = grid_contributors(proxy_rows, seasons=sel_yrs, race_types=types,
+                                   max_grid=source_top, max_finish=top_x)
+        source_pct = f"{cohort['pct']}%" if pd.notna(cohort["pct"]) else "—"
+        st.caption(t("grid_source_scope", grid=source_top, finish=top_x, total=cohort["total"],
+                     count=cohort["in_top_count"], rate=source_pct))
+        records = cohort[metric].copy()
+        records["category"] = records["category"].map(canonical_category)
+        st.caption(t("contributing_record_count", count=len(records)))
+        st.dataframe(records, width="stretch", hide_index=True)
+        if not records.empty:
+            render_session_actions(records, "grid_source_destination")
 
     # --- Heatmap: grid position vs finish position (raw counts) ---
     st.subheader(t("grid_finish_frequency"))
