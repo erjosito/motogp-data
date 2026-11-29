@@ -16,6 +16,7 @@ export interface ChartSeries {
   colors?: string | string[]
   hovertemplate?: string
   showValues?: boolean
+  markerSymbol?: 'circle' | 'square' | 'diamond' | 'triangle-up' | 'triangle-down' | 'cross' | 'x' | 'star'
 }
 
 export interface PlotChartProps {
@@ -30,11 +31,12 @@ export interface PlotChartProps {
   stacked?: boolean
   rank?: boolean
   showLegend?: boolean
+  gpTicks?: boolean
   annotations?: { x: number; y: number; text: string; rider_id: string }[]
   onPoint?: (seriesIndex: number, pointIndex: number) => void
 }
 
-export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, showLegend, annotations, onPoint }: PlotChartProps) {
+export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, showLegend, gpTicks = false, annotations, onPoint }: PlotChartProps) {
   const container = useRef<HTMLDivElement>(null)
   const [error, setError] = useState(false)
   const [compact, setCompact] = useState(false)
@@ -85,12 +87,12 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
         type: 'scatter', mode: line.type === 'scatter' ? 'markers' : 'lines+markers', name: statisticText(line.name),
         x: line.x, y: line.y, text: line.text,
         line: { color: color(rider.token), width: 3, dash: rider.dash },
-        marker: { size: line.type === 'scatter' ? 10 : 5, color: markerColor }, connectgaps: false,
+        marker: { size: line.type === 'scatter' ? 10 : 5, color: markerColor, symbol: line.markerSymbol ?? 'circle' }, connectgaps: false,
         ...(baseline ? { fill: 'tozeroy', fillcolor: color('--cp-accent-soft') } : {}),
         hovertemplate: line.hovertemplate ? statisticText(line.hovertemplate) : `%{x}<br>${timing ? '%{text}' : `%{y:,.3~f} ${valueUnit}`}<extra>%{fullData.name}</extra>`,
       }
     })
-    const ticks = categoryTicks(series, compact ? 4 : 8)
+    const ticks = categoryTicks(series, compact ? 4 : gpTicks ? Infinity : 8)
     const numericX = series.flatMap((line) => line.x.filter((value): value is number => typeof value === 'number'))
     const midpoint = (Math.min(...numericX) + Math.max(...numericX)) / 2
     const layout: Partial<Layout> = {
@@ -98,7 +100,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
       paper_bgcolor: color('--cp-surface'), plot_bgcolor: color('--cp-surface'),
       font: { family: 'Segoe UI, Aptos, Calibri, sans-serif', color: color('--cp-text-muted'), size: 12 },
       xaxis: { title: xTitle ? { text: statisticText(xTitle), standoff: 12 } : undefined, showgrid: false, zeroline: false, nticks: compact ? 4 : 8, automargin: true, fixedrange: true,
-        ...(ticks.length ? { tickmode: 'array', tickvals: ticks, ticktext: ticks.map((label) => compact && label.length > 22 ? `${label.slice(0, 20)}…` : label), tickangle: compact ? -25 : 'auto' } : {}),
+        ...(ticks.length ? { tickmode: 'array', tickvals: ticks, ticktext: ticks.map((label) => compact && label.length > 22 ? `${label.slice(0, 20)}…` : label), tickangle: compact ? -25 : gpTicks ? -45 : 'auto' } : {}),
       },
       yaxis: {
         title: { text: statisticText(yTitle), standoff: 14 }, gridcolor: color('--cp-border'),
@@ -167,7 +169,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     return () => {
       active = false
     }
-  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, showLegend, compact, annotations])
+  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, showLegend, gpTicks, compact, annotations])
   return <>
     {error && <p role="alert">This chart could not be rendered. The values remain available in the tables.</p>}
     <div ref={container} style={{ width: '100%', height }} />

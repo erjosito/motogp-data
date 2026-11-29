@@ -225,21 +225,21 @@ def build_championship(rows: list[dict], season: int, category: str = "premier")
     }
 
 
-def leading_pair_history(rows: list[dict], standings: list[dict]) -> dict | None:
+def contender_points_history(rows: list[dict], standings: list[dict]) -> dict | None:
     """Use explicit session scores, independently of the displayed standings."""
-    if len(standings) < 2:
+    if not standings:
         return None
-    pair = [rider["rider_id"] for rider in standings[:2]]
+    contenders = [rider["rider_id"] for rider in standings[:8]]
     sessions = championship_sessions(rows)
     last_races = {session["event_id"]: session["session_id"]
                   for session in sessions.values() if session["type"] == "RAC"}
-    totals = dict.fromkeys(pair, 0.0)
+    totals = dict.fromkeys(contenders, 0.0)
     history, missing, contributors = [], [], []
     for session in sessions.values():
         round_info = {key: value for key, value in session.items() if key != "rows"}
         contributors.append(round_info)
         scores = {row["rider_id"]: row["points"] for row in session["rows"]}
-        for rid in pair:
+        for rid in contenders:
             score = scores.get(rid)
             if score is None or not math.isfinite(float(score)):
                 missing.append({"session_id": session["session_id"], "rider_id": rid})
@@ -247,15 +247,31 @@ def leading_pair_history(rows: list[dict], standings: list[dict]) -> dict | None
             elif totals[rid] is not None:
                 totals[rid] += float(score)
         if session["type"] == "RAC" and last_races[session["event_id"]] == session["session_id"]:
-            first, second = (totals[rid] for rid in pair)
             history.append({
-                **round_info, "leader_points": first, "runner_up_points": second,
-                "margin": first - second if first is not None and second is not None else None,
-                "sessions": contributors,
+                **round_info, "points": dict(totals), "sessions": contributors,
             })
             contributors = []
-    return {"rider_ids": pair, "history": history, "missing_scores": missing,
+    return {"rider_ids": contenders, "history": history, "missing_scores": missing,
             "session_count": len(sessions)}
+
+
+def leading_pair_history(progression: dict | None) -> dict | None:
+    if not progression or len(progression["rider_ids"]) < 2:
+        return None
+    pair = progression["rider_ids"][:2]
+    history = []
+    for point in progression["history"]:
+        first, second = (point["points"][rid] for rid in pair)
+        history.append({
+            **{key: value for key, value in point.items() if key != "points"},
+            "leader_points": first, "runner_up_points": second,
+            "margin": first - second if first is not None and second is not None else None,
+        })
+    return {
+        "rider_ids": pair, "history": history,
+        "missing_scores": [score for score in progression["missing_scores"] if score["rider_id"] in pair],
+        "session_count": progression["session_count"],
+    }
 
 
 def season_story(data: dict) -> dict:
@@ -1426,7 +1442,8 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         data["points_warning"] = points_warning
         if inconsistent:
             data["comeback"] = None
-    data["leading_pair"] = leading_pair_history(rows, data["standings"])
+    data["contender_points"] = contender_points_history(rows, data["standings"])
+    data["leading_pair"] = leading_pair_history(data["contender_points"])
     data["story"] = season_story(data)
     if not data["standings"]:
         data["coverage"] = championship_coverage(season, category)

@@ -132,6 +132,11 @@ export interface LeadingPairPoint extends Round {
   sessions: Round[]
 }
 
+export interface ContenderPointsPoint extends Round {
+  points: Record<string, number | null>
+  sessions: Round[]
+}
+
 export interface Standing extends Rider {
   source_url?: string
   position: number
@@ -145,6 +150,12 @@ export interface Standing extends Rider {
 }
 
 export interface Championship {
+  contender_points?: {
+    rider_ids: string[]
+    history: ContenderPointsPoint[]
+    missing_scores: { session_id: string; rider_id: string }[]
+    session_count: number
+  } | null
   leading_pair?: {
     rider_ids: string[]
     history: LeadingPairPoint[]

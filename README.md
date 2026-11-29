@@ -51,6 +51,16 @@ standings, without inferring adjustments or changing official ranks. Hover,
 keyboard point actions and a cumulative-points table retain the complete GP
 sequence even when mobile axis labels are reduced.
 
+Where GP score history is available, the field-gap lollipop is replaced by
+cumulative-points curves for the top eight displayed contenders. Each curve
+uses the same explicit-score history as the leading-pair margin, with
+rider-specific missing-score gaps and ending-total comparisons. The additive
+`contender_points` API field carries the selected IDs and GP totals keyed by
+rider ID; the existing `leading_pair` response is derived from that same history.
+Every GP is a desktop axis tick; narrow charts reduce visible ticks while
+retaining all GP points, exact-session actions and the cumulative-points table. Rider colors,
+line styles and legend toggles remain consistent with other Paddock charts.
+
 Career season bars, comeback/session points and recorded laps expose compact
 scoped actions before navigation. Expand **Explore chart points** for keyboard
 equivalents; legends still control visibility. Exact session actions use stored

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { profilePath, reportQueryError, selectedCategory } from './selection'
 import type { Category } from './selection'
-import type { LeadingPairPoint, Round, Standing } from './types'
+import type { ContenderPointsPoint, LeadingPairPoint, Round, Standing } from './types'
 
 export type EvidenceMetric = 'gp_wins' | 'gp_podiums' | 'gp_other_podiums' | 'gp_appearances' | 'sprint_wins' | 'sprint_appearances'
 
@@ -262,6 +262,24 @@ export function leadingPairPoint(point: LeadingPairPoint, pair: Standing[], seas
       ...[leader, runnerUp].map((rider) => ({
         label: rider.rider, href: profilePath(current, { view: 'riders', rider: rider.rider_id }),
       })),
+    ],
+  }
+}
+
+export function contenderPointsPoint(point: ContenderPointsPoint, rider: Standing, season: number,
+  category: Category, current: URLSearchParams): PointDetail {
+  const value = point.points[rider.rider_id]
+  return {
+    title: point.label,
+    description: value == null
+      ? `${rider.rider}: a preceding session score is missing. No cumulative total is assigned to this GP.`
+      : `${rider.rider}: ${value} cumulative championship points after this GP, not points earned in this race.`,
+    links: [
+      ...point.sessions.flatMap((round) => {
+        const link = sessionClassificationLink(round, rider.rider_id, season, category, current)
+        return link ? [{ ...link, label: `Classification: ${round.label}` }] : []
+      }),
+      { label: rider.rider, href: profilePath(current, { view: 'riders', rider: rider.rider_id }) },
     ],
   }
 }
