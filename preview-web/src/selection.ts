@@ -35,6 +35,10 @@ export function profilePath(current: URLSearchParams, values: Record<string, str
     for (const key of ['class', 'highlight', 'lap']) next.delete(key)
   }
   for (const [key, value] of Object.entries(values)) next.set(key, value)
+  if (values.view === 'circuits') {
+    next.delete('event')
+    next.delete('session')
+  }
   return `?${next}`
 }
 
@@ -48,6 +52,9 @@ export function classicPath(base: string, params: URLSearchParams) {
     if (value != null) url.searchParams.set(key, value)
   }
   if (!url.searchParams.has('view')) url.searchParams.set('view', selectedView(params))
+  if (url.searchParams.get('view') === 'circuits') {
+    for (const key of ['rider', 'riders', 'event', 'session', 'highlight', 'exclude_pit', 'exclude_slow']) url.searchParams.delete(key)
+  }
   return url.toString()
 }
 
