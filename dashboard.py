@@ -174,6 +174,7 @@ DEPENDENT_WIDGETS = (
     "team_source_group", "team_source_rider", "team_source_destination", "team_source_destination_page",
     "championship_top_n", "championship_source_rider", "championship_source_gp",
     "championship_source_metric", "championship_source_destination", "championship_source_destination_page",
+    "lap_source_destination", "lap_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -265,6 +266,8 @@ VIEW_FILTER_KEYS = (
     "_team_source_scope", "_team_source_chart", "_team_source_destination_page_scope",
     "_championship_source_scope", "_championship_source_chart",
     "_championship_source_destination_page_scope",
+    "_lap_source_destination_page_scope", "_lap_source_destination_page_chart",
+    "_lap_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -422,11 +425,17 @@ def apply_profile_season_selection(selection, choices, channel, *, identity_inde
         chart_state[channel] = selected
 
 
-def page_source_records(records, key, chart_record=None, *, scope):
-    if records.duplicated(["session_id", "rider_id"]).any():
-        st.error(t("navigation_error", reason="Source records have duplicate session/rider identities"))
+def page_source_records(records, key, chart_record=None, *, scope,
+                        identity_columns=("session_id", "rider_id")):
+    if records.duplicated(list(identity_columns)).any():
+        identity_label = "/".join(column.removesuffix("_id").removesuffix("_number")
+                                  for column in identity_columns)
+        st.error(t("navigation_error", reason=f"Source records have duplicate {identity_label} identities"))
         st.stop()
-    records = records.sort_values(["season_year", "session_id", "rider_id"]).reset_index(drop=True)
+    if records[list(identity_columns)].isna().any().any():
+        st.error(t("navigation_error", reason="Source records have missing physical identities"))
+        st.stop()
+    records = records.sort_values(["season_year", *identity_columns]).reset_index(drop=True)
     page_key = f"{key}_page"
     pages = max(1, (len(records) + 49) // 50)
     if st.session_state.get(f"_{key}_page_scope") != scope:
@@ -439,14 +448,14 @@ def page_source_records(records, key, chart_record=None, *, scope):
         st.session_state.pop(f"_{key}_page_chart", None)
         st.session_state.pop(f"_{key}_chart", None)
     if chart_record is not None:
-        matches = records.index[
-            records["session_id"].astype(str).eq(str(chart_record["session_id"]))
-            & records["rider_id"].astype(str).eq(str(chart_record["rider_id"]))
-        ].tolist()
+        mask = pd.Series(True, index=records.index)
+        for column in identity_columns:
+            mask &= records[column].astype(str).eq(str(chart_record[column]))
+        matches = records.index[mask].tolist()
         if len(matches) != 1:
             st.error(t("navigation_error", reason="Chart selection has no exact source page"))
             st.stop()
-        signature = (str(chart_record["session_id"]), str(chart_record["rider_id"]), matches[0], len(records))
+        signature = (*[str(chart_record[column]) for column in identity_columns], matches[0], len(records))
         if st.session_state.get(f"_{key}_page_chart") != signature:
             st.session_state[page_key] = matches[0] // 50 + 1
             st.session_state[f"_{key}_page_chart"] = signature
@@ -456,6 +465,47 @@ def page_source_records(records, key, chart_record=None, *, scope):
                            step=1, key=page_key, disabled=pages == 1)
     st.caption(t("source_page_count", page=page, pages=pages, total=len(records)))
     return records.iloc[(page - 1) * 50:page * 50]
+
+
+def selected_lap_record(points, records):
+    if len(points) != 1:
+        return None
+    identity = points[0].get("customdata", [])
+    if len(identity) < 3:
+        raise ValueError("Chart selection has no exact session/rider/lap identity")
+    matches = records[
+        records["session_id"].astype(str).eq(str(identity[0]))
+        & records["rider_id"].astype(str).eq(str(identity[1]))
+        & records["lap_number"].eq(identity[2])
+    ]
+    if len(matches) != 1:
+        raise ValueError("Chart selection does not identify one scoped lap")
+    return matches.iloc[0]
+
+
+def render_lap_details(records, key, chart_record=None):
+    choices = {
+        (str(row.session_id), str(row.rider_id), int(row.lap_number)): row
+        for row in records.itertuples(index=False)
+    }
+    if chart_record is not None:
+        identity = (str(chart_record["session_id"]), str(chart_record["rider_id"]),
+                    int(chart_record["lap_number"]))
+        if st.session_state.get(f"_{key}_chart") != identity:
+            st.session_state[key] = identity
+            st.session_state[f"_{key}_chart"] = identity
+    if st.session_state.get(key) not in choices:
+        st.session_state[key] = None
+    identity = st.selectbox(
+        t("select_source_lap"), list(choices), index=None, key=key,
+        format_func=lambda value: f"{choices[value].rider} · {t('lap')} {value[2]} · {value[0]} · {value[1]}",
+    )
+    if identity is not None:
+        st.dataframe(records[
+            records["session_id"].astype(str).eq(identity[0])
+            & records["rider_id"].astype(str).eq(identity[1])
+            & records["lap_number"].eq(identity[2])
+        ], hide_index=True, width="stretch")
 
 
 def render_session_actions(records, key, chart_record=None):
@@ -1101,15 +1151,17 @@ _LAPS_COLS = ("r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, 
               "l.lap_number, l.lap_time, l.t1, l.t2, l.t3, l.t4, "
               "l.speed_kmh, l.is_pit, l.run_number, l.front_tyre, l.rear_tyre")
 
-_LAPS_CTX = ("e.event_id, e.season_year AS season, e.short_name AS gp, "
-             "s.session_label AS session, s.session_type, s.track_condition")
+_LAPS_CTX = ("e.event_id, e.season_year AS season, e.season_year, e.short_name AS gp, "
+             "s.session_label AS session, s.session_type, s.track_condition, s.category, "
+             "s.status AS session_status, e.circuit_name, e.circuit_place")
 
 
 @st.cache_data(ttl=300)
 def load_laps(sid, family="premier"):
-    df = premier_q(f"SELECT {_LAPS_COLS} "
+    df = premier_q(f"SELECT {_LAPS_COLS}, {_LAPS_CTX} "
            "FROM laps l JOIN riders r ON l.rider_id = r.rider_id "
            "JOIN sessions s ON l.session_id = s.session_id "
+           "JOIN events e ON s.event_id=e.event_id "
            "LEFT JOIN classifications c ON c.session_id=l.session_id AND c.rider_id=l.rider_id "
            "WHERE l.session_id = ? ORDER BY r.full_name, l.lap_number", [sid], family=family)
     if not df.empty:
@@ -2055,9 +2107,31 @@ elif viz == "🏎 Lap Times":
         f = clean[clean["rider"].isin(sel)]
         fig = px.line(f, x="lap_number", y="lap_sec", color="rider", markers=True,
                       title=t("lap_time_per_lap"),
-                      labels={"lap_number": t("lap"), "lap_sec": t("time_s")})
+                      labels={"lap_number": t("lap"), "lap_sec": t("time_s")},
+                      custom_data=["session_id", "rider_id", "lap_number"])
         fig.update_layout(height=500, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"lap_time_samples_{tuple(f['session_id'].unique())}_{tuple(sel)}",
+            on_select="rerun", selection_mode="points",
+        )
+        try:
+            selected_record = selected_lap_record(selection["selection"]["points"], f)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        with st.expander(
+            t("contributing_records"), expanded=selected_record is not None
+            or st.session_state.get("lap_source_destination") is not None,
+        ):
+            st.caption(t("classic_lap_evidence_method"))
+            st.caption(t("contributing_record_count", count=len(f)))
+            page = page_source_records(
+                f, "lap_source_destination", selected_record,
+                scope=(tuple(f["session_id"].unique()), tuple(sel)),
+                identity_columns=("session_id", "rider_id", "lap_number"),
+            )
+            st.dataframe(page, hide_index=True, width="stretch")
+            render_lap_details(page, "lap_source_destination", selected_record)
         if len(sel) > 1 and sel_session.session_type in ("RAC", "SPR"):
             timing = race_elapsed(laps_df[laps_df["rider"].isin(sel)])
             cum = timing.pivot(index="lap_number", columns="rider", values="elapsed")

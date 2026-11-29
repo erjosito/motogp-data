@@ -438,6 +438,16 @@ zeros. Parent counts and point totals must match before exact source actions
 are enabled. Bound SQL batches stay below the parameter limit, and 50-row
 tables/choosers preserve the GP, metric, top-N and exact source on return.
 
+Lap Times markers and a keyboard chooser expose exact cleaned lap records,
+identified by session, rider UUID and lap number rather than display name.
+Cleaning still uses the complete session before selecting rider-name groups;
+pit, unknown-pit, invalid and session-median cutoff samples remain excluded.
+Source tables and choosers contain at most 50 rows per page and retain the
+page and selected lap when returning from a circuit report. Raw lap/sector
+values, missing fields and recorded tyre labels are preserved; these labels
+do not establish tyre condition. Cumulative gaps use their separate elapsed
+timing cohort and are not covered by this cleaned-sample source viewer.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

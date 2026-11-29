@@ -133,6 +133,10 @@ def sample_query(sql, conn=None, params=None):
         return pd.DataFrame([{
             "rider": f"Sample Rider {rider}", "num": rider * 10,
             "session_id": params[0] if params else "sample",
+            "rider_id": f"rider-{rider}", "event_id": "por", "season_year": 2026,
+            "season": 2026, "gp": "POR", "category": "MotoGP", "session": "Race",
+            "session_type": "RAC", "track_condition": "Dry", "session_status": "FINISHED",
+            "circuit_name": "Sample Circuit", "circuit_place": "Sample City",
             "lap_number": lap, "lap_time": f"1:{40 + rider + lap:02d}.000",
             "t1": "23.000", "t2": "30.000", "t3": "16.000", "t4": "34.000",
             "speed_kmh": 320.0 + rider, "is_pit": False, "run_number": 1,
@@ -736,7 +740,7 @@ class DashboardTests(unittest.TestCase):
         runtime.session_state = state
         runtime.number_input.side_effect = lambda label, **kwargs: state[kwargs["key"]]
         runtime.stop.side_effect = RuntimeError("Stopped invalid source")
-        namespace = {"st": runtime, "t": get_translator("en")}
+        namespace = {"st": runtime, "t": get_translator("en"), "pd": pd}
         exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
         paginate = namespace["page_source_records"]
         records = pd.DataFrame({
@@ -985,6 +989,125 @@ class DashboardTests(unittest.TestCase):
                 self.assertNotIn(defaults[-1], {trace["name"] for trace in lap_chart["data"]})
             else:
                 self.assertFalse(lap_figures)
+
+    def test_exact_lap_samples_preserve_cleaning_pages_raw_details_and_circuit_return(self):
+        def lap_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, lap_number=lap, lap_time="1:40.000",
+                         t1=None if lap == 51 else "23.000")
+                    for lap in range(1, 62)
+                ] + [
+                    dict(template, lap_number=62, lap_time="1:40.000", is_pit=True),
+                    dict(template, lap_number=63, lap_time="invalid"),
+                    dict(template, lap_number=64, lap_time="1:55.000"),
+                    dict(template, lap_number=65, lap_time="1:40.000", is_pit=None),
+                    dict(template, lap_number=66, lap_time="1:54.000"),
+                    dict(template, lap_number=67, lap_time="0:00.000"),
+                ])
+            return rows
+
+        self.read_sql.side_effect = lap_query
+        app = self.start_race_analysis()
+        self.assertFalse(app.error)
+        source = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+        self.assertEqual(source["lap_number"].tolist(), list(range(1, 51)))
+        self.assertEqual(len(app.selectbox(key="lap_source_destination").options), 50)
+        app.number_input(key="lap_source_destination_page").set_value(2).run()
+        source = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+        self.assertEqual(source["lap_number"].tolist(), list(range(51, 62)) + [66])
+        self.assertEqual(len(app.selectbox(key="lap_source_destination").options), 12)
+        identity = ("por-race", "rider-1", 51)
+        app.selectbox(key="lap_source_destination").set_value(identity).run()
+        details = [table.value for table in app.dataframe if "lap_number" in table.value.columns][-1]
+        self.assertEqual(details["lap_number"].tolist(), [51])
+        self.assertTrue(pd.isna(details.iloc[0]["t1"]))
+        self.assertEqual(details.iloc[0]["lap_time"], "1:40.000")
+        self.assertEqual(details.iloc[0]["rear_tyre"], "Slick-Medium")
+        self.assertEqual(details.iloc[0]["category"], "MotoGP")
+        chart = next(json.loads(item.proto.spec) for item in app.get("plotly_chart")
+                     if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                     == get_translator("en")("lap_time_per_lap"))
+        self.assertEqual(chart["data"][0]["customdata"][50], list(identity))
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="lap_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
+        self.assertTrue(next(item for item in app.expander if item.label ==
+                             get_translator("en")("contributing_records")).proto.expanded)
+        native_plotly = st.plotly_chart
+        points = [{"customdata": list(identity)}]
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("lap_time_samples_"):
+                return {"selection": {"points": points}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.run()
+            self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
+            app.number_input(key="lap_source_destination_page").set_value(1).run()
+            self.assertEqual(app.number_input(key="lap_source_destination_page").value, 1)
+            self.assertIsNone(app.selectbox(key="lap_source_destination").value)
+            points = []
+            app.run()
+            points = [{"customdata": list(identity)}]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="lap_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
+
+    def test_lap_selection_and_pager_require_exact_triples_across_name_collisions(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                   and node.name in {"selected_lap_record", "page_source_records", "clean_laps"}]
+        runtime = Mock()
+        runtime.session_state = {}
+        runtime.number_input.side_effect = lambda label, **kwargs: runtime.session_state[kwargs["key"]]
+        runtime.stop.side_effect = RuntimeError("Invalid source")
+        namespace = {"st": runtime, "t": get_translator("en"), "pd": pd, "np": np}
+        exec(compile(ast.Module(body=helpers, type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        records = pd.DataFrame([
+            dict(season_year=2026, session_id=session, rider_id=rider, rider="Shared Name",
+                 lap_number=lap, lap_sec=seconds, is_pit=False)
+            for session, rider, lap, seconds in [
+                ("race", "a", 1, 110), ("race", "a", 2, 115),
+                ("race", "b", 1, 100), ("race", "b", 2, 100), ("race", "b", 3, 100),
+                ("restarted", "a", 1, 90),
+            ]
+        ])
+        clean = namespace["clean_laps"](records)
+        self.assertEqual(clean[clean["rider_id"].eq("a") & clean["session_id"].eq("race")]["lap_number"].tolist(), [1])
+        select = namespace["selected_lap_record"]
+        record = select([{"customdata": ["restarted", "a", 1]}], clean)
+        self.assertEqual(record["lap_sec"], 90)
+        self.assertEqual(select([{"customdata": ["race", "b", 1]}], clean)["lap_sec"], 100)
+        self.assertIsNone(select([], clean))
+        for points, scoped in [
+            ([{"customdata": ["race", "a", 2]}], clean),
+            ([{"customdata": ["race", "a"]}], clean),
+            ([{"customdata": ["race", "a", 1]}], pd.concat([clean, clean.iloc[:1]])),
+        ]:
+            with self.assertRaises(ValueError):
+                select(points, scoped)
+        paginate = namespace["page_source_records"]
+        page = paginate(clean, "laps", record, scope="fixture",
+                        identity_columns=("session_id", "rider_id", "lap_number"))
+        self.assertEqual(len(page), 5)
+        with self.assertRaisesRegex(RuntimeError, "Invalid source"):
+            paginate(clean, "classification", scope="fixture")
+        invalid = clean.copy()
+        invalid.loc[invalid.index[0], "rider_id"] = None
+        with self.assertRaisesRegex(RuntimeError, "Invalid source"):
+            paginate(invalid, "laps", scope="fixture",
+                     identity_columns=("session_id", "rider_id", "lap_number"))
 
     def test_distribution_and_rhythm_controls_survive_circuit_return_and_language_change(self):
         def circuit_query(sql, conn=None, params=None):
