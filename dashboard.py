@@ -28,6 +28,7 @@ from classic_navigation import parse_link, resolve_link
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import reliability_contributors
 from classic_constructor_evidence import constructor_contributors
+from classic_team_evidence import team_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
@@ -168,6 +169,7 @@ DEPENDENT_WIDGETS = (
     "profile_season_source_destination_page", "profile_season_source_destination",
     "profile_season_source_metric",
     "tc_tab", "constructor_source_group", "constructor_source_rider",
+    "team_source_group", "team_source_rider", "team_source_destination", "team_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -256,6 +258,7 @@ VIEW_FILTER_KEYS = (
     "profile_season_destination", "_championship_class",
     "_profile_season_chart", "_profile_season_source_scope", "_profile_season_actions_expanded",
     "_profile_season_source_destination_page_scope",
+    "_team_source_scope", "_team_source_chart", "_team_source_destination_page_scope",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -535,6 +538,36 @@ def load_constructor_source_rows(parent_groups, year, family):
             AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
         WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR')
             AND COALESCE(c.constructor_name, t.constructor) IS NOT NULL
+    """, [*bindings, year], family=family)
+
+
+def load_team_source_rows(parent_groups, year, family):
+    bindings = []
+    for _, group in parent_groups.iterrows():
+        bindings.extend([
+            group["team_rider_group_id"],
+            None if pd.isna(group["Team"]) else group["Team"],
+            None if pd.isna(group["Rider"]) else group["Rider"],
+        ])
+    values = ", ".join(
+        ["(CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"]
+        * len(parent_groups)
+    )
+    return premier_q(f"""
+        SELECT g.team_rider_group_id, e.event_id, e.season_year, s.category,
+            s.session_id, s.session_type, c.rider_id, r.full_name AS rider,
+            c.points, c.position, c.status, c.source_kind, s.status AS session_status,
+            s.session_label, e.short_name, e.circuit_name, e.circuit_place,
+            c.team_id, t.team_name
+        FROM classifications c
+        JOIN sessions s ON c.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        JOIN riders r ON c.rider_id = r.rider_id
+        LEFT JOIN teams t ON c.team_id = t.team_id AND t.season_year = e.season_year
+        LEFT JOIN (VALUES {values}) g(team_rider_group_id, Team, Rider)
+            ON (t.team_name = g.Team OR (t.team_name IS NULL AND g.Team IS NULL))
+            AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
+        WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR') AND c.points > 0
     """, [*bindings, year], family=family)
 
 
@@ -2693,7 +2726,7 @@ elif viz == "🏢 Teams & Constructors":
 
         team_pts = premier_q("""
             SELECT t.team_name AS Team, r.full_name AS Rider,
-                SUM(c.points) AS Points
+                SUM(c.points) AS Points, COUNT(*) AS source_count
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -2710,14 +2743,33 @@ elif viz == "🏢 Teams & Constructors":
         # Stacked bar: team total with rider breakdown
         team_totals = team_pts.groupby("Team")["Points"].sum().sort_values(ascending=False)
         team_order = team_totals.index.tolist()
+        team_pts["team_bucket_id"] = team_pts["Team"].map(
+            lambda label: None if pd.isna(label) else "team:" + json.dumps(label)
+        )
+        team_pts["team_rider_group_id"] = [
+            "team-rider:" + json.dumps([
+                None if pd.isna(row.Team) else row.Team, None if pd.isna(row.Rider) else row.Rider,
+            ]) for row in team_pts.itertuples()
+        ]
+        parent_groups = team_pts.copy()
+        source_scope = (selected_year, selected_category, tuple(parent_groups["team_rider_group_id"]))
+        if st.session_state.get("_team_source_scope") != source_scope:
+            for key in ("team_source_group", "team_source_rider", "team_source_destination",
+                        "team_source_destination_page", "_team_source_chart"):
+                st.session_state.pop(key, None)
+            st.session_state["_team_source_scope"] = source_scope
         team_pts["Team"] = pd.Categorical(team_pts["Team"], categories=team_order, ordered=True)
         team_pts = team_pts.sort_values(["Team", "Points"], ascending=[True, False])
 
         fig = px.bar(team_pts, x="Team", y="Points", color="Rider", barmode="stack",
                      title=t("team_points_title", year=selected_year),
-                     labels={"Points": t("total_points_label")})
+                     labels={"Points": t("total_points_label")},
+                     custom_data=["team_bucket_id", "team_rider_group_id"])
         fig.update_layout(height=500, xaxis_tickangle=-45)
-        st.plotly_chart(fig, width="stretch")
+        team_selection = st.plotly_chart(
+            fig, width="stretch", key=f"team_performance_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Team championship progression
         st.subheader(t("team_progression"))
@@ -2755,6 +2807,70 @@ elif viz == "🏢 Teams & Constructors":
         team_table.columns = ["Team", "Points"]
         team_table.insert(0, "Pos", range(1, len(team_table) + 1))
         st.dataframe(team_table, width="stretch", hide_index=True)
+        chart_groups = set(parent_groups.loc[parent_groups["Team"].notna(), "team_rider_group_id"])
+        try:
+            selected_group = selected_chart_group(
+                team_selection["selection"]["points"], chart_groups, identity_index=1,
+            )
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected_group is None:
+            st.session_state.pop("_team_source_chart", None)
+        elif st.session_state.get("_team_source_chart") != selected_group:
+            parent = parent_groups[parent_groups["team_rider_group_id"].eq(selected_group)].iloc[0]
+            st.session_state["team_source_group"] = parent["team_bucket_id"]
+            st.session_state["team_source_rider"] = selected_group
+            st.session_state["_team_source_chart"] = selected_group
+
+        with st.expander(t("contributing_records"),
+                         expanded=st.session_state.get("team_source_group") is not None):
+            st.caption(t("classic_team_evidence_method"))
+            labels = {
+                "team:" + json.dumps(label): label for label in team_order
+            }
+            if st.session_state.get("team_source_group") not in labels:
+                st.session_state["team_source_group"] = None
+            source_team = st.selectbox(
+                t("teams_label"), list(labels), index=None, key="team_source_group",
+                format_func=lambda value: f"{labels[value]} · {value}",
+            )
+            if source_team is not None:
+                selected_parents = parent_groups[parent_groups["team_bucket_id"].eq(source_team)]
+                rider_labels = selected_parents.set_index("team_rider_group_id")["Rider"].to_dict()
+                if st.session_state.get("team_source_rider") not in rider_labels:
+                    st.session_state["team_source_rider"] = None
+                source_rider = st.selectbox(
+                    t("source_display_group"), [None, *rider_labels], key="team_source_rider",
+                    format_func=lambda value: t("team_source_all") if value is None
+                    else f"{rider_labels[value]} · {value}",
+                )
+                rows = load_team_source_rows(parent_groups, selected_year, selected_category)
+                try:
+                    evidence = team_contributors(rows, parent_groups, team_bucket_id=source_team)
+                except (TypeError, ValueError) as error:
+                    st.error(t("navigation_error", reason=str(error)))
+                    st.stop()
+                if evidence["team_total_points"] != team_totals.loc[labels[source_team]]:
+                    st.error(t("team_evidence_mismatch"))
+                    st.stop()
+                st.dataframe(evidence["rider_groups"][["Team", "Rider", "Points", "source_count", "rider_ids"]],
+                             hide_index=True, width="stretch")
+                st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
+                st.caption(", ".join(evidence["rider_ids"]))
+                records = evidence["records"]
+                if source_rider is not None:
+                    records = records[records["team_rider_group_id"].eq(source_rider)]
+                records = records.copy()
+                records["category"] = records["category"].map(canonical_category)
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "team_source_destination",
+                    scope=(source_scope, source_team, source_rider),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "team_source_destination")
 
     else:  # Constructors
         st.subheader(t("constructor_performance"))

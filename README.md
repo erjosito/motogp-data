@@ -420,6 +420,15 @@ Championship links with an actual class retain that class in both race-point
 inputs and official standings, including historical class names. Links without
 an actual class retain the existing family-wide view.
 
+Teams performance bars and their keyboard selectors expose the existing
+selected-season positive RAC/SPR rider-point inputs, not official team scoring.
+SQL joint team/name membership and counts are checked against every source
+group, including missing-team groups excluded from the pandas chart buckets.
+Exact returned team labels remain separate; all contributing rider identities
+are disclosed. Source tables/choosers are bounded to 50 rows and retain their
+page, team, rider-name group and exact classification on return. Team progression
+uses a different cohort and is not included in this source viewer.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

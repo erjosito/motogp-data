@@ -221,6 +221,43 @@ def sample_reliability_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_team_query(sql, conn=None, params=None):
+    if "SELECT t.team_name AS Team, r.full_name AS Rider" in sql:
+        return pd.DataFrame([
+            ("Factory", "Alice", 37.0, 2), ("Factory", "Bob", 51.0, 51),
+            ("FACTORY", "Cara", 9.0, 1), (None, "Unassigned", 3.0, 1),
+        ], columns=["Team", "Rider", "Points", "source_count"])
+    if "g.team_rider_group_id" in sql:
+        bindings = {(params[index + 1], params[index + 2]): params[index]
+                    for index in range(0, len(params) - 1, 3)}
+        members = [
+            (("Factory", "Alice"), "aaa-race", "RAC", "a", "Alice", 25, "Factory"),
+            (("Factory", "Alice"), "aaa-sprint", "SPR", "b", "ALICE ", 12, "factory "),
+            *[(("Factory", "Bob"), f"bob-{index:03d}", "RAC", "c", "BOB " if index % 2 else "Bob",
+               1, "Factory") for index in range(51)],
+            (("FACTORY", "Cara"), "cara-race", "RAC", "d", "Cara", 9, "FACTORY"),
+            ((None, "Unassigned"), "unassigned-race", "RAC", "unknown", "Unassigned", 3, None),
+        ]
+        return pd.DataFrame([
+            dict(team_rider_group_id=bindings[parent], event_id="por", season_year=2026,
+                 category=" MotoGP™ ", session_id=session, session_type=race_type,
+                 rider_id=identity, rider=name, points=points, position=2, status="INSTND",
+                 source_kind="official-api", session_status="FINISHED", session_label="Race",
+                 short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City",
+                 team_id="team-id", team_name=team)
+            for parent, session, race_type, identity, name, points, team in members
+        ])
+    if "SUM(c.points) AS pts" in sql and "AS Team" in sql:
+        return pd.DataFrame(columns=["short_name", "date_end", "Team", "pts"])
+    rows = sample_query(sql, conn, params)
+    if "SELECT session_id, session_type" in sql:
+        rows["session_id"] = "bob-048"
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["c", "b", "a"]
+        rows.loc[0, ["rider", "points"]] = ["Bob", 1]
+    return rows
+
+
 def sample_constructor_query(sql, conn=None, params=None):
     if "SELECT COALESCE(c.constructor_name, t.constructor) AS Constructor, r.full_name AS Rider" in sql:
         return pd.DataFrame([
@@ -295,6 +332,88 @@ def sample_efficiency_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_team_sources_preserve_sql_labels_full_membership_pages_and_exact_return(self):
+        self.read_sql.side_effect = sample_team_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_teams"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="tc_tab").value, "teams")
+        standings = next(table.value for table in app.dataframe
+                         if list(table.value.columns) == ["Pos", "Team", "Points"])
+        self.assertEqual(standings["Team"].tolist(), ["Factory", "FACTORY"])
+        self.assertEqual(standings["Points"].tolist(), [88, 9])
+        app.selectbox(key="team_source_group").set_value("team:" + json.dumps("Factory")).run()
+        self.assertFalse(app.exception)
+        group_rows = next(table.value for table in app.dataframe if "rider_ids" in table.value.columns)
+        self.assertEqual([list(value) for value in group_rows["rider_ids"]], [["a", "b"], ["c"]])
+        records = next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns)
+        self.assertEqual(len(records), 50)
+        self.assertTrue(records["points"].gt(0).all())
+        self.assertEqual(len(app.selectbox(key="team_source_destination").options), 50)
+        app.number_input(key="team_source_destination_page").set_value(2).run()
+        records2 = next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns)
+        self.assertEqual(len(records2), 3)
+        self.assertEqual(len(app.selectbox(key="team_source_destination").options), 3)
+        self.assertEqual(records2["session_id"].tolist(), ["bob-048", "bob-049", "bob-050"])
+        self.assertTrue(set(records["session_id"]).isdisjoint(records2["session_id"]))
+        app.selectbox(key="team_source_destination").set_value(("bob-048", "c")).run()
+        app.button(key="team_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["points"].tolist(), [1])
+        self.assertTrue(any(
+            "SELECT c.position" in call.args[0] and call.kwargs["params"] == [2026, "bob-048"]
+            for call in self.read_sql.call_args_list
+        ))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="tc_tab").value, "teams")
+        self.assertEqual(app.number_input(key="team_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="team_source_group").value, "team:" + json.dumps("Factory"))
+        self.assertEqual(app.selectbox(key="team_source_destination").value, ("bob-048", "c"))
+        self.assertTrue(next(panel for panel in app.expander
+                             if panel.label == get_translator("en")("contributing_records")).proto.expanded)
+
+    def test_team_stack_selection_and_sql_binding_validate_missing_team_membership(self):
+        incomplete = False
+        def query(sql, conn=None, params=None):
+            rows = sample_team_query(sql, conn, params)
+            if incomplete and "g.team_rider_group_id" in sql:
+                rows = rows[rows["team_name"].notna()]
+            return rows
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("team_performance_"):
+                return {"selection": {"points": [{"customdata": [
+                    "team:" + json.dumps("Factory"), "team-rider:" + json.dumps(["Factory", "Alice"]),
+                ]}]}}
+            return result
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_teams"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="team_source_rider").value,
+                             "team-rider:" + json.dumps(["Factory", "Alice"]))
+            records = next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns)
+            self.assertEqual(records["session_id"].tolist(), ["aaa-race", "aaa-sprint"])
+            source_call = next(call for call in self.read_sql.call_args_list
+                               if "g.team_rider_group_id" in call.args[0])
+            self.assertIn("t.team_name IS NULL AND g.Team IS NULL", source_call.args[0])
+            self.assertIn("r.full_name IS NULL AND g.Rider IS NULL", source_call.args[0])
+            self.assertIn("c.points > 0", source_call.args[0])
+            self.assertNotIn("s.status='FINISHED'", source_call.args[0])
+            self.assertEqual(source_call.kwargs["params"][-1], 2026)
+            self.assertEqual(source_call.kwargs["params"][1:-1:3],
+                             ["Factory", "Factory", "FACTORY", None])
+            incomplete = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("SQL groups do not match" in error.value for error in app.error))
+            self.assertFalse(any(widget.key == "team_source_destination" for widget in app.selectbox))
+
     def test_efficiency_sources_preserve_official_points_name_groups_and_exact_return(self):
         self.read_sql.side_effect = sample_efficiency_query
         app = self.start_app()
