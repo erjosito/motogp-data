@@ -499,6 +499,12 @@ verified on 2026-11-27 against the active track entries in the
 Official circuit/track IDs preserve the factual snapshot's provenance.
 Modern diagrams and distances must not be interpreted as the layout used
 in every historical season.
+The six bundled outlines are also shown beneath the selected event header
+throughout **Race Centre**, including a single GP's all-session view, and in
+expandable circuit panels in **History > Cross-Year > Circuit Pace Evolution**.
+All-GP aggregates do not display a misleading single-track outline. Each
+diagram retains its geometry source and license attribution; unmatched circuits
+show an explicit unavailable message rather than a guessed layout.
 
 Attendance means an explicitly reported MotoGP record, with year, weekend or
 race-day scope and source. The initial verified record is Le Mans:
