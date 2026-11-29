@@ -1,4 +1,6 @@
 import unittest
+import ast
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -8,6 +10,7 @@ from archive_analytics import (
     nominal_maximum, points_efficiency, qualifying_proxy,
 )
 from category_scope import recorded_q2_poles
+from preview_api import classic_lap_seconds
 
 
 class ArchiveAnalyticsTests(unittest.TestCase):
@@ -142,6 +145,33 @@ class ArchiveAnalyticsTests(unittest.TestCase):
         unknown = races.copy()
         unknown.loc[unknown["rider_id"].eq("b"), "status"] = None
         self.assertTrue(qualifying_proxy(qualifying, unknown).empty)
+
+    def test_proxy_rejects_ambiguous_orders_and_incomplete_finishers(self):
+        qualifying, races = self.qualifying_data()
+        cases = []
+        duplicate = qualifying.copy()
+        duplicate.loc[duplicate["session_number"].eq(2) & duplicate["position"].eq(12), "position"] = 1
+        cases.append((duplicate, races))
+        bad_promotion = qualifying.copy()
+        bad_promotion.loc[bad_promotion["rider_id"].eq("q1-only"), "position"] = 1
+        bad_promotion.loc[bad_promotion["session_number"].eq(1) & bad_promotion["rider_id"].eq("a"), "position"] = 3
+        cases.append((bad_promotion, races))
+        missing_finish = races.copy()
+        missing_finish.loc[missing_finish["rider_id"].eq("a"), "finish_pos"] = None
+        cases.append((qualifying, missing_finish))
+        for q, r in cases:
+            with self.subTest(case=len(q)):
+                self.assertTrue(qualifying_proxy(q, r).empty)
+
+    def test_classic_timing_parser_matches_dashboard_without_running_app(self):
+        tree = ast.parse(Path("dashboard.py").read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "lap_to_sec")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "dashboard.py", "exec"), namespace)
+        original = namespace["lap_to_sec"]
+        for raw in (None, "", "1:65", "1:02.345", "1'02.3", "1:20:30", "bad", "-2", "inf"):
+            with self.subTest(raw=raw):
+                self.assertEqual(classic_lap_seconds(raw), original(raw))
 
 
 if __name__ == "__main__":

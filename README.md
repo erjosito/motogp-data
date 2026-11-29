@@ -94,7 +94,26 @@ and do not apply Paddock's scored-session guard. Scope them by rider ID and quer
 each selected season and family separately.
 `qualifying_input` and `grid_race_input` expose the finished Q1/Q2 and race/Sprint
 source rows used by the Classic qualifying proxy. They are inputs, not validated
-grid positions: consumers must apply the proxy's completeness and format checks.
+grid positions.
+
+`GET /api/events/{event_id}/qualifying-grid-evidence?class=MotoGP` returns the
+Classic qualifying proxy's validated starter records for one event and actual
+class. `category` selects the family; `race_type` is `both`, `RAC`, or `SPR`.
+Optional `session`, `rider` and `max_grid` filter only after the complete qualifying
+and race fields have been validated. `metric=finishers&max_finish=N` selects the
+numerator of a top-N conversion; the default `metric=starters` is its denominator.
+Rows retain finish status, source, exact IDs and proxy `grid_pos`; Q1/Q2 session
+IDs and rejected race session IDs are returned separately. The proxy is a
+qualifying-order approximation, not an actual or penalty-adjusted grid.
+Unsupported formats and incomplete fields do not produce inferred positions.
+Results are paginated; validation reads the full event/class cohort first.
+`GET /api/riders/{rider_id}/q2-evidence?season=2026&category=premier` exposes
+the rider profile's separate recorded-Q2-poles method. `metric=poles` (default)
+returns one event/class group per recorded Q2 win; `metric=observed` includes
+other valid classified Q2 events. Duplicate consistent sessions count once;
+conflicting positions suppress that event. Raw rows are included with a
+`contributes` flag, and `observed_events` records the filtered coverage count.
+Unsupported formats, missing evidence and profile-absent seasons are not inferred.
 
 `GET /api/evidence/laps` uses the same pagination and season/category/class,
 rider/event/session filters. `coverage_laps` includes finished-session laps;
@@ -105,6 +124,19 @@ every row contributes to an arbitrary filtered timing statistic.
 `GET /api/evidence/standings` provides the rows counted by standings coverage
 with source URLs and the stored legacy `is_final` flag, which is not proof of
 reviewed season finality. It accepts season/category/class/rider and pagination.
+
+`GET /api/sessions/{session_id}/timing-evidence` returns paginated exact
+session-scoped contributors. `paddock_timed_laps` uses Paddock's valid-time,
+optional pit exclusion and per-rider 115%-median inclusive filter;
+`paddock_sector_best` returns each rider's tied best sector records, and
+`paddock_sector_benchmark` returns tied all-rider session bests. Optional
+`sector=1..4` narrows sector metrics, and `contributing_sectors` identifies each
+record's winning sectors. `riders` is a comma-separated ID selection, with an
+empty value selecting none; benchmark metrics always use all riders.
+`classic_clean_laps` instead applies Classic's non-pit, session-wide median and
+strictly-less-than-115% rule. Timing records are not interpolated. The full
+session is read before filtering and pagination so medians and bests remain
+faithful even when only some riders or one page are requested.
 
 Career profiles use a reusable identity card with individually reviewed
 biography facts where collected. Face portraits are omitted for every rider,

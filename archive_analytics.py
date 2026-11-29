@@ -3,7 +3,10 @@
 import numpy as np
 import pandas as pd
 
-from category_scope import CATEGORY_FAMILIES, canonical_category, normalize_category, qualifying_format
+from category_scope import (
+    CATEGORY_FAMILIES, canonical_category, normalize_category,
+    qualifying_proxy_order, qualifying_proxy_starters,
+)
 
 
 CATEGORY_ORDER = [
@@ -99,39 +102,14 @@ def qualifying_proxy(qualifying, races):
         frame["category"] = frame["category"].map(normalize_category)
     prepared = []
     for (event_id, category), rows in qualifying.groupby(["event_id", "category"]):
-        format_spec = qualifying_format(category, rows["season_year"].iloc[0])
-        if format_spec is None:
+        order = qualifying_proxy_order(rows.to_dict("records"), category, rows["season_year"].iloc[0])
+        if order is None:
             continue
-        q2_size, promoted = format_spec
-        q1, q2 = (rows[rows["session_number"].eq(stage)] for stage in (1, 2))
-        if q1.empty or len(q2) != q2_size:
-            continue
-        if any(
-            stage["position"].isna().any()
-            or stage["rider_id"].duplicated().any()
-            or sorted(stage["position"]) != list(range(1, len(stage) + 1))
-            for stage in (q1, q2)
-        ):
-            continue
-        advancing = set(q1.loc[q1["position"] <= promoted, "rider_id"])
-        if set(q1["rider_id"]) & set(q2["rider_id"]) != advancing:
-            continue
-        tail = q1[~q1["rider_id"].isin(q2["rider_id"])].sort_values("position").copy()
-        tail["grid_pos"] = np.arange(q2_size + 1, q2_size + 1 + len(tail))
-        front = q2.assign(grid_pos=q2["position"])
-        order = pd.concat([front, tail])[["rider_id", "grid_pos"]]
         event_races = races[races["event_id"].eq(event_id) & races["category"].eq(category)]
         for _, race in event_races.groupby("session_id"):
-            starters = race[~race["status"].eq("NOTSTARTED")]
-            if (
-                starters.empty or starters["rider_id"].duplicated().any()
-                or not starters["status"].isin([
-                    "INSTND", "FINISHEDTHRUPITS", "OUTSTND", "NOTFINISHFIRST", "DISQUALIFIED"
-                ]).all()
-                or not set(starters["rider_id"]).issubset(set(order["rider_id"]))
-                or starters.loc[starters["status"].isin(["INSTND", "FINISHEDTHRUPITS"]),
-                                "finish_pos"].isna().any()
-            ):
+            if qualifying_proxy_starters(race.to_dict("records"), order) is None:
                 continue
-            prepared.append(starters.merge(order, on="rider_id", validate="one_to_one"))
+            starters = race[~race["status"].eq("NOTSTARTED")].copy()
+            starters["grid_pos"] = starters["rider_id"].map(order)
+            prepared.append(starters)
     return pd.concat(prepared, ignore_index=True) if prepared else pd.DataFrame(columns=columns)
