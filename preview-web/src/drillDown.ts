@@ -17,6 +17,107 @@ export interface PointDetail {
   description: string
   links: { label: string; href: string }[]
   evidence?: EvidenceScope
+  action?: { label: string; run: () => void }
+}
+
+export type TimingMetric = 'paddock_timed_laps' | 'paddock_sector_best' | 'paddock_sector_benchmark'
+export interface TimingEvidenceScope {
+  metric: TimingMetric
+  sessionId: string
+  category: Category
+  selection: string[]
+  riders?: string[]
+  excludePit: boolean
+  excludeSlow: boolean
+  sector?: number
+  expected: number
+}
+export type OpenTimingEvidence = (metric: TimingMetric, expected: number, riders?: string[], sector?: number) => void
+
+export interface Q2EvidenceScope {
+  metric: 'poles' | 'observed'
+  season: number
+  category: Category
+  expected: number
+  observed: number
+}
+
+export interface SavedTimingEvidence { scope: TimingEvidenceScope; offset: number }
+export interface SavedQ2Evidence { riderId: string; scope: Q2EvidenceScope; offset: number }
+
+function riderList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 100 && value.every((id) => typeof id === 'string' && !!id)
+    && new Set(value).size === value.length
+}
+
+export function savedTimingEvidence(value: unknown): SavedTimingEvidence | undefined {
+  if (!value || typeof value !== 'object' || !('scope' in value) || !value.scope || typeof value.scope !== 'object') return
+  const scope = value.scope
+  if (!('metric' in scope) || typeof scope.metric !== 'string' || !['paddock_timed_laps', 'paddock_sector_best', 'paddock_sector_benchmark'].includes(scope.metric) ||
+      !('sessionId' in scope) || typeof scope.sessionId !== 'string' || !scope.sessionId ||
+      !('category' in scope) || typeof scope.category !== 'string' ||
+      !('selection' in scope) || !riderList(scope.selection) ||
+      !('excludePit' in scope) || typeof scope.excludePit !== 'boolean' ||
+      !('excludeSlow' in scope) || typeof scope.excludeSlow !== 'boolean' ||
+      !('expected' in scope) || typeof scope.expected !== 'number' || !Number.isSafeInteger(scope.expected) || scope.expected < 0) return
+  const category = selectedCategory(scope.category)
+  if (!category) return
+  const result: TimingEvidenceScope = { metric: scope.metric as TimingMetric, sessionId: scope.sessionId, category,
+    selection: scope.selection, excludePit: scope.excludePit, excludeSlow: scope.excludeSlow, expected: scope.expected }
+  if ('riders' in scope) {
+    if (!riderList(scope.riders) || result.metric === 'paddock_sector_benchmark') return
+    result.riders = scope.riders
+  }
+  if ('sector' in scope) {
+    if (typeof scope.sector !== 'number' || !Number.isInteger(scope.sector) || scope.sector < 1 || scope.sector > 4 ||
+        result.metric === 'paddock_timed_laps') return
+    result.sector = scope.sector
+  }
+  const offset = 'offset' in value && typeof value.offset === 'number' && Number.isSafeInteger(value.offset) && value.offset >= 0 ? value.offset : 0
+  return { scope: result, offset }
+}
+
+export function savedQ2Evidence(value: unknown): SavedQ2Evidence | undefined {
+  if (!value || typeof value !== 'object' || !('riderId' in value) || typeof value.riderId !== 'string' ||
+      !('scope' in value) || !value.scope || typeof value.scope !== 'object') return
+  const scope = value.scope
+  if (!('metric' in scope) || (scope.metric !== 'poles' && scope.metric !== 'observed') ||
+      !('season' in scope) || typeof scope.season !== 'number' || !Number.isInteger(scope.season) || scope.season < 1949 || scope.season > 3000 ||
+      !('category' in scope) || typeof scope.category !== 'string' ||
+      !('expected' in scope) || typeof scope.expected !== 'number' || !Number.isSafeInteger(scope.expected) || scope.expected < 0 ||
+      !('observed' in scope) || typeof scope.observed !== 'number' || !Number.isSafeInteger(scope.observed) || scope.observed < 0) return
+  const category = selectedCategory(scope.category)
+  if (!category) return
+  const offset = 'offset' in value && typeof value.offset === 'number' && Number.isSafeInteger(value.offset) && value.offset >= 0 ? value.offset : 0
+  return { riderId: value.riderId, scope: { metric: scope.metric, season: scope.season, category, expected: scope.expected, observed: scope.observed }, offset }
+}
+
+export function writeTimingEvidence(scope: TimingEvidenceScope | undefined, offset = 0) {
+  window.history.replaceState({ ...window.history.state, paddock: { ...window.history.state?.paddock,
+    timingEvidence: scope ? { scope, offset } : undefined,
+  } }, '')
+}
+
+export function writeQ2Evidence(riderId: string, scope: Q2EvidenceScope | undefined, offset = 0) {
+  window.history.replaceState({ ...window.history.state, paddock: { ...window.history.state?.paddock,
+    q2Evidence: scope ? { riderId, scope, offset } : undefined,
+  } }, '')
+}
+
+export function timingEvidencePath(scope: TimingEvidenceScope, offset: number) {
+  const query = new URLSearchParams({ metric: scope.metric, category: scope.category,
+    exclude_pit: scope.excludePit ? '1' : '0', exclude_slow: scope.excludeSlow ? '1' : '0', limit: '50', offset: String(offset) })
+  if (scope.riders != null && scope.metric !== 'paddock_sector_benchmark') query.set('riders', scope.riders.join(','))
+  if (scope.sector != null) query.set('sector', String(scope.sector))
+  return `/api/sessions/${encodeURIComponent(scope.sessionId)}/timing-evidence?${query}`
+}
+
+export function revealEvidence(label: string) {
+  window.requestAnimationFrame(() => {
+    const panel = document.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
+    panel?.scrollIntoView({ block: 'start' })
+    panel?.focus({ preventScroll: true })
+  })
 }
 
 export interface SavedEvidence {

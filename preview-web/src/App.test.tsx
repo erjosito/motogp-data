@@ -164,8 +164,10 @@ describe('category selector and navigation', () => {
       }
       const html = renderToStaticMarkup(<RiderProfileContent data={data} params={new URLSearchParams()} theme="dark" />)
       expect(html).toContain('>Q2 poles</th>')
-      expect(html).toContain('title="8 available classified Q2 events for this rider; imports may be partial">3</td>')
-      expect(html).toContain('title="2 available classified Q2 events for this rider; imports may be partial">0</td>')
+      expect(html).toContain('title="8 available classified Q2 events for this rider; imports may be partial"')
+      expect(html).toContain('aria-label="Explore 2025 / MotoGP Q2 pole proxy">3</button>')
+      expect(html).toContain('title="2 available classified Q2 events for this rider; imports may be partial"')
+      expect(html).toContain('aria-label="Explore 2024 / MotoGP Q2 pole proxy">0</button>')
       expect(html.match(/title="No supported classified Q2 evidence available">—<\/td>/g)).toHaveLength(2)
       expect(html).toContain('MotoGP from 2013 and Moto2/Moto3 from 2019')
       expect(html).toContain('not complete historical or penalty-adjusted')

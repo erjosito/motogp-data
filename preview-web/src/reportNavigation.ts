@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { reportParams } from './selection'
-import { savedCircuitHistory, savedEvidence } from './drillDown'
-import type { SavedCircuitHistory, SavedEvidence } from './drillDown'
+import { savedCircuitHistory, savedEvidence, savedQ2Evidence, savedTimingEvidence } from './drillDown'
+import type { SavedCircuitHistory, SavedEvidence, SavedQ2Evidence, SavedTimingEvidence } from './drillDown'
 
 interface ReportLocation {
   search: string
@@ -10,6 +10,8 @@ interface ReportLocation {
   disclosures?: boolean[]
   riderEvidence?: SavedEvidence
   circuitHistory?: SavedCircuitHistory
+  timingEvidence?: SavedTimingEvidence
+  q2Evidence?: SavedQ2Evidence
   returnTo?: ReportLocation
 }
 
@@ -19,6 +21,8 @@ interface ReportHistory {
   disclosures?: boolean[]
   riderEvidence?: SavedEvidence
   circuitHistory?: SavedCircuitHistory
+  timingEvidence?: SavedTimingEvidence
+  q2Evidence?: SavedQ2Evidence
 }
 
 function reportLocation(value: unknown, depth = 0): ReportLocation | undefined {
@@ -27,6 +31,8 @@ function reportLocation(value: unknown, depth = 0): ReportLocation | undefined {
   const result: ReportLocation = { search: `?${reportParams(new URLSearchParams(value.search))}`, scroll: Math.max(0, value.scroll) }
   if ('riderEvidence' in value) result.riderEvidence = savedEvidence(value.riderEvidence)
   if ('circuitHistory' in value) result.circuitHistory = savedCircuitHistory(value.circuitHistory)
+  if ('timingEvidence' in value) result.timingEvidence = savedTimingEvidence(value.timingEvidence)
+  if ('q2Evidence' in value) result.q2Evidence = savedQ2Evidence(value.q2Evidence)
   if ('disclosures' in value && Array.isArray(value.disclosures) && value.disclosures.every((item) => typeof item === 'boolean')) {
     result.disclosures = value.disclosures
   }
@@ -40,6 +46,8 @@ function historyReport(): ReportHistory {
   const result: ReportHistory = {}
   if ('riderEvidence' in state) result.riderEvidence = savedEvidence(state.riderEvidence)
   if ('circuitHistory' in state) result.circuitHistory = savedCircuitHistory(state.circuitHistory)
+  if ('timingEvidence' in state) result.timingEvidence = savedTimingEvidence(state.timingEvidence)
+  if ('q2Evidence' in state) result.q2Evidence = savedQ2Evidence(state.q2Evidence)
   if ('disclosures' in state && Array.isArray(state.disclosures) && state.disclosures.every((value) => typeof value === 'boolean')) {
     result.disclosures = state.disclosures
   }
@@ -59,11 +67,14 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
 
   const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation) => {
     const previous = historyReport()
-    const source: ReportLocation = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(), riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, returnTo: previous.returnTo }
+    const source: ReportLocation = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(),
+      riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, timingEvidence: previous.timingEvidence, q2Evidence: previous.q2Evidence, returnTo: previous.returnTo }
     window.history.replaceState({ ...window.history.state, paddock: { ...previous, scroll: source.scroll, disclosures: source.disclosures } }, '')
     const nextReturn = restore != null ? restore.returnTo : drillDown ? source : previous.returnTo
-    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures, riderEvidence: restore?.riderEvidence, circuitHistory: restore?.circuitHistory, returnTo: nextReturn } }, '',
+    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures,
+      riderEvidence: restore?.riderEvidence, circuitHistory: restore?.circuitHistory, timingEvidence: restore?.timingEvidence, q2Evidence: restore?.q2Evidence, returnTo: nextReturn } }, '',
       `${window.location.pathname}?${params}`)
+    window.dispatchEvent(new Event('paddock-report-navigation'))
     setReturnTo(nextReturn)
     pendingScroll.current = restore?.scroll ?? (drillDown ? 0 : null)
     pendingDisclosures.current = restore?.disclosures
