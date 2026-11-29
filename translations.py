@@ -452,6 +452,11 @@ TRANSLATIONS = {
 
     # --- Classification ---
     "classification_title": {"en": "🏆 Classification", "es": "🏆 Clasificación", "it": "🏆 Classifica"},
+    "event_operator_complete": {
+        "en": "Event completion confirmed by the operator. Standings and archive coverage are recorded separately.",
+        "es": "Finalización del evento confirmada por el operador. La clasificación y la cobertura del archivo se registran por separado.",
+        "it": "Conclusione dell'evento confermata dall'operatore. La classifica e la copertura degli archivi sono registrate separatamente.",
+    },
 
     # --- Championship ---
     "championship_title": {"en": "🌍 Championship", "es": "🌍 Campeonato", "it": "🌍 Campionato"},

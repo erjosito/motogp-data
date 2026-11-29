@@ -28,6 +28,12 @@ class SeasonActivityTests(unittest.TestCase):
         for year in (1948, 2027, 2032):
             self.assertEqual(lifecycle.season_activity_status(year), "unknown")
 
+    def test_operator_event_completion_is_exact_and_not_official_finality(self):
+        event_id = "723031d1-27bd-4467-b59c-4cb8f7e081ab"
+        self.assertEqual(lifecycle.event_completion_status(2026, event_id), "operator_declared_complete")
+        self.assertEqual(lifecycle.event_completion_status(2025, event_id), "unknown")
+        self.assertEqual(lifecycle.event_completion_status(2026, "another-event"), "unknown")
+
 
 class SeasonLifecycleTests(unittest.TestCase):
     def setUp(self):

@@ -560,6 +560,17 @@ class CategoryApiTests(unittest.TestCase):
                     self.assertEqual(self.client.get(f"{prefix}/api/sessions/session-{(index + 1) % 6}/analysis{query}").status_code, 404)
         self.assertEqual(self.client.get("/api/sessions/session-1/analysis").status_code, 404)
 
+    def test_event_completion_is_operator_declared_for_exact_valencia_event(self):
+        event_id = "723031d1-27bd-4467-b59c-4cb8f7e081ab"
+        self.db.execute("UPDATE events SET event_id=? WHERE event_id='gp'", (event_id,))
+        self.db.execute("UPDATE sessions SET event_id=? WHERE event_id='gp'", (event_id,))
+        for prefix in ("", "/paddock"):
+            result = self.client.get(f"{prefix}/api/events?season=2026&category=premier").json()
+            self.assertEqual(result[0]["completion_status"], "operator_declared_complete")
+        self.db.execute("UPDATE events SET season_year=2025")
+        result = self.client.get("/api/events?season=2025&category=premier").json()
+        self.assertEqual(result[0]["completion_status"], "unknown")
+
     def test_identity_numbers_use_latest_known_number_and_rossi_46_without_rewriting_races(self):
         self.db.execute("UPDATE riders SET number=NULL WHERE rider_id='rider'")
         self.db.execute("UPDATE dbo.vw_effective_classifications SET rider_number=7 WHERE session_id='session-0'")

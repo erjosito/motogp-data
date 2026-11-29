@@ -1053,12 +1053,39 @@ python import_standings.py --years 2026 --apply --refresh
 python -m unittest test_import_standings test_export_data
 ```
 
+For a specifically operator-declared same-day weekend whose official event is
+still `CURRENT`, the standings-only importer can accept that event explicitly.
+This exception requires its exact event UUID, a nonempty note, a fresh API read,
+and a same-day race standings document for that event and class. It does not
+assert that the feed is fresh or that the standings are officially final.
+Review the live source and back up the affected standings and owner payloads
+before applying; the source can change after the race. For example:
+
+```powershell
+python import_standings.py --years 2026 --category MotoGP --refresh --operator-current-event <event-uuid> --operator-note "<reason>"
+python import_standings.py --years 2026 --category MotoGP --refresh --operator-current-event <event-uuid> --operator-note "<reason>" --apply
+```
+
+The same options accept `Moto2` and `Moto3`. Their standings-only refresh requires
+an existing `historical_imports` owner and verifies the stored standings against
+that owner's previous snapshot before updating them. It retains the race
+archive, saves the new source snapshot and previous standings in the owner
+payload, and never modifies sessions or classifications. Each class is a separate
+transaction; a missing owner, conflicting owner, unexpected missing rider, or
+failed verification rolls it back. Existing finality confirmations are
+invalidated if their bound snapshot changes. Re-importing a full race archive
+still requires the normal archive verification and a current complete snapshot.
+
 ### Reviewed season/class finality
 
 Season completion is recorded separately through 2026 (`season_activity` is
 `ended` for seasons 1949–2026 and `unknown` outside that declared range). This
 operator confirmation does not certify standings finality or data completeness;
 2026 imports remain incomplete and are being updated.
+
+The 2026 Valencia event is separately marked complete by operator declaration.
+Its event completion status does not alter the official source status or verify
+standings finality or archive completeness.
 
 The official feed does not assert that a championship is final. `is_final` is
 legacy inferred metadata, not proof. A reviewer can explicitly confirm one

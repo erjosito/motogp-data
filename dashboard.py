@@ -30,7 +30,7 @@ from rider_profiles import read_enrichment
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number
 from standings_corrections import corrected_standings
-from season_lifecycle import season_activity_status
+from season_lifecycle import event_completion_status, season_activity_status
 from archive_analytics import (
     CATEGORY_ORDER, archive_availability, career_seasons, constructor_eras,
     complete_points, nominal_maximum, points_efficiency, qualifying_proxy,
@@ -915,6 +915,8 @@ if needs_session:
                 f"{t('air_label')} {sel_session.air_temp or '?'} · {t('track_label')} {sel_session.ground_temp or '?'}")
         else:
             st.header(f"🏁 {event.sponsored_name or event.event_name} — {t('all_sessions_label')}")
+        if event_completion_status(int(event.season_year), event.event_id) == "operator_declared_complete":
+            st.caption(t("event_operator_complete"))
         render_circuit_outline(event.circuit_name, key="race_circuit_outline", height=240)
         st.button(t("open_circuit_report"), key="race_open_circuit",
                   on_click=open_circuit_report,

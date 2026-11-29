@@ -666,6 +666,12 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
   </>
 }
 
+export function EventCompletionNotice({ event }: { event: GrandPrix | undefined }) {
+  return event?.completion_status === 'operator_declared_complete'
+    ? <p className="notice">Event completion confirmed by the operator. Standings and archive coverage are recorded separately.</p>
+    : null
+}
+
 function SessionWorkspace({ season, category, params, update, view, theme }: {
   season: number; category: Category; params: URLSearchParams; update: UpdateLocation; view: View; theme: string
 }) {
@@ -699,6 +705,7 @@ function SessionWorkspace({ season, category, params, update, view, theme }: {
         {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.session_label}{item.session_number != null ? ` · ${item.session_number}` : ''}{item.class ? ` / ${item.class}` : ''}</option>)}
       </select></label>
     </div>
+    <EventCompletionNotice event={event} />
     {(invalidEvent || invalidSession) && <p className="notice" role="status">{t('The requested {scope} is unavailable in this scope. Choose an available destination; no other race has been substituted.', { scope: invalidEvent ? t('Grand Prix') : t('Session').toLowerCase() })}</p>}
     {event && session && <div className="event-strip"><div><strong>{event.circuit_key ? <a href={profilePath(params, {
       view: 'circuits', circuit: event.circuit_key, category, season: String(season),

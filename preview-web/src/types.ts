@@ -9,6 +9,7 @@ export interface GrandPrix {
   circuit_name: string | null
   country_name: string | null
   date_end: string | null
+  completion_status?: 'operator_declared_complete' | 'unknown'
 }
 
 export interface Session {

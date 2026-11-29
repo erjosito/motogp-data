@@ -25,7 +25,7 @@ from circuit_catalog import catalog as circuit_catalog, circuit_details, circuit
 from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number, read_number
 from standings_corrections import corrected_standings
-from season_lifecycle import read_season_status, season_activity_status, standings_digest
+from season_lifecycle import event_completion_status, read_season_status, season_activity_status, standings_digest
 
 app = FastAPI(title="MotoGP Preview API", docs_url="/api/docs", openapi_url="/api/openapi.json")
 api = APIRouter()
@@ -1277,6 +1277,7 @@ def events(season: int = Query(ge=1949, le=3000), category: str = "premier"):
     """, (season,))
     for row in rows:
         row["circuit_key"] = event_circuit_key(row["circuit_name"], row["circuit_place"])
+        row["completion_status"] = event_completion_status(season, row["event_id"])
     return rows
 
 
