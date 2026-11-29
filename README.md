@@ -556,6 +556,13 @@ without filling missing finishes or points. Bounded exact classification and
 return controls preserve metric, thresholds/year, page and row. Heatmap
 cell-click navigation is not claimed.
 
+Reliability's yearly heatmap has keyboard cell-source selectors and an
+all-selected-years eligibility mode. The latter exposes the records establishing
+the existing two-season display filter. Annual denominators retain DNS, Other
+and cancelled-session classifications; only INSTND contributes to finishes.
+Missing cells remain unavailable rather than zero. Exact source actions and
+bounded tables preserve rider, year, input mode, page and row on return.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

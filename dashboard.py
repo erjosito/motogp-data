@@ -171,6 +171,8 @@ DEPENDENT_WIDGETS = (
     "grid_source_destination_page", "rel_source_destination_page",
     "grid_extra_source_metric", "grid_extra_source_grid", "grid_extra_source_finish", "grid_extra_source_year",
     "grid_extra_source_destination", "grid_extra_source_destination_page",
+    "rel_year_source_group", "rel_year_source_year", "rel_year_source_mode",
+    "rel_year_source_destination", "rel_year_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -286,6 +288,8 @@ VIEW_FILTER_KEYS = (
     "_grid_extra_source_scope", "_grid_extra_source_chart",
     "_grid_extra_source_destination_page_scope", "_grid_extra_source_destination_page_chart",
     "_grid_extra_source_destination_chart",
+    "_rel_year_source_scope", "_rel_year_source_destination_page_scope",
+    "_rel_year_source_destination_page_chart", "_rel_year_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1719,6 +1723,21 @@ def show_historical_standings(year, family="premier", actual_class=None):
             return
     st.caption(t("historical_standings_method"))
     show_official_standings(standings, year)
+
+
+def load_reliability_source_rows(years, family):
+    placeholders = ",".join("?" * len(years))
+    return premier_q(f"""
+        SELECT e.season_year, r.full_name AS rider, cl.status,
+            e.event_id, s.session_id, s.session_type, s.category, cl.rider_id,
+            s.session_label, s.status AS session_status, cl.points, cl.source_kind,
+            e.short_name, e.circuit_name, e.circuit_place
+        FROM classifications cl
+        JOIN sessions s ON cl.session_id = s.session_id
+        JOIN events e ON s.event_id = e.event_id
+        JOIN riders r ON cl.rider_id = r.rider_id
+        WHERE e.season_year IN ({placeholders}) AND s.session_type = 'RAC'
+    """, years, family=family)
 
 
 @st.cache_data(ttl=300)
@@ -3324,6 +3343,74 @@ elif viz == "🔧 Reliability":
             )
             st.plotly_chart(fig2, width="stretch")
 
+            if st.session_state.get("_rel_year_source_scope") != source_scope:
+                st.session_state.update(
+                    rel_year_source_group=None, rel_year_source_year=None,
+                    rel_year_source_mode="cell", _rel_year_source_scope=source_scope,
+                )
+            with st.expander(t("reliability_year_sources"), expanded=True):
+                st.caption(t("classic_reliability_year_evidence_method"))
+                if st.session_state.get("rel_year_source_group") not in heat.index:
+                    st.session_state["rel_year_source_group"] = None
+                source_name = st.selectbox(
+                    t("source_display_group"), heat.index.tolist(), index=None, key="rel_year_source_group",
+                )
+                if st.session_state.get("rel_year_source_year") not in heat.columns:
+                    st.session_state["rel_year_source_year"] = None
+                source_year = st.selectbox(
+                    t("season"), heat.columns.astype(int).tolist(), index=None, key="rel_year_source_year",
+                )
+                source_modes = {"cell": t("reliability_year_cell"), "eligibility": t("reliability_year_eligibility")}
+                source_mode = st.selectbox(
+                    t("metric"), list(source_modes), key="rel_year_source_mode", format_func=source_modes.get,
+                )
+                if source_name is not None and source_year is not None:
+                    rows = load_reliability_source_rows(sel_years, selected_category)
+                    try:
+                        all_years = reliability_contributors(
+                            rows, seasons=sel_years, rider=source_name, outcome=None,
+                        )
+                        annual = reliability_contributors(
+                            rows, seasons=[source_year], rider=source_name, outcome=None,
+                        )
+                    except (TypeError, ValueError) as error:
+                        st.error(t("navigation_error", reason=str(error)))
+                        st.stop()
+                    group = all_years["records"]
+                    actual = group.assign(outcome=group["status"].map(STATUS_MAP).fillna("Other")).groupby(
+                        ["season_year", "outcome"],
+                    ).size()
+                    expected = rel[rel["rider"].eq(source_name)].groupby(
+                        ["season_year", "outcome"],
+                    )["cnt"].sum()
+                    index = expected.index.union(actual.index)
+                    rate = heat.loc[source_name, source_year]
+                    if (not actual.reindex(index, fill_value=0).eq(expected.reindex(index, fill_value=0)).all()
+                            or group["season_year"].nunique() < 2
+                            or not ((pd.isna(rate) and pd.isna(annual["finish_pct"]))
+                                    or rate == annual["finish_pct"])):
+                        st.error(t("reliability_evidence_mismatch"))
+                        st.stop()
+                    st.caption(t(
+                        "reliability_year_source_counts", year=source_year,
+                        finished=annual["finished_count"], total=annual["race_count"],
+                        rate=f"{annual['finish_pct']}%" if pd.notna(annual["finish_pct"]) else "—",
+                        years=group["season_year"].nunique(),
+                    ))
+                    st.caption(t("source_group_identity_count", count=len(all_years["name_group_rider_ids"])))
+                    records = (annual["records"] if source_mode == "cell" else group).copy()
+                    records["finished_input"] = records["status"].eq("INSTND")
+                    records["cell_input"] = records["season_year"].eq(source_year)
+                    records["category"] = records["category"].map(canonical_category)
+                    st.caption(t("contributing_record_count", count=len(records)))
+                    records = page_source_records(
+                        records, "rel_year_source_destination",
+                        scope=(source_scope, source_name, source_year, source_mode),
+                    )
+                    st.dataframe(records, hide_index=True, width="stretch")
+                    if not records.empty:
+                        render_session_actions(records, "rel_year_source_destination")
+
     with st.expander(t("contributing_records"), expanded=st.session_state.get("rel_source_destination") is not None or selected_group is not None):
         st.caption(t("classic_reliability_evidence_method"))
         groups = sorted(agg["rider"].unique())
@@ -3338,17 +3425,7 @@ elif viz == "🔧 Reliability":
         source_outcome = st.selectbox(t("outcome"), list(outcomes), key="rel_source_outcome",
                                      format_func=lambda value: outcomes[value])
         if source_rider is not None:
-            rows = premier_q(f"""
-                SELECT e.season_year, r.full_name AS rider, cl.status,
-                    e.event_id, s.session_id, s.session_type, s.category, cl.rider_id,
-                    s.session_label, s.status AS session_status, cl.points, cl.source_kind,
-                    e.short_name, e.circuit_name, e.circuit_place
-                FROM classifications cl
-                JOIN sessions s ON cl.session_id = s.session_id
-                JOIN events e ON s.event_id = e.event_id
-                JOIN riders r ON cl.rider_id = r.rider_id
-                WHERE e.season_year IN ({ph}) AND s.session_type = 'RAC'
-            """, sel_years)
+            rows = load_reliability_source_rows(sel_years, selected_category)
             try:
                 cohort = reliability_contributors(rows, seasons=sel_years, rider=source_rider, outcome=source_outcome)
             except (TypeError, ValueError) as exc:

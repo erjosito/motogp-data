@@ -3917,6 +3917,118 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(app.error)
             self.assertFalse(app.exception)
 
+    def test_reliability_year_sources_keep_complete_denominators_and_eligibility_return(self):
+        self.read_sql.side_effect = sample_reliability_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_reliability"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="rel_year_source_group").set_value("Shared Name").run()
+        app.selectbox(key="rel_year_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = app.dataframe[0].value
+        self.assertEqual(len(records), 6)
+        self.assertTrue(records["cell_input"].all())
+        self.assertFalse(records["finished_input"].any())
+        self.assertTrue(records["points"].isna().all())
+        self.assertEqual(records["status"].isna().sum(), 1)
+        self.assertIn("NOTSTARTED", records["status"].tolist())
+        app.selectbox(key="rel_year_source_mode").set_value("eligibility").run()
+        self.assertEqual(len(app.dataframe[0].value), 7)
+        self.assertEqual(app.dataframe[0].value["cell_input"].sum(), 6)
+        app.selectbox(key="rel_year_source_destination").set_value(("rel-0", "identity-a")).run()
+        self.assertTrue(app.button(key="rel_year_source_destination_open").disabled)
+        app.selectbox(key="rel_year_source_mode").set_value("cell").run()
+        record = ("por-race", "identity-b")
+        app.selectbox(key="rel_year_source_destination").set_value(record).run()
+        app.button(key="rel_year_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="rel_year_source_group").value, "Shared Name")
+        self.assertEqual(app.selectbox(key="rel_year_source_year").value, 2026)
+        self.assertEqual(app.selectbox(key="rel_year_source_mode").value, "cell")
+        self.assertEqual(app.selectbox(key="rel_year_source_destination").value, record)
+
+    def test_reliability_year_sources_preserve_empty_cells_and_reject_eligibility_drift(self):
+        mismatch = False
+
+        def three_years(sql, conn=None, params=None):
+            if "SELECT DISTINCT season_year" in sql:
+                return pd.DataFrame({"season_year": [2026, 2025, 2024]})
+            if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
+                rows = sample_reliability_query(sql.replace("COUNT(*) AS cnt", "cl.source_kind"), conn, params)
+                earlier = pd.DataFrame([
+                    {**rows.iloc[0].to_dict(), "rider": "Earlier", "season_year": year,
+                     "session_id": f"earlier-{year}", "rider_id": "earlier"}
+                    for year in [2024, 2025]
+                ])
+                rows = pd.concat([rows, earlier], ignore_index=True)
+                if "COUNT(*) AS cnt" in sql:
+                    return rows.groupby(["season_year", "rider", "status"], dropna=False).size().reset_index(name="cnt")
+                if mismatch:
+                    rows.loc[rows["rider"].eq("Shared Name") & rows["season_year"].eq(2025), "status"] = "OUTSTND"
+                return rows
+            return sample_reliability_query(sql, conn, params)
+
+        self.read_sql.side_effect = three_years
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_reliability"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="rel_year_source_group").set_value("Shared Name").run()
+        app.selectbox(key="rel_year_source_year").set_value(2024).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertTrue(app.dataframe[0].value.empty)
+        self.assertTrue(any("2024: 0/0 (—)" in caption.value for caption in app.caption))
+        self.assertFalse(any(button.key == "rel_year_source_destination_open" for button in app.button))
+        app.selectbox(key="rel_year_source_year").set_value(2026).run()
+        mismatch = True
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("do not match" in error.value for error in app.error))
+        self.assertFalse(any(button.key == "rel_year_source_destination_open" for button in app.button))
+
+    def test_reliability_year_sources_bound_pages_and_restore_exact_row(self):
+        def many_rows(sql, conn=None, params=None):
+            if "SELECT e.season_year, r.full_name AS rider, cl.status" not in sql:
+                rows = sample_reliability_query(sql, conn, params)
+                if "SELECT session_id, session_type" in sql:
+                    rows["session_id"] = "year-047"
+                return rows
+            rows = sample_reliability_query(sql.replace("COUNT(*) AS cnt", "cl.source_kind"), conn, params)
+            template = rows.loc[rows["session_id"].eq("por-race")].iloc[0].to_dict()
+            rows = pd.concat([rows, pd.DataFrame([
+                {**template, "session_id": f"year-{index:03d}"} for index in range(48)
+            ])], ignore_index=True)
+            if "COUNT(*) AS cnt" in sql:
+                return rows.groupby(["season_year", "rider", "status"], dropna=False).size().reset_index(name="cnt")
+            return rows
+
+        self.read_sql.side_effect = many_rows
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_reliability"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="rel_year_source_group").set_value("Shared Name").run()
+        app.selectbox(key="rel_year_source_year").set_value(2026).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        self.assertEqual(len(app.selectbox(key="rel_year_source_destination").options), 50)
+        app.number_input(key="rel_year_source_destination_page").set_value(2).run()
+        self.assertEqual(len(app.dataframe[0].value), 4)
+        record = ("year-047", "identity-b")
+        app.selectbox(key="rel_year_source_destination").set_value(record).run()
+        app.button(key="rel_year_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="rel_year_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="rel_year_source_destination").value, record)
+        self.assertEqual(len(app.dataframe[0].value), 4)
+
     def test_reliability_contributors_keep_cancelled_nulls_name_groups_and_return(self):
         self.read_sql.side_effect = sample_reliability_query
         app = self.start_app()
