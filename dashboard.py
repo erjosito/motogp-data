@@ -144,6 +144,7 @@ def premier_q(sql, params=None, family=None):
 
 
 DEPENDENT_WIDGETS = (
+    "lap_r", "rhythm_n", "dist_chart_type",
     "pos_r", "dist_r", "dist_sector", "tyre_r", "spd_r", "rel_yrs",
     "grid_yrs", "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
@@ -1582,7 +1583,8 @@ elif viz == "🎯 Pilot Rhythm":
     if clean.empty:
         st.info(t("no_lap_data")); st.stop()
 
-    n = st.slider(t("best_n_laps"), 1, 20, 5)
+    st.session_state.setdefault("rhythm_n", 5)
+    n = st.slider(t("best_n_laps"), 1, 20, key="rhythm_n")
     riders_sorted = clean.groupby("rider")["lap_sec"].min().sort_values().index.tolist()
     data = {}
     for rider in riders_sorted:
@@ -1627,7 +1629,8 @@ elif viz == "🏎 Lap Times":
         st.info(t("no_lap_data")); st.stop()
     all_r = sorted(clean["rider"].unique())
     default = [r for r in class_df["rider"].tolist() if r in all_r][:5] if not class_df.empty else all_r[:5]
-    sel = st.multiselect(t("riders"), all_r, default=[r for r in default if r in all_r])
+    st.session_state.setdefault("lap_r", [r for r in default if r in all_r])
+    sel = st.multiselect(t("riders"), all_r, key="lap_r")
     if sel:
         f = clean[clean["rider"].isin(sel)]
         fig = px.line(f, x="lap_number", y="lap_sec", color="rider", markers=True,
@@ -1713,9 +1716,11 @@ elif viz == "📊 Lap Distribution":
     # Sort riders by median lap time (fastest first)
     rider_order = f.groupby("rider")["lap_sec"].median().sort_values().index.tolist()
 
-    chart_type = st.radio(t("chart_type"), [t("chart_violin"), t("chart_box_strip"), t("chart_ridge")], horizontal=True)
+    st.session_state.setdefault("dist_chart_type", "violin")
+    chart_type = st.radio(t("chart_type"), ["violin", "box_strip", "ridge"], horizontal=True, index=None,
+                          key="dist_chart_type", format_func=lambda value: t(f"chart_{value}"))
 
-    if chart_type == t("chart_violin"):
+    if chart_type == "violin":
         st.markdown(t("violin_explanation"))
         fig = px.violin(f, x="rider", y="lap_sec", color="rider", box=True, points="all",
                         title=t("violin_plot_title"),
@@ -1725,7 +1730,7 @@ elif viz == "📊 Lap Distribution":
         fig.update_layout(height=550, showlegend=False)
         st.plotly_chart(fig, width="stretch")
 
-    elif chart_type == t("chart_box_strip"):
+    elif chart_type == "box_strip":
         st.markdown(t("box_explanation"))
         fig = px.box(f, x="rider", y="lap_sec", color="rider", points="all",
                      title=t("box_strip_title"),
