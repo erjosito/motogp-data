@@ -521,6 +521,14 @@ rider IDs within an existing display-name group remain visible; selecting a
 single source row, not a rider-name lookup, determines the race action.
 These are real contributing classification rows for the current circuit scope,
 not timing/qualifying inputs or a new finished-session/scoring methodology.
+Grid Advantage's percentage tile and top-Y bars expose their exact qualifying-proxy
+denominator/numerator race classifications, with a keyboard threshold selector
+and exact session/rider actions. Unclassified starters and nullable points remain
+visible in the denominator. Derived Q1/Q2 positions are not actual starting grids;
+the panel's source kind describes race classifications, not qualifying inputs.
+Grid comparison controls and the selected source row survive native return navigation.
+Frequency/conversion heatmaps and the cross-season trend retain their existing
+calculations; they do not yet have chart-selection contributor actions.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
