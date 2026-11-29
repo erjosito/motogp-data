@@ -162,6 +162,81 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_report_navigation_restores_scope_and_supports_same_report_entities(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        names = {"navigate_report", "return_to_report", "activate_view_scope"}
+        helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+        keys = next(node for node in tree.body if isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name) and target.id == "VIEW_FILTER_KEYS" for target in node.targets))
+        namespace = {"DEPENDENT_WIDGETS": ("pp_yr", "pc"), "RACE_VIEWS": (), "NAV_GROUPS": {
+            "nav_riders": ["viz_profile"], "nav_history": ["viz_circuits"],
+        }}
+        exec(compile(ast.Module(body=[keys, *helpers], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        state = {"_filter_view": "viz_profile", "nav_group": "nav_riders",
+                 "profile_rider": "first-id", "profile_categories": ["Moto2"],
+                 "pp_yr": 2025, "language": "Spanish", "pc": ["jerez"]}
+        namespace["navigate_report"](state, "nav_riders", "viz_profile",
+                                     {"profile_rider": "second-id", "pp_yr": 2026})
+        namespace["activate_view_scope"](state, "viz_profile")
+        self.assertEqual(state["profile_rider"], "second-id")
+        namespace["return_to_report"](state)
+        namespace["activate_view_scope"](state, "viz_profile")
+        self.assertEqual(state["profile_rider"], "first-id")
+        self.assertEqual(state["pp_yr"], 2025)
+        self.assertEqual(state["profile_categories"], ["Moto2"])
+        self.assertEqual(state["pc"], ["jerez"])
+        self.assertEqual(state["language"], "Spanish")
+        self.assertEqual(state["_report_history"], [])
+        with self.assertRaises(ValueError):
+            namespace["navigate_report"](state, "nav_riders", "arbitrary", {})
+
+    def test_home_rider_link_and_return_preserve_season_and_language(self):
+        app = self.start_app()
+        app.selectbox(key="language").select("🇪🇸 Español").run()
+        app.selectbox(key="sb_year").set_value(2026).run()
+        app.button(key="home_rider_sample-rider").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="profile_rider").value, "sample-rider")
+        self.assertEqual(app.selectbox(key="pp_yr").value, 2026)
+        self.assertEqual(app.multiselect(key="profile_categories").value, ["MotoGP"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="home_view").value, "home_championship")
+        self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        self.assertEqual(app.selectbox(key="language").value, "🇪🇸 Español")
+
+    def test_race_circuit_link_and_return_keep_event_and_session(self):
+        def matching_circuit(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = matching_circuit
+        app = self.start_race_analysis()
+        app.button(key="race_open_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_history").value, "viz_circuits")
+        self.assertEqual(app.selectbox(key="circuit_selection").value, "jerez")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_laptimes")
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Race")
+
+    def test_profile_season_link_uses_actual_class_and_returns_to_same_rider(self):
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.selectbox(key="profile_season_destination").set_value((2026, "Moto2")).run()
+        app.button(key="profile_open_championship").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_category").value, "intermediate")
+        self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="profile_rider").value, "sample-rider")
+        self.assertEqual(app.multiselect(key="profile_categories").value, ["Moto2", "Moto3", "MotoGP"])
+
     def test_podium_highlights_set_readable_foreground_and_background(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         highlight = next(
@@ -230,7 +305,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.radio(key="home_view").value, "home_coverage")
         app.radio(key="home_view").set_value("home_championship").run()
         self.assertFalse(app.exception)
-        self.assertEqual(len(app.button), 1)
+        self.assertTrue(app.button(key="home_open_championship"))
 
     def test_rider_career_defaults_to_all_classes_and_does_not_merge_points(self):
         app = self.start_app()
@@ -1339,7 +1414,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_championship_shortcut_opens_the_current_season(self):
         app = self.start_app()
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox(key="nav_group").value, "nav_season")
         self.assertEqual(app.radio(key="view_nav_season").value, "viz_championship")
@@ -1386,7 +1461,7 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
         self.read_sql.side_effect = historical_query
         app = self.start_app()
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         app.selectbox(key="sb_year").set_value(1989).run()
         self.assertFalse(app.exception)
         standings = app.dataframe[0].value
@@ -1737,7 +1812,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.dataframe[0].value["Points"].tolist(), [200.5, 190])
         self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
         self.assertEqual(app.metric[0].value, "200.5")
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Rider"].tolist(), ["Sample Rider 2", "Sample Rider 1"])
 
@@ -1966,7 +2041,7 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
         self.read_sql.side_effect = no_laps
         app = self.start_app()
-        self.assertEqual(len(app.button), 1)
+        self.assertTrue(app.button(key="home_open_championship"))
         self.assertIn("Sample Rider 1", [h.value for h in app.subheader])
 
     def test_championship_preserves_fractional_points_and_shared_ranks(self):
@@ -1982,7 +2057,7 @@ class DashboardTests(unittest.TestCase):
         standings = app.dataframe[0].value
         self.assertEqual(standings["Position"].tolist(), [1, 1, 3, 4])
         self.assertEqual(standings["Points"].tolist(), [66, 66, 46, 11.5])
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         detailed_standings = app.dataframe[0].value
         self.assertEqual(detailed_standings["Pos"].tolist(), [1, 1, 3, 4])

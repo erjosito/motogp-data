@@ -213,6 +213,7 @@ VIEW_FILTER_KEYS = (
     "profile_rival", "_profile_rider", "circuit_selection",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
+    "profile_season_destination",
 )
 RACE_VIEWS = (
     "viz_classification", "viz_rhythm", "viz_laptimes", "viz_position",
@@ -237,6 +238,73 @@ def activate_view_scope(state, view):
     state.update(saved.get(view, {}))
     state["_view_filters"] = saved
     state["_filter_view"] = view
+
+
+def navigate_report(state, group, view, filters):
+    if group not in NAV_GROUPS or view not in NAV_GROUPS[group]:
+        raise ValueError("Unsupported report destination")
+    source = state.get("_filter_view")
+    current = {key: state[key] for key in VIEW_FILTER_KEYS if key in state}
+    bookmark = {
+        "group": state.get("nav_group", state.get("selected_nav_group", "nav_overview")),
+        "view": "viz_home" if source in ("home_championship", "home_coverage") else source,
+        "scope": source, "filters": current,
+        "home_view": state.get("home_view", state.get("selected_home_view", "home_championship")),
+    }
+    history = list(state.get("_report_history", []))
+    history.append(bookmark)
+    state["_report_history"] = history[-20:]
+    saved = dict(state.get("_view_filters", {}))
+    if source:
+        saved[source] = current
+    saved[view] = dict(filters)
+    state["_view_filters"] = saved
+    state["selected_nav_group"] = group
+    state[f"selected_view_{group}"] = view
+    # Force activation even when linking to another entity in the same report.
+    state["_filter_view"] = None
+    state["_report_pending_controls"] = {key: value for key, value in filters.items()
+                                         if key in DEPENDENT_WIDGETS}
+
+
+def return_to_report(state):
+    history = list(state.get("_report_history", []))
+    if not history:
+        return
+    bookmark = history.pop()
+    state["_report_history"] = history
+    saved = dict(state.get("_view_filters", {}))
+    saved[bookmark["scope"]] = bookmark["filters"]
+    state["_view_filters"] = saved
+    state["selected_nav_group"] = bookmark["group"]
+    state[f"selected_view_{bookmark['group']}"] = bookmark["view"]
+    state["selected_home_view"] = bookmark["home_view"]
+    state["_filter_view"] = None
+    state["_report_pending_controls"] = {key: value for key, value in bookmark["filters"].items()
+                                         if key in DEPENDENT_WIDGETS}
+
+
+def open_rider_report(rider_id, year, category):
+    navigate_report(st.session_state, "nav_riders", "viz_profile", {
+        "profile_rider": rider_id, "_profile_rider": rider_id,
+        "profile_categories": [canonical_category(category)], "pp_yr": int(year),
+    })
+
+
+def open_circuit_report(name, place, family):
+    navigate_report(st.session_state, "nav_history", "viz_circuits", {
+        "circuit_selection": circuit_key(name, place), "selected_category": family,
+        "selected_scope_categories": [family], "scope_categories": [family],
+        "_category_scope": family,
+    })
+
+
+def open_season_report(year, category):
+    actual = canonical_category(category)
+    family = next(family for family, labels in CATEGORY_FAMILIES.items() if actual in labels)
+    navigate_report(st.session_state, "nav_season", "viz_championship", {
+        "sel_year": int(year), "selected_category": family, "_category_scope": family,
+    })
 
 
 def category_label(family):
@@ -394,17 +462,16 @@ if view_key == "viz_home":
         on_change=remember_selection, args=("home_view", "selected_home_view"),
     )
 activate_view_scope(st.session_state, home_view or view_key)
+if st.session_state.get("_report_history"):
+    st.button(t("return_to_report"), key="return_to_report",
+              on_click=return_to_report, args=(st.session_state,))
 
 
 def open_championship(year):
     """Set navigation and filter state before the next Streamlit rerun."""
-    st.session_state["selected_nav_group"] = "nav_season"
-    st.session_state["selected_view_nav_season"] = "viz_championship"
-    saved = dict(st.session_state.get("_view_filters", {}))
-    saved["viz_championship"] = {
+    navigate_report(st.session_state, "nav_season", "viz_championship", {
         "sel_year": year, "selected_category": st.session_state.get("selected_category", "premier"),
-    }
-    st.session_state["_view_filters"] = saved
+    })
 
 # ---------------------------------------------------------------------------
 # Sidebar — task filters
@@ -628,6 +695,9 @@ if needs_session:
         else:
             st.header(f"🏁 {event.sponsored_name or event.event_name} — {t('all_sessions_label')}")
         render_circuit_outline(event.circuit_name, key="race_circuit_outline", height=240)
+        st.button(t("open_circuit_report"), key="race_open_circuit",
+                  on_click=open_circuit_report,
+                  args=(event.circuit_name, event.circuit_place, selected_category))
     elif all_events:
         scope = t("all_seasons_label") if all_years else str(selected_year)
         st.header(t("all_gp_scope", scope=scope))
@@ -641,6 +711,7 @@ reset_analysis_selection(st.session_state, (
     selected_category, selected_year, event.event_id if event is not None else None,
     sel_session.session_id if sel_session is not None else None, all_years, all_events, all_sessions,
 ))
+st.session_state.update(st.session_state.pop("_report_pending_controls", {}))
 
 _LAPS_COLS = ("r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, l.session_id, "
               "l.lap_number, l.lap_time, l.t1, l.t2, l.t3, l.t4, "
@@ -1142,7 +1213,7 @@ if viz == "🏠 Home":
         if champ.empty:
             if not official.empty:
                 show_official_standings(official, selected_year)
-                st.button(t("home_explore_championship"), type="primary", width="stretch",
+                st.button(t("home_explore_championship"), key="home_open_championship", type="primary", width="stretch",
                           on_click=open_championship, args=(selected_year,))
                 st.stop()
             st.info(t("no_race_sprint_data_for_year", year=selected_year))
@@ -1165,6 +1236,11 @@ if viz == "🏠 Home":
                     render_rider_heading(rider, unique_rider_id(identity_rows[identity_rows["rider"].eq(rider)]))
                     st.metric(t("points"), f"{points:g}")
                     st.caption(t("home_points_behind", points=f"{totals.iloc[0] - points:g}"))
+                    rider_id = unique_rider_id(identity_rows[identity_rows["rider"].eq(rider)])
+                    if rider_id:
+                        st.button(t("open_rider_report"), key=f"home_rider_{rider_id}",
+                                  on_click=open_rider_report,
+                                  args=(rider_id, selected_year, season_category(selected_category, selected_year)))
 
         st.caption(t("home_rounds_imported", count=len(events_order)))
         standings = pd.DataFrame({
@@ -1197,7 +1273,7 @@ if viz == "🏠 Home":
             st.plotly_chart(fig, width="stretch")
         st.caption(t("home_championship_method"))
         st.button(
-            t("home_explore_championship"), type="primary", width="stretch",
+            t("home_explore_championship"), key="home_open_championship", type="primary", width="stretch",
             on_click=open_championship, args=(selected_year,),
         )
         st.divider()
@@ -3211,6 +3287,14 @@ elif viz == "👤 Pilot Profile":
         season_stats.append(row)
     if season_stats:
         st.dataframe(pd.DataFrame(season_stats), width="stretch", hide_index=True)
+        with st.expander(t("explore_season_report")):
+            season_choices = [(row["Year"], row[t("category")]) for row in season_stats]
+            selected_season = st.selectbox(
+                t("season"), season_choices, key="profile_season_destination",
+                format_func=lambda choice: f"{choice[0]} · {choice[1]}",
+            )
+            st.button(t("home_explore_championship"), key="profile_open_championship",
+                      on_click=open_season_report, args=selected_season)
 
     st.divider()
 
