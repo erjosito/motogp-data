@@ -717,6 +717,82 @@ class CategoryApiTests(unittest.TestCase):
             self.assertEqual(self.client.get(prefix + "/api/riders/rider/race-evidence?limit=101").status_code, 422)
             self.assertEqual(self.client.get(prefix + "/api/riders/missing/race-evidence").status_code, 404)
 
+    def test_classification_evidence_follows_each_aggregate_scope(self):
+        self.db.execute("UPDATE dbo.vw_effective_classifications SET points=NULL, status='OUTSTND', constructor_id='bike-id' WHERE session_id='session-0'")
+        self.db.execute("INSERT INTO sessions VALUES ('unfinished','gp','MotoGP','RAC','Race',NULL,10,'NOTSTARTED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,team_id,points,status,constructor_name,source_kind) VALUES ('unfinished','rider',2,'team',10,NULL,NULL,'external')")
+        self.db.execute("INSERT INTO sessions VALUES ('sprint','gp','MotoGP','SPR','Sprint',NULL,11,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,team_id,points,source_kind) VALUES ('sprint','rider',1,'team',12,'official-api')")
+        self.db.execute("INSERT INTO sessions VALUES ('practice','gp','MotoGP','FP','Practice',NULL,12,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('practice','rider',1,25)")
+        self.db.execute("INSERT INTO sessions VALUES ('qualifying','gp','MotoGP','Q','Q2',NULL,2,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('qualifying','rider',1,NULL)")
+        expected = {
+            "reliability": {"session-0", "unfinished"},
+            "team_points": {"unfinished", "sprint"},
+            "constructor_points": {"session-0", "unfinished", "sprint"},
+            "constructor_wins": {"session-0"},
+            "coverage_classifications": {"session-0"},
+            "qualifying_input": {"qualifying"},
+            "grid_race_input": {"session-0", "sprint"},
+            "classic_career_sessions": {"session-0", "unfinished", "sprint", "practice", "qualifying"},
+            "classic_gp_appearances": {"session-0", "unfinished"},
+            "classic_gp_wins": {"session-0"},
+            "classic_gp_podiums": {"session-0", "unfinished"},
+            "classic_sprint_appearances": {"sprint"},
+            "classic_sprint_wins": {"sprint"},
+        }
+        for prefix in ("", "/paddock"):
+            for metric, ids in expected.items():
+                url = prefix + f"/api/evidence/classifications?metric={metric}&season=2026&category=premier&limit=1"
+                first = self.client.get(url).json()
+                self.assertEqual(first["total"], len(ids))
+                rows = first["records"] + [
+                    self.client.get(url + f"&offset={offset}").json()["records"][0]
+                    for offset in range(1, len(ids))
+                ]
+                self.assertEqual({row["session_id"] for row in rows}, ids)
+                self.assertTrue(all(row["rider_id"] == "rider" and row["class"] == "MotoGP" for row in rows))
+            constructor = self.client.get(prefix + "/api/evidence/classifications?metric=constructor_points&season=2026&constructor=bike-id").json()
+            self.assertEqual(constructor["total"], 1)
+            self.assertIsNone(constructor["records"][0]["points"])
+            self.assertEqual(constructor["records"][0]["aggregate_constructor"], "Bike")
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=team_points&season=2026&team=team&rider=rider&event=gp&session=sprint").json()["total"], 1)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=reliability&season=2026&outcome=dnf").json()["total"], 1)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=reliability&season=2026&outcome=other").json()["total"], 1)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=team_points&season=2026&outcome=dnf").status_code, 422)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=coverage_classifications&season=2026&class=Moto2").status_code, 422)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/classifications?metric=invalid&season=2026").status_code, 422)
+
+    def test_lap_evidence_distinguishes_timing_and_archive_coverage(self):
+        self.db.execute("INSERT INTO laps VALUES ('session-0','rider',1,'1:03.123','15','16','17','18',300,1,1,NULL,NULL)")
+        self.db.execute("INSERT INTO laps VALUES ('session-0','rider',2,NULL,'15','16','17',NULL,NULL,0,1,NULL,NULL)")
+        self.db.execute("INSERT INTO sessions VALUES ('unfinished','gp','MotoGP','FP','Practice',NULL,20,'NOTSTARTED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO laps VALUES ('unfinished','rider',1,'1:10.000','1','2','3','4',NULL,0,1,NULL,NULL)")
+        for prefix in ("", "/paddock"):
+            for metric, count in (("timing_laps", 3), ("coverage_laps", 2), ("coverage_sectors", 1)):
+                response = self.client.get(prefix + f"/api/evidence/laps?season=2026&metric={metric}&category=premier&limit=1")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["total"], count)
+            row = self.client.get(prefix + "/api/evidence/laps?season=2026&metric=coverage_sectors&session=session-0&rider=rider").json()["records"][0]
+            self.assertEqual((row["session_id"], row["rider_id"], row["lap_number"], row["t4"]), ("session-0", "rider", 1, "18"))
+            self.assertTrue(row["is_pit"])
+            self.assertIsNone(self.client.get(prefix + "/api/evidence/laps?season=2026&metric=coverage_laps&session=session-0&offset=1").json()["records"][0]["lap_time"])
+            self.assertEqual(self.client.get(prefix + "/api/evidence/laps?season=2026&metric=invalid").status_code, 422)
+
+    def test_standings_coverage_preserves_source_and_legacy_final_flag(self):
+        self.db.execute("INSERT INTO riders VALUES ('archival','Archival Rider',NULL)")
+        self.db.execute("INSERT INTO championship_standings VALUES (1969,'500cc',2,'archival',46,NULL,'https://example.com/archive',1)")
+        for prefix in ("", "/paddock"):
+            result = self.client.get(prefix + "/api/evidence/standings?season=1969&category=premier&class=500cc&rider=archival").json()
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["metric"], "coverage_standings")
+            row = result["records"][0]
+            self.assertEqual((row["rider_id"], row["class"], row["points"], row["source_url"]), ("archival", "500cc", 46, "https://example.com/archive"))
+            self.assertEqual(row["is_final"], 1)
+            self.assertNotIn("lifecycle", row)
+            self.assertEqual(self.client.get(prefix + "/api/evidence/standings?season=1969&category=lightweight&class=500cc").status_code, 422)
+
     def test_unsupported_keys_are_rejected_before_database_access(self):
         with patch.object(preview_api, "query") as query:
             for endpoint in ["/seasons", "/events?season=2026", "/events/gp/sessions",

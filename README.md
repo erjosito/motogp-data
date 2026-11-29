@@ -68,6 +68,36 @@ Venue totals retain their existing name grouping and include `circuits` breakdow
 by physical circuit key; missing circuit names have a null key. Event, session
 and analysis metadata also expose circuit keys or actual classes where available.
 
+`GET /api/evidence/classifications` provides paginated contributing rows for a
+required `season`, family `category` and `metric`. `reliability` includes race
+classifications regardless of session status; its optional `outcome` is
+`finished`, `dnf`, `dnf_lap_1`, `dns`, or `other` (including null status).
+`team_points` includes positive race/Sprint points; `constructor_points` includes
+race/Sprint records with a known effective constructor, including null points;
+`constructor_wins` includes finished race P1s. `coverage_classifications` counts
+finished race classifications. These reproduce Classic's effective-view input
+scopes, not the profile's scoring guard. Optional `class`, `rider`, `event`,
+`session`, `team` and `constructor` filter by canonical class or IDs; constructor
+ID may be null even when the aggregate constructor name is known.
+Classic rider-profile scopes are separate: `classic_career_sessions`,
+`classic_gp_appearances`, `classic_gp_wins`, `classic_gp_podiums`,
+`classic_sprint_appearances` and `classic_sprint_wins` retain all session statuses
+and do not apply Paddock's scored-session guard. Scope them by rider ID and query
+each selected season and family separately.
+`qualifying_input` and `grid_race_input` expose the finished Q1/Q2 and race/Sprint
+source rows used by the Classic qualifying proxy. They are inputs, not validated
+grid positions: consumers must apply the proxy's completeness and format checks.
+
+`GET /api/evidence/laps` uses the same pagination and season/category/class,
+rider/event/session filters. `coverage_laps` includes finished-session laps;
+`coverage_sectors` requires all four non-null sector fields; `timing_laps`
+returns unfiltered lap input, including pit and missing-timing rows, for consumers
+to apply their own chart-specific timing rules. These records are not a claim that
+every row contributes to an arbitrary filtered timing statistic.
+`GET /api/evidence/standings` provides the rows counted by standings coverage
+with source URLs and the stored legacy `is_final` flag, which is not proof of
+reviewed season finality. It accepts season/category/class/rider and pagination.
+
 Career profiles use a reusable identity card with individually reviewed
 biography facts where collected. Face portraits are omitted for every rider,
 including riders with approved photos; there are no initials tiles, placeholder
