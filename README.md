@@ -166,6 +166,19 @@ strictly-less-than-115% rule. Timing records are not interpolated. The full
 session is read before filtering and pagination so medians and bests remain
 faithful even when only some riders or one page are requested.
 
+Paddock's included-lap counts and chart-point sample actions open these exact
+timing contributors under the current rider/pit/slow scope. Sector values and
+theoretical sums expose all tied source laps, while benchmark actions include
+unselected riders explicitly. Changing the report scope closes stale evidence
+without remounting comparison controls; Back/Forward and source return restore
+the local cohort/page. Newly opened records receive keyboard focus.
+
+Available rider-season Q2 pole and coverage cells open event/class-grouped Q2
+evidence. Duplicate coherent source classifications remain inspectable but
+count once; invalid rows are labeled and conflicting groups are excluded.
+Exact Q2 session links preserve rider highlighting. Missing qualifying coverage
+never becomes zero, and this proxy is not an official or penalty-adjusted grid.
+
 Career profiles use a reusable identity card with individually reviewed
 biography facts where collected. Face portraits are omitted for every rider,
 including riders with approved photos; there are no initials tiles, placeholder

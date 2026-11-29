@@ -50,7 +50,7 @@ export default function RaceEvidence({ riderId, riderName, scope, params, close 
   }
   const resource = useResource<EvidenceResponse>(evidencePath(riderId, scope, offset))
   const data = resource.data
-  return <section className="panel race-evidence" aria-label="Contributing classifications">
+  return <section className="panel race-evidence" aria-label="Contributing classifications" tabIndex={-1}>
     <div className="section-heading"><div><p className="eyebrow">THE CONTRIBUTING RECORDS</p>
       <h2>{riderName} · {labels[scope.metric]}</h2>
       <p>{scope.season ?? 'All available seasons'}{scope.category ? ` / ${scope.season ? seasonCategory(scope.category, scope.season) : scope.category}` : ' / supported classes'}

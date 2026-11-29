@@ -21,8 +21,10 @@ import './App.css'
 import { useReportNavigation } from './reportNavigation'
 import RaceEvidence from './RaceEvidence'
 import CircuitHistory from './CircuitHistory'
-import { readEvidence, sessionPoint, writeEvidence } from './drillDown'
-import type { EvidenceScope, PointDetail } from './drillDown'
+import TimingEvidence from './TimingEvidence'
+import Q2Evidence from './Q2Evidence'
+import { readEvidence, revealEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
+import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
 const classicUrl = import.meta.env.VITE_CLASSIC_URL || 'https://motogp-data.com'
@@ -39,10 +41,20 @@ type UpdateLocation = (values: Record<string, string | null>) => void
 
 export function RiderProfileContent({ data, params, theme }: { data: RiderProfile; params: URLSearchParams; theme: string }) {
   const { rider, totals } = data
+  const [q2Evidence, setQ2EvidenceValue] = useState<Q2EvidenceScope | undefined>(() => {
+    const saved = typeof window !== 'undefined' ? savedQ2Evidence(window.history?.state?.paddock?.q2Evidence) : undefined
+    return saved?.riderId === rider.rider_id ? saved.scope : undefined
+  })
+  const setQ2Evidence = (scope: Q2EvidenceScope | undefined) => {
+    writeQ2Evidence(rider.rider_id, scope)
+    setQ2EvidenceValue(scope)
+    if (scope) { writeEvidence(rider.rider_id, undefined); setEvidenceValue(undefined); revealEvidence('Contributing Q2 records') }
+  }
   const [evidence, setEvidenceValue] = useState<EvidenceScope | undefined>(() => readEvidence(rider.rider_id)?.scope)
   const setEvidence = (scope: EvidenceScope | undefined) => {
     writeEvidence(rider.rider_id, scope)
     setEvidenceValue(scope)
+    if (scope) { writeQ2Evidence(rider.rider_id, undefined); setQ2EvidenceValue(undefined); revealEvidence('Contributing classifications') }
   }
   const numberArtwork = useResource<NumberArtwork>(`/api/riders/${encodeURIComponent(rider.rider_id)}/number-identity`)
   const racing = data.seasons.filter((row) => row.gp_appearances > 0)
@@ -114,6 +126,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       <button key={metric} className="text-button" onClick={() => setEvidence({ metric, expected: totals[metric] })}>
         Explore {metric.replaceAll('_', ' ')}</button>)}</div>
     {evidence && <RaceEvidence key={JSON.stringify(evidence)} riderId={rider.rider_id} riderName={rider.rider} scope={evidence} params={params} close={() => setEvidence(undefined)} />}
+    {q2Evidence && <Q2Evidence key={JSON.stringify(q2Evidence)} riderId={rider.rider_id} scope={q2Evidence} params={params} close={() => setQ2Evidence(undefined)} />}
     {rider.rider_id === MARC_ID && <MarcRiderStory params={params} theme={theme} />}
     <div className="season-chart-grid rider-chart-grid">
       <section className="panel" data-rider-chart="seasons"><div className="section-heading"><div><p className="eyebrow">THE CAREER ARC</p>
@@ -155,7 +168,12 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
           <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP podiums`} onClick={() => setEvidence({ metric: 'gp_podiums', season: row.season, category: row.category, expected: row.gp_podiums })}>{row.gp_podiums}</button> : '\u2014'}</td>
           <td className="numeric" title={row.gp_poles == null ? 'No supported classified Q2 evidence available'
             : row.gp_poles_q2_events == null ? 'Q2 event coverage unavailable'
-            : `${row.gp_poles_q2_events} available classified Q2 events for this rider; imports may be partial`}>{row.gp_poles ?? '\u2014'}</td>
+            : `${row.gp_poles_q2_events} available classified Q2 events for this rider; imports may be partial`}>{row.gp_poles != null && row.gp_poles_q2_events != null ? <>
+              <button className="text-button" aria-label={`Explore ${seasonLabel(row)} Q2 pole proxy`} onClick={() => setQ2Evidence({
+                metric: 'poles', season: row.season, category: row.category, expected: row.gp_poles!, observed: row.gp_poles_q2_events!,
+              })}>{row.gp_poles}</button><small><button className="text-button" onClick={() => setQ2Evidence({
+                metric: 'observed', season: row.season, category: row.category, expected: row.gp_poles_q2_events!, observed: row.gp_poles_q2_events!,
+              })}>Explore {row.gp_poles_q2_events} observed Q2 events</button></small></> : row.gp_poles ?? '\u2014'}</td>
         </tr>)}</tbody></table></div>
       <SourceNote><p>{rider.rider}: {data.summary}</p>
         {rider.number_source === 'latest-classification' && <p>{rider.rider}'s displayed #{rider.number} is the latest available classification number
@@ -272,6 +290,7 @@ function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
       <div className="section-heading"><strong>{detail.title}</strong><button className="text-button" onClick={() => setSelected(undefined)}>Close point</button></div>
       <p>{detail.description}</p><div className="evidence-actions">{detail.links.map((link) =>
         <a key={link.href} className="text-button" href={link.href}>{link.label}</a>)}
+        {detail.action && <button className="text-button" onClick={detail.action.run}>{detail.action.label}</button>}
         {detail.evidence && onEvidence && <button className="text-button" onClick={() => {
           if (detail.evidence) onEvidence(detail.evidence)
         }}>Explore contributing records</button>}</div>
@@ -458,7 +477,9 @@ function ResultTable({ data, category, highlight }: { data: Analysis; category: 
   </>
 }
 
-export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; riders: Rider[]; theme: string; scope: string }) {
+export function LapComparison({ laps, riders, theme, scope, onEvidence }: {
+  laps: Lap[]; riders: Rider[]; theme: string; scope: string; onEvidence?: OpenTimingEvidence
+}) {
   const samples = lapSamples(laps, riders)
   const takeaway = lapTakeaway(laps, riders)
   const series = samples.map(({ rider, laps: recorded }) => {
@@ -471,6 +492,7 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
   const details: PointDetail[][] = samples.map(({ rider, laps: recorded }) => recorded.map((lap) => ({
     title: `${rider.rider} · lap ${lap.lap_number}`,
     description: `${lapTime(lap.lap_seconds)} recorded lap under the current report filters. Missing sectors are not reconstructed.`,
+    action: onEvidence ? { label: 'Explore this rider’s timed-lap sample', run: () => onEvidence('paddock_timed_laps', recorded.length, [rider.rider_id]) } : undefined,
     links: [
       ...(params.has('event') && params.has('session') ? [{ label: 'Open exact session classification', href: profilePath(params, {
         view: 'results', highlight: rider.rider_id,
@@ -485,6 +507,7 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
   return <>
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">THE PACE</p><h2>{takeaway.title}</h2><p>{takeaway.detail}</p></div><Timer size={22} className="muted" /></div>
       <p className="panel-note">Included recorded times under the current filters: {scope}. Samples may contain different laps; this is not matched-lap or causal pace superiority.</p>
+      {onEvidence && <button className="text-button" onClick={() => onEvidence('paddock_timed_laps', laps.length, riders.map((rider) => rider.rider_id))}>Explore all {laps.length} included timed laps</button>}
       <div className="timing-labels">{samples.map((sample) => <div key={sample.rider.rider_id}
         style={{ borderLeftColor: `var(${riderStyle(sample.rider.rider_id).token})` }}>
         <RiderName rider={sample.rider} linked /><span>{sample.values.length} timed laps{sample.laps.length ? ` · lap-number span ${Math.min(...sample.laps.map((lap) => lap.lap_number))}–${Math.max(...sample.laps.map((lap) => lap.lap_number))}` : ''}</span>
@@ -495,36 +518,41 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
       <div className="table-scroll"><table><thead><tr><th>Rider</th><th>Included laps</th><th>Best</th><th>Median</th><th>Spread*</th></tr></thead>
         <tbody>{riders.map((rider) => {
           const values = laps.filter((lap) => lap.rider_id === rider.rider_id).flatMap((lap) => lap.lap_seconds == null ? [] : [lap.lap_seconds])
-          return <tr key={rider.rider_id}><td><RiderName rider={rider} linked /></td><td className="numeric">{values.length}</td><td className="numeric">{lapTime(values.length ? Math.min(...values) : null)}</td><td className="numeric">{lapTime(median(values))}</td><td className="numeric">{values.length ? `${(Math.max(...values) - Math.min(...values)).toFixed(3)}s` : '—'}</td></tr>
+          return <tr key={rider.rider_id}><td><RiderName rider={rider} linked /></td><td className="numeric">{onEvidence ? <button className="text-button" aria-label={`Explore ${rider.rider} included timed laps`} onClick={() => onEvidence('paddock_timed_laps', values.length, [rider.rider_id])}>{values.length}</button> : values.length}</td><td className="numeric">{lapTime(values.length ? Math.min(...values) : null)}</td><td className="numeric">{lapTime(median(values))}</td><td className="numeric">{values.length ? `${(Math.max(...values) - Math.min(...values)).toFixed(3)}s` : '—'}</td></tr>
         })}</tbody></table></div>
       <SourceNote><p>*Lap spread is slowest minus fastest included lap. Missing lap records are not interpolated.</p></SourceNote>
     </section>
   </>
 }
 
-export function SectorAnalysis({ laps, allLaps, riders, scope }: { laps: Lap[]; allLaps: Lap[]; riders: Rider[]; scope: string }) {
+export function SectorAnalysis({ laps, allLaps, riders, scope, onEvidence }: {
+  laps: Lap[]; allLaps: Lap[]; riders: Rider[]; scope: string; onEvidence?: OpenTimingEvidence
+}) {
   const benchmark = bestSectors(allLaps)
   const rows = riders.map((rider) => ({ rider, sectors: bestSectors(laps.filter((lap) => lap.rider_id === rider.rider_id)) }))
   const deltas = rows.flatMap((row) => row.sectors.flatMap((value, index) => value == null || benchmark[index] == null ? [] : [value - benchmark[index]!]))
   const maximum = Math.max(0.001, ...deltas)
   const ideal = benchmark.every((value) => value != null) ? benchmark.reduce<number>((total, value) => total + (value ?? 0), 0) : null
   const takeaway = sectorTakeaway(laps, riders)
+  const benchmarkCount = allLaps.filter((lap) => benchmark.some((value, index) => value != null && lap.sectors[index] === value)).length
   return <>
     <div className="stats-grid">
       <Stat label="THEORETICAL BEST" value={lapTime(ideal)} note="Sum of the fastest sectors; not an actual lap" />
       <Stat label="SECTORS" value={`${benchmark.filter((value) => value != null).length} / 4`} note="Based on all riders using the current lap filters" />
       <Stat label="COMPARISON FIELD" value={riders.length} note="Selected riders; filtered values may be unavailable" />
     </div>
+    {onEvidence && <div className="evidence-actions"><button className="text-button" onClick={() => onEvidence('paddock_sector_benchmark', benchmarkCount)}>Explore all-rider sector benchmark contributors</button></div>}
     <section className="panel"><div className="section-heading"><div><p className="eyebrow">BEST SECTORS / SELECTED RIDERS</p><h2>{takeaway.title}</h2><p>{takeaway.detail}</p></div><span className="quiet-badge">Seconds</span></div>
       <p className="panel-note">Best recorded sectors under the current filters: {scope}. Theoretical sums can combine different laps, not actual completed laps. Table gaps use all included session riders, including those not selected.</p>
-      <div className="table-scroll"><table className="sector-table"><thead><tr><th>Rider</th>{benchmark.map((value, index) => <th key={index}><span>SECTOR {index + 1}</span><small>Session best {value == null ? '—' : `${value.toFixed(3)}s`}</small></th>)}<th>Theoretical lap</th></tr></thead>
+      <div className="table-scroll"><table className="sector-table"><thead><tr><th>Rider</th>{benchmark.map((value, index) => <th key={index}><span>SECTOR {index + 1}</span><small>Session best {value != null && onEvidence ? <button className="text-button" aria-label={`Explore sector ${index + 1} all-rider benchmark`} onClick={() => onEvidence('paddock_sector_benchmark', allLaps.filter((lap) => lap.sectors[index] === value).length, undefined, index + 1)}>{value.toFixed(3)}s</button> : value == null ? '—' : `${value.toFixed(3)}s`}</small></th>)}<th>Theoretical lap</th></tr></thead>
         <tbody>{rows.map(({ rider, sectors }) => <tr key={rider.rider_id}><td><RiderName rider={rider} linked /><small>{laps.filter((lap) => lap.rider_id === rider.rider_id).length} included laps</small></td>{sectors.map((value, index) => {
           const delta = value == null || benchmark[index] == null ? null : value - benchmark[index]!
           const strength = delta == null ? 0 : 7 + (delta / maximum) * 32
           return <td key={index}><div className={`sector-cell ${delta === 0 ? 'sector-best' : ''}`} style={{ backgroundColor: `color-mix(in srgb, var(--cp-accent) ${strength}%, var(--cp-surface))` }}>
-            <strong>{value == null ? '—' : value.toFixed(3)}</strong><span>{delta == null ? 'Unavailable' : delta === 0 ? 'SESSION BEST' : `+${delta.toFixed(3)}`}</span>
+            <strong>{value != null && onEvidence ? <button className="text-button" aria-label={`Explore ${rider.rider} sector ${index + 1} minimum ties`} onClick={() => onEvidence('paddock_sector_best', laps.filter((lap) => lap.rider_id === rider.rider_id && lap.sectors[index] === value).length, [rider.rider_id], index + 1)}>{value.toFixed(3)}</button> : value == null ? '—' : value.toFixed(3)}</strong><span>{delta == null ? 'Unavailable' : delta === 0 ? 'SESSION BEST' : `+${delta.toFixed(3)}`}</span>
           </div></td>
-        })}<td className="numeric strong">{lapTime(sectors.every((value) => value != null) ? sectors.reduce<number>((total, value) => total + (value ?? 0), 0) : null)}</td></tr>)}</tbody>
+        })}<td className="numeric strong">{sectors.every((value) => value != null) && onEvidence ? <button className="text-button" aria-label={`Explore ${rider.rider} theoretical-sector contributors`} onClick={() => onEvidence('paddock_sector_best',
+          laps.filter((lap) => lap.rider_id === rider.rider_id && sectors.some((value, index) => value != null && lap.sectors[index] === value)).length, [rider.rider_id])}>{lapTime(sectors.reduce<number>((total, value) => total + (value ?? 0), 0))}</button> : lapTime(sectors.every((value) => value != null) ? sectors.reduce<number>((total, value) => total + (value ?? 0), 0) : null)}</td></tr>)}</tbody>
       </table></div>
       <div className="heatmap-legend"><span>Smaller gap</span><i /><i /><i /><span>Larger gap</span></div>
       <SourceNote><p>Best sectors may come from different laps. The session benchmark includes unselected riders. Missing sectors remain blank rather than counting as zero.</p></SourceNote>
@@ -549,6 +577,32 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
   const setSelected = (values: string[]) => update({ riders: values.join(',') })
   const excludePit = params.get('exclude_pit') !== '0'
   const excludeSlow = params.get('exclude_slow') !== '0'
+  const matchesTimingScope = (scope: TimingEvidenceScope | undefined) => scope?.sessionId === data.session.session_id &&
+    scope.category === category && scope.excludePit === excludePit && scope.excludeSlow === excludeSlow &&
+    JSON.stringify(scope.selection) === JSON.stringify(selected) &&
+    ((view === 'laps' && scope.metric === 'paddock_timed_laps') || (view === 'sectors' && scope.metric !== 'paddock_timed_laps'))
+  const readTimingScope = () => {
+    const saved = typeof window !== 'undefined' ? savedTimingEvidence(window.history?.state?.paddock?.timingEvidence) : undefined
+    return matchesTimingScope(saved?.scope) ? saved?.scope : undefined
+  }
+  const [timingEvidence, setTimingEvidenceValue] = useState<TimingEvidenceScope | undefined>(readTimingScope)
+  useEffect(() => {
+    const restore = () => setTimingEvidenceValue(savedTimingEvidence(window.history.state?.paddock?.timingEvidence)?.scope)
+    window.addEventListener('popstate', restore)
+    window.addEventListener('paddock-report-navigation', restore)
+    return () => {
+      window.removeEventListener('popstate', restore)
+      window.removeEventListener('paddock-report-navigation', restore)
+    }
+  }, [])
+  const setTimingEvidence = (scope: TimingEvidenceScope | undefined) => {
+    writeTimingEvidence(scope); setTimingEvidenceValue(scope)
+    if (scope) revealEvidence('Contributing timing records')
+  }
+  const openTiming: OpenTimingEvidence = (metric, expected, riderIds, sector) => setTimingEvidence({
+    metric, expected, sessionId: data.session.session_id, category, selection: selected,
+    excludePit, excludeSlow, ...(riderIds == null ? {} : { riders: riderIds }), ...(sector == null ? {} : { sector }),
+  })
   if (view === 'results') return <ResultTable data={data} category={category} highlight={params.get('highlight')} />
   if (!data.laps.length) return <><DataState resource={{ error: null, retry: () => {} }} empty="Lap analysis is not available for this session. Results remain available." /><SourceNote><p>Older events may not have timing PDFs.</p></SourceNote></>
   const allLaps = cleanLaps(data.laps, excludePit, excludeSlow)
@@ -572,9 +626,10 @@ function AnalysisPanel({ data, view, theme, category, params, update }: {
         <span>{laps.length.toLocaleString()} laps included</span>
       </div>
     </DetailSection>
+    {timingEvidence && matchesTimingScope(timingEvidence) && <TimingEvidence key={JSON.stringify(timingEvidence)} scope={timingEvidence} params={params} close={() => setTimingEvidence(undefined)} />}
     {!riders.length ? <p className="selection-message" role="status">Select at least one rider to begin the comparison.</p>
-      : view === 'laps' ? <LapComparison laps={laps} riders={riders} theme={theme} scope={scope} />
-        : <SectorAnalysis laps={laps} allLaps={allLaps} riders={riders} scope={scope} />}
+      : view === 'laps' ? <LapComparison laps={laps} riders={riders} theme={theme} scope={scope} onEvidence={openTiming} />
+        : <SectorAnalysis laps={laps} allLaps={allLaps} riders={riders} scope={scope} onEvidence={openTiming} />}
   </>
 }
 
@@ -708,7 +763,7 @@ export default function App() {
         {['laps', 'sectors'].includes(view) && <SourceNote><p>Classic opens this report context, but its fixed timing-filter methodology differs from Paddock's selectable pit/slow filters. Cross-app results are not asserted to be equivalent.</p></SourceNote>}
         {view !== 'riders' && category && params.has('season') && seasons.length > 0 && Number(params.get('season')) !== season && <p className="notice" role="status">The requested season value is invalid. Showing {season}.</p>}
         {queryError ? <DataState empty={queryError} /> : view === 'riders' ? <RiderPage params={params} update={update} theme={theme} /> : !category ? <DataState resource={{ error: null, retry: () => {} }} empty="This category key is unsupported. Choose a Grand Prix category above." />
-          : view === 'circuits' ? <CircuitHistory key={`${params.get('circuit')}:${category}:${params.get('season')}`} params={params} category={category} />
+          : view === 'circuits' ? <CircuitHistory key={`${params.get('circuit')}:${category}:${params.get('season')}:${params.get('class')}`} params={params} category={category} />
           : resource.error ? <DataState resource={resource} /> : resource.loading ? <Loading />
           : !season || !seasons.includes(season) ? <DataState resource={resource} empty={`No data is available for ${categoryLabel}${season ? ` in ${season}` : ''}. Choose another season or category.`} />
             : view === 'championship' ? <ChampionshipPage key={category} season={season} category={category} theme={theme} />
