@@ -411,8 +411,9 @@ when switching between English, Spanish, and Italian.
 Classic labels an official standings table **final** only when the shared
 reviewed final-import confirmation matches its exact season, source class and
 displayed raw standings snapshot. Missing, stale or unreviewed confirmation,
-including mixed source-class labels, leaves **finality unconfirmed**; neither
-calendar years nor legacy `is_final` flags establish this label. Championship
+including mixed source-class labels, leaves the **final snapshot unverified**.
+This describes the stored standings snapshot, not whether the season has ended;
+neither calendar years nor legacy `is_final` flags establish this label. Championship
 finality does not establish complete race or timing archives. Reviewed import
 confirmation updates these localized labels without yearly frontend edits.
 
@@ -628,11 +629,13 @@ The expanded-history views are available in Classic:
 - **Riders → Pilot Profile** starts with a class-lane career timeline. Circles
   combine recorded race participation with independently stored official final
   standings; stars indicate official world titles. Standings-only seasons are
-  retained, and linked sources remain available. An optional official final
+  retained, and linked sources remain available. An optional stored
   championship-position view puts P1 at the top and keeps each class on its own
   line. Unavailable final ranks remain gaps with an explicit note, never inferred
   from race points. Both views honor the profile's selected seasons and classes
-  and label only observed integer years. Race-result detail selects one
+  and label only observed integer years. Both use the existing standings marked
+  final at import (`is_final`); neither chart establishes reviewed final-import
+  confirmation for its stored snapshot. Race-result detail selects one
   season rather than overlaying every career season.
 - **History → Cross-Year → Champions by year and class** shows official final
   rank-one records only, with an adjustable era, actual classes, joint winners,
