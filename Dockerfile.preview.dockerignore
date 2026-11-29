@@ -2,8 +2,11 @@
 !Dockerfile.preview
 !requirements-preview.txt
 !preview_api.py
+!preview_i18n.py
+!preview_messages.json
 !sql_connection.py
 !category_scope.py
+!archive_analytics.py
 !standings_corrections.py
 !season_lifecycle.py
 !rider_profiles.py

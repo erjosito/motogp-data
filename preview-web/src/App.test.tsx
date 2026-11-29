@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import App, { ChampionshipContent, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
+import App, { ChampionshipContent, EventCompletionNotice, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
 import * as api from './api'
 import type { Championship, Lap, RiderProfile, SeasonLifecycle } from './types'
+import LanguageProvider from './LanguageProvider'
 
 const reviewedFinal: SeasonLifecycle = {
   status: 'official_final',
@@ -21,6 +22,67 @@ function render(search: string) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('distinguishes an operator-completed event from verified finality', () => {
+  const event = { event_id: 'val', short_name: 'VAL', event_name: 'Valencia',
+    circuit_name: null, country_name: null, date_end: null, completion_status: 'operator_declared_complete' as const }
+  const markup = renderToStaticMarkup(<EventCompletionNotice event={event} />)
+  expect(markup).toContain('Event completion confirmed by the operator')
+  expect(markup).toContain('Standings and archive coverage are recorded separately')
+  expect(renderToStaticMarkup(<EventCompletionNotice event={{ ...event, completion_status: 'unknown' }} />)).toBe('')
+})
+
+it.each(['es', 'it'] as const)('localizes %s timing reports without changing riders, millisecond comparisons or missing sectors', (language) => {
+  const riders = [{ rider_id: 'canonical-one', rider: 'First Rider', number: 1 },
+    { rider_id: 'canonical-two', rider: 'Second Rider', number: 2 }]
+  const laps: Lap[] = riders.flatMap((rider, index) => [1, 2].map(lap_number => ({
+    ...rider, lap_number, lap_seconds: 100 + index * 4 + lap_number, sectors: [20 + index, 25, 30, 25],
+    speed_kmh: null, is_pit: false, run_number: 1, front_tyre: null, rear_tyre: null,
+  })))
+  const scope = 'Canonical event / RAC'
+  const pace = renderToStaticMarkup(<LanguageProvider language={language}>
+    <LapComparison laps={laps} riders={riders} theme="dark" scope={scope} />
+  </LanguageProvider>)
+  expect(pace).toContain('4,000s')
+  expect(pace).toContain('1:41,500')
+  expect(pace).toContain('First Rider')
+  expect(pace).toContain('Second Rider')
+  expect(pace).toContain(scope)
+  expect(pace).toContain(language === 'es' ? 'más rápida' : 'più veloce')
+  expect(pace).not.toContain('quicker than')
+  const sector = renderToStaticMarkup(<LanguageProvider language={language}>
+    <SectorAnalysis laps={laps.map(lap => ({ ...lap, sectors: [20, 25, 30, null] }))}
+      allLaps={laps} riders={riders} scope={scope} />
+  </LanguageProvider>)
+  expect(sector).toContain(language === 'es' ? 'sectores ausentes no son cero' : 'settori mancanti non valgono zero')
+  expect(sector).not.toContain('missing sectors are not zero')
+})
+
+it.each([
+  ['en', '302.5'], ['es', '302,5'], ['it', '302,5'],
+] as const)('formats %s fractional championship hero and mini scores without changing supplied points', (language, score) => {
+  const data: Championship = {
+    season: 2026, category: 'intermediate', standings_source: 'official', is_final: true, lifecycle: reviewedFinal,
+    official_points_inconsistent: false, points_warning: null, external_sources_used: false,
+    rounds: [], gp_results: 0, weekends: 0, scoring_sessions: 0, comeback: null,
+    standings: [{
+      rider: 'Canonical rider', rider_id: 'canonical-rider', number: null, position: 1,
+      points: 302.5, gap: null, wins: null, podiums: null, team: null, constructor: null, series: [],
+    }],
+    story: {
+      kind: 'standings', headline: 'Canonical rider: officially ranked first.',
+      accent: 'Official standings, in source order.', summary: 'Official scores are preserved.',
+      metric_label: 'POINTS', metric: 302.5, metric_note: 'Points', context_url: null,
+    },
+  }
+  const markup = renderToStaticMarkup(<LanguageProvider language={language}>
+    <ChampionshipContent data={data} category="intermediate" theme="dark" />
+  </LanguageProvider>)
+  expect(markup).toContain(`class="recovery-value">${score}<svg`)
+  expect(markup).toContain(`<div><strong>${score}</strong><span>`)
+  expect(data.story.metric).toBe(302.5)
+  expect(data.standings[0].points).toBe(302.5)
 })
 
 it('keeps timing takeaways scoped to selected samples and separates theoretical sums from all-rider benchmarks', () => {
@@ -47,12 +109,30 @@ it('keeps timing takeaways scoped to selected samples and separates theoretical 
 })
 
 describe('category selector and navigation', () => {
+  it.each([
+    ['en', 'Data analysis'],
+    ['es', 'Análisis de datos'],
+    ['it', 'Analisi dei dati'],
+  ])('uses the same %s Data analysis label and context for both Classic shortcuts', (language, label) => {
+    const html = render(`?view=results&season=2026&category=premier&event=exact-event&session=exact-session&riders=&lang=${language}`)
+    const sidebar = html.match(/<a class="classic-link"([^>]+)>([^<]+)/)
+    const header = html.match(/<a class="streamlit-link"([^>]+)>([^<]+)/)
+    expect(sidebar?.[2]).toBe(label)
+    expect(header?.[2]).toBe(label)
+    expect(sidebar?.[1].match(/href="([^"]+)"/)?.[1]).toBe(header?.[1].match(/href="([^"]+)"/)?.[1])
+    expect(sidebar?.[1]).toContain('target="_blank" rel="noreferrer"')
+    expect(sidebar?.[1]).toContain('session=exact-session')
+    expect(sidebar?.[1]).toContain(`lang=${language}`)
+    expect(html).not.toContain('Classic (Streamlit)')
+  })
+
   it('exposes Data analysis in the always-visible top bar', () => {
     const markup = render('?clawpilotTheme=dark')
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))
     expect(header).toContain('class="streamlit-link" href="https://motogp-data.com/?view=riders&amp;rider=')
     expect(header).toContain('Data analysis')
     expect(header).toContain('Open Data analysis in this report context')
+    expect(header).toContain('lang=en')
   })
 
   it('keeps an extinct category selectable alongside every lineage while resources load', () => {
@@ -70,12 +150,29 @@ describe('category selector and navigation', () => {
   it('does not label all-years circuit history with a default current season', () => {
     const markup = render('?view=circuits&circuit=exact-key&category=premier&lang=es')
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))
-    expect(header).toContain('Circuit history')
-    expect(header).toContain('All available years')
+    expect(header).toContain('Historia del circuito')
+    expect(header).toContain('Todos los años disponibles')
     expect(header).toContain('view=circuits')
     expect(header).toContain('circuit=exact-key')
     expect(header).toContain('lang=es')
     expect(header).not.toContain('aria-label="Season"')
+  })
+
+  it.each([
+    ['es', 'Los pilotos', 'Idioma', 'Análisis de datos', 'Actualizar datos', 'Español'],
+    ['it', 'I piloti', 'Lingua', 'Analisi dei dati', 'Aggiorna dati', 'Italiano'],
+  ])('localizes the %s shell without translating canonical route or API values', (language, riders, label, analysis, refresh, name) => {
+    const spy = vi.spyOn(api, 'useResource').mockReturnValue({ key: '', data: null, error: null, loading: true, retry: () => {} })
+    const html = render(`?view=riders&rider=exact-id&lang=${language}&riders=&clawpilotTheme=dark`)
+    expect(html).toContain(riders)
+    expect(html).toContain(`aria-label="${label}"`)
+    expect(html).toContain(analysis)
+    expect(html).toContain(`aria-label="${refresh}"`)
+    expect(html).toContain(name)
+    expect(html).toContain(`lang=${language}`)
+    expect(html).toContain('riders=&amp;')
+    expect(spy).toHaveBeenCalledWith('/api/riders/exact-id')
+    expect(html).not.toContain('all languages are still in Classic')
   })
 
   it('defaults to premier but offers recovery for invalid deep-linked categories', () => {
@@ -173,7 +270,7 @@ describe('category selector and navigation', () => {
       expect(html).toContain('not complete historical or penalty-adjusted')
     })
 
-    it('separates standings snapshot verification from season completion in the season record', () => {
+    it('shows stored season ranks without presenting results as pending verification', () => {
       const season = { season: 2026, category: 'premier' as const, gp_appearances: 10, gp_wins: 1, gp_podiums: 2,
         sprint_wins: 0, sprint_appearances: 0, position: 2, points: 150, is_final: true, source_url: null }
       const data: RiderProfile = {
@@ -187,12 +284,11 @@ describe('category selector and navigation', () => {
       const html = renderToStaticMarkup(<RiderProfileContent data={data} params={new URLSearchParams()} theme="dark" />)
       const table = html.slice(html.indexOf('<h2>The season record'), html.indexOf('class="page-notes'))
       expect(table).toContain('<th>Standings rank</th>')
-      expect(table).toContain('have not been independently verified as final')
-      expect(table).toContain('does not mean the season is still running')
-      expect(table.match(/verification pending; season completion is a separate status">P2<\/td>/g)).toHaveLength(3)
+      expect(table).toContain('Ranks reflect the available standings snapshots.')
+      expect(table.match(/Rank in the stored standings snapshot">P2<\/td>/g)).toHaveLength(3)
       expect(table.match(/>P2 · verified final<\/td>/g)).toHaveLength(1)
       expect(table).toContain('title="Standings rank unavailable">—</td>')
-      expect(table).not.toContain('finality unverified')
+      expect(table).not.toMatch(/unverified|verification pending|not fully verified/i)
     })
   })
 
@@ -253,19 +349,32 @@ describe('category selector and navigation', () => {
         const updated = renderToStaticMarkup(<ChampionshipContent data={{
           ...data, season: 2032, is_final: false, lifecycle,
         }} category="350cc" theme={theme} />)
-        expect(updated).toContain(lifecycle?.status === 'official_final' ? '2032 · Final standings' : '2032 · Standings · finality unverified')
+        expect(updated).toContain(lifecycle?.status === 'official_final' ? '2032 · Final standings' : '2032 · Standings')
         expect(updated.includes('>CHAMPION</span>')).toBe(lifecycle?.status === 'official_final')
         for (const points of [9, 28, 46]) expect(updated).toContain(`class="strong numeric">${points}</td>`)
         expect(updated).toContain('does not establish complete race or timing archives')
       }
     }
+    const ended = renderToStaticMarkup(<ChampionshipContent data={{
+      ...data, season: 2026, season_activity: 'ended', lifecycle: { status: 'unknown', evidence: null },
+    }} category="350cc" theme="dark" />)
+    expect(ended).toContain('2026 · Season ended (operator confirmed)')
+    expect(ended).toContain('Standings reflect the stored source snapshot.')
+    expect(ended).not.toMatch(/finality unverified|finality is not verified|verification pending/i)
+    expect(ended).not.toContain('>CHAMPION</span>')
+    const emptyEnded = renderToStaticMarkup(<ChampionshipContent data={{
+      ...data, season: 2026, season_activity: 'ended', standings: [],
+      coverage: { sessions: 0, classified_sessions: 0, classification_rows: 0, lap_rows: 0 },
+    }} category="350cc" theme="dark" />)
+    expect(emptyEnded).toContain('2026 · Season ended (operator confirmed)')
+    expect(emptyEnded).toContain('Standings are unavailable for this season.')
   })
 
   it('identifies independently corrected points and preserves the no-margin guard', () => {
     const data: Championship = {
       season: 1970, category: '350cc', standings_source: 'official', is_final: true,
       official_points_inconsistent: true, points_warning: 'Unresolved official source discrepancy',
-      points_correction: { note: 'Two independently sourced corrections; other totals remain unverified.',
+      points_correction: { note: 'Two independently sourced corrections; other totals retain their source scores.',
         source_url: 'https://en.wikipedia.org/wiki/1970_Grand_Prix_motorcycle_racing_season',
         corroborating_url: 'https://www.lequipe.fr/Moto/1970/moto-350cc-classement.html' },
       external_sources_used: false, rounds: [], gp_results: 0, weekends: 0,

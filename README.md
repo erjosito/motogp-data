@@ -37,6 +37,35 @@ Historical leading-pair names and timing summary/sector names link to stable
 rider identities. Unknown event/session IDs do not silently open another race.
 Return locations are local allowlisted report queries, not external return URLs.
 
+Paddock's championship page also shows the leading pair's chronological points
+margin, without replacing its standings-endpoint charts. The pair uses the first
+two displayed standings IDs. Signed values are first-ranked rider minus
+second-ranked rider, after the last race part of each GP, including preceding
+Sprint scores. The additive `/api/championship` `leading_pair` evidence preserves
+exact event/session IDs, contributing race parts, and explicit score coverage.
+Null scores and missing rider classifications are not zero: affected cumulative
+totals and margins remain unavailable thereafter. The finished-session inventory
+includes sessions without classifications; it does not reconstruct unimported
+calendar events. The chart notes compare each ending total with the displayed
+standings, without inferring adjustments or changing official ranks. Hover,
+keyboard point actions and a cumulative-points table retain the complete GP
+sequence even when mobile axis labels are reduced.
+
+Where GP score history is available, the field-gap lollipop is replaced by
+cumulative-points curves for the top eight displayed contenders. Each curve
+uses the same explicit-score history as the leading-pair margin, with
+rider-specific missing-score gaps and ending-total comparisons. The additive
+`contender_points` API field carries the selected IDs and GP totals keyed by
+rider ID; the existing `leading_pair` response is derived from that same history.
+For a GP whose race parts all have distinct positive `session_number` values,
+these declared numbers order the new curves' part provenance and GP endpoint,
+even with missing or mixed timestamps. This does not reorder legacy standings
+series or session lists. Without complete declared numbering, query order remains
+unchanged; UUIDs are not interpreted as declared race-part numbers.
+Every GP is a desktop axis tick; narrow charts reduce visible ticks while
+retaining all GP points, exact-session actions and the cumulative-points table. Rider colors,
+line styles and legend toggles remain consistent with other Paddock charts.
+
 Career season bars, comeback/session points and recorded laps expose compact
 scoped actions before navigation. Expand **Explore chart points** for keyboard
 equivalents; legends still control visibility. Exact session actions use stored
@@ -66,9 +95,64 @@ view/season/category/actual-class/rider/event/session/circuit/selection/language
 context. Paddock timing controls are not presented as equivalent to Classic's
 fixed methodology: these filter parameters are omitted and the difference is
 disclosed beside timing reports. Shared language keys are retained for Classic;
-Paddock's interface remains English and its theme remains frontend-specific.
+Paddock supports English, Spanish and Italian across its shell and reports;
+its theme remains frontend-specific.
 Repeated shared keys and inconsistent actual-class scopes are surfaced rather
 than silently selecting an alternative identity.
+
+#### Paddock internationalization stages
+
+1. **Foundation and shell (implemented):** `preview-web/src/i18n.ts` provides
+   typed message keys/interpolation, complete initial `en`/`es`/`it` catalogs,
+   explicit English default and locale number/date helpers. `LanguageProvider`
+   exposes these to report components. The top-bar language selector writes
+   `lang` to the URL, making reloads, shared links and browser history persistent
+   without another storage preference. Unsupported/repeated language parameters
+   still produce query errors, with an English shell for unsupported codes.
+   Navigation, sidebar, breadcrumbs, top-bar controls/accessibility labels,
+   source-return action, footer and shared session headings are translated;
+   session dates use the selected locale in UTC. Language changes retain active
+   evidence, disclosure/scroll state, canonical IDs, empty rider selections,
+   pit/slow filters and theme. Nested source-return links adopt the newly selected
+   language; Back/Forward restores the language of the visited history entry.
+2. **Static report UI (implemented):** `reportMessages.ts` supplies typed
+   English, Spanish and Italian report messages. Rider directory/profile,
+   championship and circuit controls, results/timing/sector tables, comparison
+   controls, chart metadata/units, keyboard alternatives, evidence drawers,
+   pagination, visual-context captions and methodology now use the catalog.
+   Locally constructed lap/sector takeaways and chart-point descriptions are
+   localized without changing scoring, selection or null semantics. Dates use
+   UTC; numbers and lap-duration decimals use the selected locale. Plotly
+   substitution tokens stay intact and its numeric separators match the
+   language. Evidence focus uses stable `data-evidence` identities rather than
+   translated accessible names. Report language follows the selected locale.
+   Canonical source labels, names, statuses and quoted evidence remain unchanged.
+3. **Dynamic API narratives (implemented):** API routes accept optional
+   `lang=en|es|it`, defaulting to English. Unsupported or repeated values return
+   422. `preview_i18n.py` uses request-local context and exact authored templates
+   in `preview_messages.json` for profile/season narratives, explanatory notes,
+   curated correction captions and API errors. Interpolation retains Python
+   number specifications, using locale decimal separators; missing translations
+   log a warning and fall back to English. Frontend requests follow the selected
+   language. Language-only refetches retain report mounts and open evidence;
+   aborted/stale requests cannot overwrite a newer selection. HTTP failures
+   retain their status, and network failures have localized messages.
+4. **Parity gate (verified locally):** catalog/placeholder, interpolation,
+   request isolation and evidence-invariance regressions cover all three
+   languages. Native Chromium checks exercise the six report surfaces in
+   Light/Dark at desktop/mobile widths, translated championship chronology
+   charts and tables, evidence focus/counts/nulls, empty selections, URL history,
+   source-return and Classic-link language retention. Delayed responses verify
+   cancellation and mount preservation; Plotly layout separators localize
+   numeric labels without resetting hidden legend traces. These checks use
+   deterministic API fixtures, including the actual authored API translators,
+   not live SQL or a public deployment. Release integration and deployment
+   remain separate gates.
+
+Names, canonical class/category/status codes, exact session labels, IDs, URLs,
+artwork credits and reviewed source quotations intentionally retain their
+source text. Localization does not rewrite evidence, infer missing scores or
+change the lifecycle/coverage interpretation.
 
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are
@@ -171,6 +255,14 @@ empty value selecting none; benchmark metrics always use all riders.
 strictly-less-than-115% rule. Timing records are not interpolated. The full
 session is read before filtering and pagination so medians and bests remain
 faithful even when only some riders or one page are requested.
+`classic_sector_best` and `classic_sector_benchmark` return the tied minima of
+Classic's sector heatmap; `classic_sector_distribution` returns its non-null
+sector samples and requires `sector`. Classic groups by display name, so records
+disclose `name_group_rider_ids`; a selected name collision must include every ID
+in that session or the request is rejected. This is not a rider identity merge.
+Non-finite parsed values retain their original text and are identified in
+`sector_nonfinite` rather than emitted as invalid JSON numbers. Evidence is
+session-scoped: multi-session name collisions require separate validation.
 
 Paddock's included-lap counts and chart-point sample actions open these exact
 timing contributors under the current rider/pit/slow scope. Sector values and
@@ -547,6 +639,10 @@ The GP and date of the latest imported result are shown explicitly; missing GPs
 can affect standings. **Data coverage** retains the historical
 database statistics and coverage charts. Navigation and filters are preserved
 when switching between English, Spanish, and Italian.
+Explicit timing links initially select every requested rider with eligible
+samples, rather than applying the native top-five/eight/three defaults. Manual
+subsets and empty selections remain intact on rerun and report return; unlinked
+reports retain their existing defaults and Speed Trap's empty-means-all behavior.
 
 Classic labels an official standings table **final** only when the shared
 reviewed final-import confirmation matches its exact season, source class and
@@ -555,6 +651,9 @@ including mixed source-class labels, leaves **finality unconfirmed**; neither
 calendar years nor legacy `is_final` flags establish this label. Championship
 finality does not establish complete race or timing archives. Reviewed import
 confirmation updates these localized labels without yearly frontend edits.
+Championship links with an actual class retain that class in both race-point
+inputs and official standings, including historical class names. Links without
+an actual class retain the existing family-wide view.
 
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
@@ -619,6 +718,69 @@ for a labeled comparison of imported race/session coverage. The detailed
 analytics underneath are for the selected **Detailed analysis category**;
 they never silently pool championships or point totals. Empty selections show
 an explicit prompt. Navigation and language changes retain each task's filters.
+Race comparison controls have tracked widget keys, including the Lap Times
+rider selection (also an explicitly empty list), rhythm depth and distribution
+chart style. Return navigation restores them after the analysis-scope reset;
+chart styles use language-independent values.
+Classic provides internal drill-down actions from Home rider cards to the
+stable-ID rider profile, from a Race Centre event to its physical circuit, and
+from profile season records to the matching championship class/year.
+**Back to previous report** restores the source report's saved filters and
+entity selections without changing language or browser theme. This initial
+slice uses native buttons. Classic also accepts validated deep links using
+`view=riders|championship|results|laps|sectors`, family `category`, `season`,
+and exact UUID `rider`, `event`, `session`, `highlight` and comma-separated
+`riders` parameters. Race reports require an exact session; repeated parameters,
+source-context conflicts and unavailable profile/season scopes are rejected.
+Restarted sessions with identical labels are disambiguated by their IDs.
+Missing session labels use the exact session UUID, never an inferred race label.
+An empty `riders=` explicitly selects no timing records. Classic retains its
+fixed pit/slow-lap exclusion methodology and rejects links requesting those
+exclusions be disabled. A supplied Paddock theme is explicitly not applied to
+Classic's browser-local theme. `view=circuits` requires the exact catalog-derived
+`circuit` key (including normalized name/place keys for uncatalogued venues).
+Optional `class` uses an actual canonical class, never a family label, and must
+match the source session or season. Circuit links restrict event IDs to the
+requested season before loading report records, and never fall back to another
+physical circuit if the requested key becomes unavailable.
+`lang=en|es|it` is applied before the language control initializes.
+Profile finishing-position chart selections expose the exact scoped source row
+and an explicit classification action; the adjacent record selector provides
+the same action without chart interaction. GP labels never resolve identities.
+Native return navigation restores saved filters, not browser scroll position.
+The profile's **Contributing source records** panel reproduces its existing GP
+wins/podium/appearance and Sprint win/appearance cohorts from the currently
+filtered career rows, without Paddock's scoring/finished-session guard.
+It preserves actual class, nullable points, source kind and exact entity IDs;
+podiums include wins. Each selected contributor can open its exact classification,
+the corresponding year/class circuit scope, or a contextual Paddock race link.
+These native records do not depend on the provisional HTTP evidence endpoints.
+Circuit winner bars likewise expose their current name-group classifications,
+with a keyboard equivalent and wins/podium contributor selectors. Multiple
+rider IDs within an existing display-name group remain visible; selecting a
+single source row, not a rider-name lookup, determines the race action.
+These are real contributing classification rows for the current circuit scope,
+not timing/qualifying inputs or a new finished-session/scoring methodology.
+Grid Advantage's percentage tile and top-Y bars expose their exact qualifying-proxy
+denominator/numerator race classifications, with a keyboard threshold selector
+and exact session/rider actions. Unclassified starters and nullable points remain
+visible in the denominator. Derived Q1/Q2 positions are not actual starting grids;
+the panel's source kind describes race classifications, not qualifying inputs.
+Grid comparison controls and the selected source row survive native return navigation.
+Frequency/conversion heatmaps and the cross-season trend retain their existing
+calculations; they do not yet have chart-selection contributor actions.
+Reliability's stacked outcome bars and keyboard group/outcome selectors expose
+their exact RAC classification rows, including DNS, cancelled sessions, unknown
+statuses and nullable points under the unchanged report rules. Name-group IDs
+are disclosed before exact-row navigation. The finish-rate denominator includes
+Other; the stacked chart excludes it. Contributor outcome counts must match the
+displayed aggregate or source actions are blocked, without changing the charts.
+Profile, Circuit, Grid and Reliability contributor tables and exact-row selectors
+use 50-record pages while their counts and percentages retain the complete cohort.
+Native source returns restore the selected page, filters and exact row, with the
+contributor panel expanded. Changing a contributor cohort resets its page; selecting
+a profile finishing-position marker opens that record's page, while subsequent
+manual page browsing remains available.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
@@ -936,7 +1098,39 @@ python import_standings.py --years 2026 --apply --refresh
 python -m unittest test_import_standings test_export_data
 ```
 
+For a specifically operator-declared same-day weekend whose official event is
+still `CURRENT`, the standings-only importer can accept that event explicitly.
+This exception requires its exact event UUID, a nonempty note, a fresh API read,
+and a same-day race standings document for that event and class. It does not
+assert that the feed is fresh or that the standings are officially final.
+Review the live source and back up the affected standings and owner payloads
+before applying; the source can change after the race. For example:
+
+```powershell
+python import_standings.py --years 2026 --category MotoGP --refresh --operator-current-event <event-uuid> --operator-note "<reason>"
+python import_standings.py --years 2026 --category MotoGP --refresh --operator-current-event <event-uuid> --operator-note "<reason>" --apply
+```
+
+The same options accept `Moto2` and `Moto3`. Their standings-only refresh requires
+an existing `historical_imports` owner and verifies the stored standings against
+that owner's previous snapshot before updating them. It retains the race
+archive, saves the new source snapshot and previous standings in the owner
+payload, and never modifies sessions or classifications. Each class is a separate
+transaction; a missing owner, conflicting owner, unexpected missing rider, or
+failed verification rolls it back. Existing finality confirmations are
+invalidated if their bound snapshot changes. Re-importing a full race archive
+still requires the normal archive verification and a current complete snapshot.
+
 ### Reviewed season/class finality
+
+Season completion is recorded separately through 2026 (`season_activity` is
+`ended` for seasons 1949–2026 and `unknown` outside that declared range). This
+operator confirmation does not certify standings finality or data completeness;
+2026 imports remain incomplete and are being updated.
+
+The 2026 Valencia event is separately marked complete by operator declaration.
+Its event completion status does not alter the official source status or verify
+standings finality or archive completeness.
 
 The official feed does not assert that a championship is final. `is_final` is
 legacy inferred metadata, not proof. A reviewer can explicitly confirm one

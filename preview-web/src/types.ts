@@ -9,6 +9,7 @@ export interface GrandPrix {
   circuit_name: string | null
   country_name: string | null
   date_end: string | null
+  completion_status?: 'operator_declared_complete' | 'unknown'
 }
 
 export interface Session {
@@ -125,6 +126,18 @@ export interface ComebackPoint extends Round {
   margin: number
 }
 
+export interface LeadingPairPoint extends Round {
+  leader_points: number | null
+  runner_up_points: number | null
+  margin: number | null
+  sessions: Round[]
+}
+
+export interface ContenderPointsPoint extends Round {
+  points: Record<string, number | null>
+  sessions: Round[]
+}
+
 export interface Standing extends Rider {
   source_url?: string
   position: number
@@ -138,7 +151,20 @@ export interface Standing extends Rider {
 }
 
 export interface Championship {
+  contender_points?: {
+    rider_ids: string[]
+    history: ContenderPointsPoint[]
+    missing_scores: { session_id: string; rider_id: string }[]
+    session_count: number
+  } | null
+  leading_pair?: {
+    rider_ids: string[]
+    history: LeadingPairPoint[]
+    missing_scores: { session_id: string; rider_id: string }[]
+    session_count: number
+  } | null
   lifecycle?: SeasonLifecycle
+  season_activity?: 'ended' | 'unknown'
   season: number
   category: Category
   standings: Standing[]

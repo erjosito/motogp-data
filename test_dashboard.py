@@ -33,8 +33,8 @@ def sample_query(sql, conn=None, params=None):
         return pd.DataFrame({"season_year": [2026, 2025]})
     if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
         return pd.DataFrame([
-            dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez", country_name="Spain"),
-            dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona", country_name="Spain"),
+            dict(event_id="jerez", circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez", country_name="Spain", season_year=2026),
+            dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona", country_name="Spain", season_year=2026),
         ])
     if "SELECT e.circuit_name, e.short_name" in sql:
         return pd.DataFrame([
@@ -43,7 +43,9 @@ def sample_query(sql, conn=None, params=None):
                  country_name="Spain", season_year=year, rider=f"Sample Rider {position}",
                  category="MotoGP",
                  constructor="Sample Bike", team_name="Sample Team",
-                 position=position, points=26 - position, best_lap_time=None, top_speed=None)
+                 position=position, points=26 - position, best_lap_time=None, top_speed=None,
+                 event_id=params[0], session_id=f"{year}-race", rider_id=f"sample-rider-{position}",
+                 session_label="Race", session_type="RAC", session_status="FINISHED", source_kind="official-api")
             for year in [2025, 2026] for position in [1, 2, 3]
         ])
     if "MIN(l.lap_time) AS best_lap" in sql:
@@ -65,7 +67,8 @@ def sample_query(sql, conn=None, params=None):
                  category=category, rider_id="sample-rider", event_id=f"{year}-qat",
                  session_number=None, session_status="FINISHED", position=position, points=points, best_lap_time=None,
                  top_speed=None, status="INSTND", team_name="Sample Team",
-                 constructor="Sample Bike", circuit_name="Sample Circuit")
+                 constructor="Sample Bike", circuit_name="Sample Circuit", circuit_place="Sample City",
+                 source_kind="official-api")
             for year, category, position, points in [
                 (2025, "Moto3", 1, 25), (2026, "Moto2", 2, 20), (2026, "MotoGP", 3, 16)
             ]
@@ -161,7 +164,768 @@ def sample_query(sql, conn=None, params=None):
     raise AssertionError(f"Unmocked dashboard query: {sql}")
 
 
+def sample_grid_query(sql, conn=None, params=None):
+    if "s.category, s.session_number" in sql:
+        return pd.DataFrame([
+            dict(event_id="por", season_year=2026, category="MotoGP",
+                 session_number=stage, rider_id=rider, position=position)
+            for stage, riders in [(1, ["a", "b", "q1-only", "dns"]),
+                                  (2, ["a", "b", *map(str, range(10))])]
+            for position, rider in enumerate(riders, 1)
+        ])
+    if "c.position AS finish_pos, c.status" in sql:
+        return pd.DataFrame([
+            dict(event_id="por", season_year=2026, short_name="POR", category="MotoGP",
+                 session_id=f"por-{suffix}", session_type=race_type, rider_id=rider,
+                 rider="Shared Name" if rider in ("a", "b") else rider,
+                 finish_pos=position, status=status, session_label=label,
+                 session_status="FINISHED", source_kind="external" if position is None else "official-api",
+                 points=None if position is None else 25 - position,
+                 circuit_name="Sample Circuit", circuit_place="Sample City")
+            for race_type, suffix, label, entries in [
+                ("RAC", "race", "Race", [("a", 1, "INSTND"), ("b", None, "OUTSTND"),
+                                       ("q1-only", 3, "INSTND"), ("dns", None, "NOTSTARTED")]),
+                ("SPR", "sprint", "Sprint", [("a", 1, "INSTND"), ("b", 2, "INSTND")]),
+            ]
+            for rider, position, status in entries
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "q1-only"]
+        rows.loc[1, ["position", "points", "status", "source_kind"]] = [None, None, "OUTSTND", "external"]
+    return rows
+
+
+def sample_reliability_query(sql, conn=None, params=None):
+    if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
+        rows = pd.DataFrame([
+            dict(season_year=2025 if index == 0 else 2026, rider=group, status=status,
+                 event_id="por", session_id="por-race" if index == 1 else f"rel-{index}",
+                 session_type="RAC", category=" MotoGP™ ", rider_id=f"identity-{'a' if index % 2 == 0 else 'b'}",
+                 session_label="Race", session_status="CANCELLED" if index == 0 else "FINISHED",
+                 points=None, source_kind="external", short_name="POR",
+                 circuit_name="Sample Circuit", circuit_place="Sample City")
+            for index, (group, status) in enumerate([
+                ("Shared Name", status) for status in
+                ["INSTND", "OUTSTND", "NOTFINISHFIRST", "NOTSTARTED", "FINISHEDTHRUPITS", "DISQUALIFIED", None]
+            ] + [("Other Only", status) for status in ["FINISHEDTHRUPITS", "DISQUALIFIED", None]])
+        ])
+        rows = rows[rows["season_year"].isin(params)]
+        if "COUNT(*) AS cnt" in sql:
+            return rows.groupby(["season_year", "rider", "status"], dropna=False).size().reset_index(name="cnt")
+        return rows
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["identity-a", "identity-b", "third"]
+        rows.loc[:1, "rider"] = "Shared Name"
+    return rows
+
+
 class DashboardTests(unittest.TestCase):
+    def test_source_pages_follow_scope_chart_selection_and_reselection(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "page_source_records")
+        state = {}
+        runtime = Mock()
+        runtime.session_state = state
+        runtime.number_input.side_effect = lambda label, **kwargs: state[kwargs["key"]]
+        runtime.stop.side_effect = RuntimeError("Stopped invalid source")
+        namespace = {"st": runtime, "t": get_translator("en")}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        paginate = namespace["page_source_records"]
+        records = pd.DataFrame({
+            "season_year": [2026] * 121,
+            "session_id": [f"source-{index:03d}" for index in range(121)],
+            "rider_id": ["exact-rider"] * 121,
+        })
+        original = records.copy(deep=True)
+        key = "profile_race_destination"
+        first = paginate(records, key, scope=("rider", 2026))
+        self.assertEqual(first["session_id"].tolist(), records["session_id"].iloc[:50].tolist())
+        selected = records.iloc[-1]
+        last = paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(state[f"{key}_page"], 3)
+        self.assertEqual(last["session_id"].tolist(), records["session_id"].iloc[100:].tolist())
+        state[f"{key}_page"] = 2
+        middle = paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(middle["session_id"].tolist(), records["session_id"].iloc[50:100].tolist())
+        paginate(records, key, scope=("rider", 2026))
+        paginate(records, key, selected, scope=("rider", 2026))
+        self.assertEqual(state[f"{key}_page"], 3)
+        changed = paginate(records.iloc[:75], key, scope=("rider", 2025))
+        self.assertEqual(state[f"{key}_page"], 1)
+        self.assertEqual(len(changed), 50)
+        state[f"{key}_page"] = 3
+        paginate(records.iloc[:75], key, scope=("rider", 2025))
+        self.assertEqual(state[f"{key}_page"], 1)
+        pd.testing.assert_frame_equal(records, original)
+        with self.assertRaisesRegex(RuntimeError, "Stopped invalid source"):
+            paginate(pd.concat([records, records.iloc[:1]]), key, scope=("rider", 2026))
+        self.assertIn("duplicate session/rider", runtime.error.call_args.args[0])
+
+    def test_grid_source_pages_bound_table_and_chooser_and_restore_expanded_return(self):
+        def many_events(sql, conn=None, params=None):
+            rows = sample_grid_query(sql, conn, params)
+            if ("s.category, s.session_number" in sql
+                    or "c.position AS finish_pos, c.status" in sql):
+                copies = []
+                for index in range(60):
+                    copy = rows.copy()
+                    copy["event_id"] = f"event-{index:03d}"
+                    if "session_id" in copy:
+                        copy["session_id"] = [
+                            f"event-{index:03d}-{'race' if race_type == 'RAC' else 'sprint'}"
+                            for race_type in copy["session_type"]
+                        ]
+                    copies.append(copy)
+                return pd.concat(copies, ignore_index=True)
+            if "SELECT event_id, short_name" in sql:
+                return pd.DataFrame([
+                    {**rows.iloc[0].to_dict(), "event_id": f"event-{index:03d}"}
+                    for index in range(60)
+                ])
+            return rows
+
+        self.read_sql.side_effect = many_events
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_grid"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.slider(key="grid_start_top").set_value(3).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        self.assertEqual(len(app.selectbox(key="grid_source_destination").options), 50)
+        self.assertIn(get_translator("en")("contributing_record_count", count=120),
+                      [caption.value for caption in app.caption])
+        self.assertIn("50.0%", " ".join(element.value for element in app.markdown))
+        app.number_input(key="grid_source_destination_page").set_value(3).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 20)
+        self.assertEqual(len(app.selectbox(key="grid_source_destination").options), 20)
+        app.number_input(key="grid_source_destination_page").set_value(2).run()
+        identity = ("event-025-race", "b")
+        app.selectbox(key="grid_source_destination").set_value(identity).run()
+        app.button(key="grid_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "event-025")
+        self.assertTrue(any(
+            "SELECT c.position" in call.args[0] and call.kwargs.get("params") == [2026, "event-025-race"]
+            for call in self.read_sql.call_args_list
+        ))
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="grid_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="grid_source_destination").value, identity)
+        self.assertEqual(app.selectbox(key="grid_source_metric").value, "starters")
+        self.assertEqual(app.selectbox(key="grid_source_threshold").value, 3)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        panel = next(element for element in app.get("expander")
+                     if element.label == get_translator("en")("contributing_records"))
+        self.assertTrue(panel.proto.expanded)
+        app.selectbox(key="grid_source_metric").set_value("in_top").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="grid_source_destination_page").value, 1)
+        self.assertIsNone(app.selectbox(key="grid_source_destination").value)
+        self.assertEqual(len(app.dataframe[0].value), 50)
+        self.assertIn(get_translator("en")("contributing_record_count", count=60),
+                      [caption.value for caption in app.caption])
+        self.assertIn("50.0%", " ".join(element.value for element in app.markdown))
+
+    def test_profile_marker_jumps_to_source_page_without_locking_manual_browsing(self):
+        def long_career(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT e.season_year, e.short_name, e.date_end, s.session_type" in sql:
+                template = rows.iloc[-1].to_dict()
+                return pd.DataFrame([
+                    {**template, "event_id": f"event-{index:03d}", "session_id": f"source-{index:03d}",
+                     "position": 1, "points": 25}
+                    for index in range(121)
+                ])
+            return rows
+
+        self.read_sql.side_effect = long_career
+        native_plotly = st.plotly_chart
+        points = [{"customdata": ["source-120", "sample-rider"]}]
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key") == "profile_race_positions":
+                self.assertEqual(len(figure.data[0].customdata), 121)
+                return {"selection": {"points": points}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.selectbox(key="nav_group").set_value("nav_riders").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 3)
+            self.assertEqual(len(app.selectbox(key="profile_race_destination").options), 21)
+            self.assertEqual(app.selectbox(key="profile_race_destination").value, ("source-120", "sample-rider"))
+            self.assertEqual(len(app.selectbox(key="profile_evidence_destination").options), 50)
+            self.assertEqual(next(metric.value for metric in app.metric
+                                  if metric.label == get_translator("en")("race_starts")), "121")
+            app.number_input(key="profile_race_destination_page").set_value(2).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 2)
+            self.assertEqual(len(app.selectbox(key="profile_race_destination").options), 50)
+            self.assertIsNone(app.selectbox(key="profile_race_destination").value)
+            points = []
+            app.run()
+            points = [{"customdata": ["source-120", "sample-rider"]}]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="profile_race_destination_page").value, 3)
+            self.assertEqual(app.selectbox(key="profile_race_destination").value, ("source-120", "sample-rider"))
+
+    def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
+        def grouped_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[0, "event_id"] = "jerez"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = "2026-race"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["identity-modern", "other", "third"]
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                historic = rows["position"].eq(1) & rows["season_year"].eq(2025)
+                modern = rows["position"].eq(1) & rows["season_year"].eq(2026)
+                rows.loc[historic, ["rider_id", "points", "session_status", "source_kind"]] = [
+                    "identity-historic", None, "CANCELLED", "external",
+                ]
+                rows.loc[modern, "rider_id"] = "identity-modern"
+            return rows
+        self.read_sql.side_effect = grouped_query
+        native_plotly = st.plotly_chart
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("circuit_wins_"):
+                return {"selection": {"points": [{"customdata": ["Sample Rider 1"]}]}}
+            return result
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="circuit_evidence_rider").value, "Sample Rider 1")
+        self.assertEqual(next(metric.value for metric in app.metric
+                              if metric.label == get_translator("en")("races_in_db")), "2")
+        app.selectbox(key="circuit_evidence_rider").set_value("Sample Rider 1").run()
+        evidence = next(table.value for table in app.dataframe
+                        if set(["rider_id", "source_kind", "session_status"]).issubset(table.value.columns))
+        self.assertEqual(evidence["rider_id"].tolist(), ["identity-historic", "identity-modern"])
+        self.assertTrue(pd.isna(evidence["points"].iloc[0]))
+        self.assertEqual(evidence["source_kind"].tolist(), ["external", "official-api"])
+        self.assertTrue(any("contains 2 recorded rider identities" in caption.value for caption in app.caption))
+        app.selectbox(key="circuit_evidence_destination").set_value(("2025-race", "identity-historic")).run()
+        self.assertTrue(app.button(key="circuit_evidence_destination_open").disabled)
+        app.selectbox(key="circuit_evidence_destination").set_value(("2026-race", "identity-modern")).run()
+        app.button(key="circuit_evidence_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "jerez")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-modern"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="circuit_evidence_rider").value, "Sample Rider 1")
+        app.selectbox(key="circuit_evidence_metric").set_value("classic_gp_podiums").run()
+        app.selectbox(key="circuit_evidence_rider").set_value(None).run()
+        evidence = next(table.value for table in app.dataframe
+                        if set(["rider_id", "source_kind", "session_status"]).issubset(table.value.columns))
+        self.assertEqual(len(evidence), 6)
+
+    def test_circuit_chart_group_selection_is_scoped_without_resolving_a_rider_by_name(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "selected_chart_group")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        select = namespace["selected_chart_group"]
+        self.assertEqual(select([{"customdata": ["Shared Name"]}], ["Shared Name"]), "Shared Name")
+        self.assertIsNone(select([], ["Shared Name"]))
+        self.assertIsNone(select([{}, {}], ["Shared Name"]))
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["Unrelated Name"]}], ["Shared Name"])
+
+    def test_modified_lap_comparison_and_explicit_empty_selection_survive_circuit_return(self):
+        def circuit_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = circuit_query
+        app = self.start_race_analysis()
+        defaults = app.multiselect(key="lap_r").value
+        self.assertGreater(len(defaults), 1)
+        modified = defaults[:-1]
+        for selection in (modified, []):
+            app.multiselect(key="lap_r").set_value(selection).run()
+            source_event = app.selectbox(key="sb_gp").value
+            source_session = app.selectbox(key="sb_sess").value
+            app.button(key="race_open_circuit").click().run()
+            self.assertFalse(app.exception)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="lap_r").value, selection)
+            self.assertEqual(app.selectbox(key="sb_gp").value, source_event)
+            self.assertEqual(app.selectbox(key="sb_sess").value, source_session)
+            figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+            lap_figures = [fig for fig in figures if fig["layout"].get("title", {}).get("text") ==
+                           get_translator("en")("lap_time_per_lap")]
+            if selection:
+                self.assertEqual(len(lap_figures), 1)
+                lap_chart = lap_figures[0]
+                self.assertEqual({trace["name"] for trace in lap_chart["data"]}, set(selection))
+                self.assertNotIn(defaults[-1], {trace["name"] for trace in lap_chart["data"]})
+            else:
+                self.assertFalse(lap_figures)
+
+    def test_distribution_and_rhythm_controls_survive_circuit_return_and_language_change(self):
+        def circuit_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = circuit_query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_distribution").run()
+        selection = app.multiselect(key="dist_r").value[:1]
+        app.multiselect(key="dist_r").set_value(selection)
+        app.radio(key="dist_chart_type").set_value("box_strip").run()
+        app.selectbox(key="language").set_value("🇪🇸 Español").run()
+        self.assertEqual(app.radio(key="dist_chart_type").value, "box_strip")
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.multiselect(key="dist_r").value, selection)
+        self.assertEqual(app.radio(key="dist_chart_type").value, "box_strip")
+        app.radio(key="view_nav_race").set_value("viz_rhythm").run()
+        app.slider(key="rhythm_n").set_value(2).run()
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.slider(key="rhythm_n").value, 2)
+
+    def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "profile_contributors")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        contributors = namespace["profile_contributors"]
+        career = pd.DataFrame([
+            dict(session_type="RAC", position=1, points=None, session_id="historic", source_kind="external",
+                 category="500cc", season_year=1989, status="OUTSTND", session_status="CANCELLED"),
+            dict(session_type="RAC", position=3, points=0, session_id="modern", source_kind="official-api",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+            dict(session_type="SPR", position=1, points=12, session_id="sprint", source_kind="official-api+external",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+            dict(session_type="Q", position=1, points=None, session_id="qualifying", source_kind="official-api",
+                 category="MotoGP", season_year=2026, status="INSTND", session_status="FINISHED"),
+        ])
+        expected = {
+            "classic_gp_wins": ["historic"], "classic_gp_podiums": ["historic", "modern"],
+            "classic_gp_appearances": ["historic", "modern"], "classic_sprint_wins": ["sprint"],
+            "classic_sprint_appearances": ["sprint"],
+        }
+        for metric, sessions in expected.items():
+            with self.subTest(metric=metric):
+                records = contributors(career, metric)
+                self.assertEqual(records["session_id"].tolist(), sessions)
+        self.assertTrue(pd.isna(contributors(career, "classic_gp_wins").iloc[0]["points"]))
+        self.assertEqual(contributors(career, "classic_gp_wins").iloc[0]["source_kind"], "external")
+        scoped = career[career["category"].eq("MotoGP") & career["season_year"].eq(2026)]
+        self.assertEqual(contributors(scoped, "classic_gp_podiums")["session_id"].tolist(), ["modern"])
+
+    def test_profile_contributor_table_follows_year_class_and_exact_record_scope(self):
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.multiselect(key="profile_categories").set_value(["MotoGP"]).run()
+        app.selectbox(key="pp_yr").set_value(2026)
+        app.selectbox(key="profile_evidence_metric").set_value("classic_gp_podiums").run()
+        self.assertFalse(app.exception)
+        evidence = [table.value for table in app.dataframe
+                    if set(["session_id", "circuit_key", "source_kind"]).issubset(table.value.columns)]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["session_id"].tolist(), ["2026-MotoGP"])
+        self.assertEqual(evidence[0]["category"].tolist(), ["MotoGP"])
+        self.assertEqual(evidence[0]["points"].tolist(), [16])
+        self.assertEqual(evidence[0]["source_kind"].tolist(), ["official-api"])
+        self.assertEqual(app.metric[3].value, "1")
+        app.selectbox(key="profile_evidence_destination").set_value(("2026-MotoGP", "sample-rider")).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.button(key="profile_evidence_destination_open"))
+        links = [link.value for link in app.get("link_button")
+                 if "view=results" in getattr(link.proto, "url", "")]
+        self.assertTrue(links)
+
+    def test_profile_chart_selection_resolves_exact_scoped_source_not_gp_label(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "selected_race_record")
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        select = namespace["selected_race_record"]
+        rows = pd.DataFrame([
+            dict(session_id="race-1", rider_id="rider-1", short_name="SPA", position=1),
+            dict(session_id="race-restarted", rider_id="rider-1", short_name="SPA", position=2),
+        ])
+        record = select([{"customdata": ["race-restarted", "rider-1"]}], rows)
+        self.assertEqual((record["session_id"], record["position"]), ("race-restarted", 2))
+        self.assertIsNone(select([], rows))
+        self.assertIsNone(select([{}, {}], rows))
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["unrelated-race", "rider-1"]}], rows)
+        with self.assertRaises(ValueError):
+            select([{"customdata": ["race-1", "rider-1"]}], pd.concat([rows, rows]))
+
+    def test_profile_exact_race_keyboard_action_and_return(self):
+        def linked_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[0, "event_id"] = "2026-qat"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = "2026-Moto2"
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = ["sample-rider", "sample-rider-2", "sample-rider-3"]
+            return rows
+        self.read_sql.side_effect = linked_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.selectbox(key="profile_race_destination").set_value(("2026-Moto2", "sample-rider")).run()
+        self.assertFalse(app.exception)
+        source_cards = [table.value for table in app.dataframe if "session_id" in table.value.columns]
+        self.assertTrue(any(table["session_id"].tolist() == ["2026-Moto2"] for table in source_cards))
+        app.button(key="profile_race_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_classification")
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Race")
+        self.assertEqual(app.session_state["selected_category"], "intermediate")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["sample-rider"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_riders").value, "viz_profile")
+        self.assertEqual(app.selectbox(key="profile_race_destination").value, ("2026-Moto2", "sample-rider"))
+
+    def test_circuit_deep_link_applies_exact_key_class_year_and_language(self):
+        key = circuit_key("Circuito de Jerez - Ángel Nieto", "Jerez")
+        metadata = pd.DataFrame([
+            dict(event_id=f"jerez-{year}", circuit_name="Circuito de Jerez - Ángel Nieto",
+                 circuit_place="Jerez", country_name="Spain", season_year=year)
+            for year in (2025, 2026)
+        ] + [dict(event_id="montjuic", circuit_name="Montjuïc", circuit_place="Barcelona",
+                  country_name="Spain", season_year=2026)])
+        missing_requested_event = False
+
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT event_id, circuit_name, circuit_place, season_year" in sql:
+                return metadata.drop(columns=["country_name"]).copy()
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                return metadata[metadata["event_id"].ne("jerez-2026")].copy() if missing_requested_event else metadata.copy()
+            rows = sample_query(sql, conn, params)
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                rows["event_id"] = rows["season_year"].map(lambda year: f"jerez-{year}")
+                rows = rows[rows["event_id"].isin(params)]
+            return rows
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=30)
+        app.query_params.update(view="circuits", circuit=key, season="2026", category="premier",
+                                **{"class": "MotoGP", "lang": "es"})
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="circuit_selection").value, key)
+        self.assertEqual(app.session_state["lang"] if "lang" in app.session_state else app.selectbox(key="language").value,
+                         "🇪🇸 Español")
+        self.assertEqual(app.session_state["_circuit_year"], 2026)
+        result_queries = [call for call in self.read_sql.call_args_list
+                          if "SELECT e.circuit_name, e.short_name" in call.args[0]]
+        self.assertTrue(result_queries)
+        self.assertTrue(all("=N'MotoGP'" in call.args[0] for call in result_queries))
+        self.assertTrue(all(call.kwargs["params"] == ["jerez-2026"] for call in result_queries))
+        self.assertEqual(app.dataframe[0].value["Year"].tolist(), [2026])
+        missing_requested_event = True
+        app.query_params.update(lang="it")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+        missing_requested_event = False
+        app.query_params.update(circuit="unrecognized")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+
+    def test_exact_session_link_does_not_guess_between_restarted_labels(self):
+        session_id = "00000000-0000-0000-0000-000000000001"
+        other_session = "00000000-0000-0000-0000-000000000003"
+        event_id = "00000000-0000-0000-0000-000000000002"
+        rider_id = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
+        missing_names = False
+
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT s.session_id, s.event_id, s.category, e.season_year" in sql:
+                return pd.DataFrame([dict(session_id=session_id, event_id=event_id,
+                                         category="MotoGP", season_year=2026)])
+            if "SELECT rider_id FROM riders WHERE" in sql or "UNION SELECT l.rider_id" in sql:
+                return pd.DataFrame({"rider_id": [rider_id]})
+            if "SELECT event_id, short_name" in sql:
+                rows = sample_query(sql, conn, params).iloc[:1].copy()
+                rows["event_id"] = event_id
+                return rows
+            if "SELECT session_id, session_type" in sql:
+                rows = sample_query(sql, conn, params)
+                rows["session_id"] = session_id
+                result = pd.concat([rows, rows.assign(session_id=other_session)], ignore_index=True)
+                if missing_names:
+                    result["session_label"] = [None, " "]
+                return result
+            rows = sample_query(sql, conn, params)
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = [rider_id, "other-rider", "third-rider"]
+            if "l.lap_number, l.lap_time" in sql:
+                rows["rider_id"] = rows["rider"].map({
+                    "Sample Rider 1": rider_id, "Sample Rider 2": "other-rider", "Sample Rider 3": "third-rider",
+                })
+            return rows
+
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=30)
+        app.query_params.update(view="results", session=session_id, event=event_id, season="2026",
+                                category="premier", highlight=rider_id)
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_classification")
+        self.assertEqual(app.selectbox(key="sb_gp").value, event_id)
+        self.assertEqual(app.selectbox(key="sb_sess").value, f"Race · {session_id}")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), [rider_id])
+        classification_calls = [call for call in self.read_sql.call_args_list if "SELECT c.position" in call.args[0]]
+        self.assertTrue(all(call.kwargs["params"][1] == session_id for call in classification_calls))
+        missing_names = True
+        app.query_params.update(lang="en")
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_sess").value, session_id)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), [rider_id])
+        app.query_params.update(view="laps", riders="", highlight=rider_id)
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertIn(get_translator("en")("no_lap_data"), [info.value for info in app.info])
+        app.query_params.update(event="00000000-0000-0000-0000-000000000099")
+        app.run()
+        self.assertTrue(app.error)
+        self.assertFalse(app.exception)
+
+    def test_linked_timing_selectors_keep_all_21_ids_and_manual_subset_empty_return(self):
+        session_id = "30000000-0000-0000-0000-000000000001"
+        event_id = "20000000-0000-0000-0000-000000000001"
+        identities = [f"10000000-0000-0000-0000-{index:012d}" for index in range(1, 23)]
+        requested = identities[:21]
+        names = [f"Requested Rider {index}" for index in range(1, 22)]
+
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT s.session_id, s.event_id, s.category, e.season_year" in sql:
+                return pd.DataFrame([dict(session_id=session_id, event_id=event_id,
+                                         category="MotoGP", season_year=2026)])
+            if "SELECT rider_id FROM riders WHERE" in sql:
+                return pd.DataFrame({"rider_id": [params[0]]})
+            if "UNION SELECT l.rider_id" in sql:
+                return pd.DataFrame({"rider_id": [params[1]]})
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows = rows.iloc[:1].copy()
+                rows["event_id"] = event_id
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = session_id
+            if "SELECT c.position" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=name, rider_id=identity, position=index,
+                         points=26 - index, total_laps=3)
+                    for index, (name, identity) in enumerate(zip(names, requested), 1)
+                ])
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=f"Requested Rider {index}", rider_id=identity,
+                         session_id=session_id, event_id=event_id, lap_number=lap,
+                         lap_time=f"1:{40 + index % 10:02d}.{lap:03d}",
+                         speed_kmh=320 + index)
+                    for index, identity in enumerate(identities, 1) for lap in range(1, 4)
+                ])
+            return rows
+
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=60)
+        app.query_params.update(view="laps", session=session_id, event=event_id, season="2026",
+                                category="premier", riders=",".join(requested), **{"class": "MotoGP"})
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(set(app.multiselect(key="lap_r").value), set(names))
+        self.assertEqual(set(app.multiselect(key="lap_r").options), set(names))
+
+        def lap_trace_names():
+            figure = next(json.loads(item.proto.spec) for item in app.get("plotly_chart")
+                          if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                          == get_translator("en")("lap_time_per_lap"))
+            return {trace["name"] for trace in figure["data"]}
+
+        self.assertEqual(lap_trace_names(), set(names))
+        subset = [names[0], names[6], names[-1]]
+        for selection in (subset, []):
+            app.multiselect(key="lap_r").set_value(selection).run()
+            self.assertFalse(app.exception)
+            if selection:
+                self.assertEqual(lap_trace_names(), set(selection))
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="lap_r").value, selection)
+            self.assertEqual(app.session_state["_requested_rider_ids"], requested)
+            if selection:
+                self.assertEqual(lap_trace_names(), set(selection))
+            else:
+                self.assertFalse(any(json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                                     == get_translator("en")("lap_time_per_lap")
+                                     for item in app.get("plotly_chart")))
+
+        filters = dict(selected_category="premier", sel_year=2026, sel_event_id=event_id,
+                       _category_scope="premier", _requested_session_id=session_id,
+                       _requested_event_id=event_id, _linked_session_scope=session_id,
+                       _requested_rider_ids=requested)
+        for view, key in [
+            ("viz_position", "pos_r"), ("viz_distribution", "dist_r"),
+            ("viz_tyredeg", "tyre_r"), ("viz_speed", "spd_r"),
+        ]:
+            saved = dict(app.session_state["_view_filters"])
+            saved[view] = filters.copy()
+            app.session_state["_view_filters"] = saved
+            app.radio(key="view_nav_race").set_value(view).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(set(app.multiselect(key=key).value), set(names))
+        app.multiselect(key="spd_r").set_value([]).run()
+        self.assertFalse(app.exception)
+        speed_chart = next(json.loads(item.proto.spec) for item in app.get("plotly_chart")
+                           if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                           == get_translator("en")("max_speed_per_rider"))
+        self.assertEqual(set(speed_chart["data"][0]["x"]), set(names))
+        app.query_params.update(view="laps", riders="")
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertIn(get_translator("en")("no_lap_data"), [info.value for info in app.info])
+
+    def test_timing_rider_initialization_preserves_native_defaults_and_existing_empty_state(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "initialize_timing_riders")
+        state = {}
+        namespace = {"st": Mock(session_state=state)}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        initialize = namespace["initialize_timing_riders"]
+        names = [f"Rider {index}" for index in range(21)]
+        initialize("lap_r", names, names[:5])
+        self.assertEqual(state["lap_r"], names[:5])
+        state["_requested_rider_ids"] = [f"id-{index}" for index in range(21)]
+        state.pop("lap_r")
+        initialize("lap_r", names, names[:5])
+        self.assertEqual(state["lap_r"], names)
+        for manual in (names[3:6], []):
+            state["lap_r"] = manual
+            initialize("lap_r", names, names[:5])
+            self.assertEqual(state["lap_r"], manual)
+        state["_requested_rider_ids"] = []
+        initialize("dist_r", [], names[:8])
+        self.assertEqual(state["dist_r"], [])
+
+    def test_report_navigation_restores_scope_and_supports_same_report_entities(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        names = {"navigate_report", "return_to_report", "activate_view_scope"}
+        helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+        keys = next(node for node in tree.body if isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name) and target.id == "VIEW_FILTER_KEYS" for target in node.targets))
+        namespace = {"DEPENDENT_WIDGETS": ("pp_yr", "pc"), "RACE_VIEWS": (), "NAV_GROUPS": {
+            "nav_riders": ["viz_profile"], "nav_history": ["viz_circuits"],
+        }}
+        exec(compile(ast.Module(body=[keys, *helpers], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        state = {"_filter_view": "viz_profile", "nav_group": "nav_riders",
+                 "profile_rider": "first-id", "profile_categories": ["Moto2"],
+                 "pp_yr": 2025, "language": "Spanish", "pc": ["jerez"]}
+        namespace["navigate_report"](state, "nav_riders", "viz_profile",
+                                     {"profile_rider": "second-id", "pp_yr": 2026})
+        namespace["activate_view_scope"](state, "viz_profile")
+        self.assertEqual(state["profile_rider"], "second-id")
+        namespace["return_to_report"](state)
+        namespace["activate_view_scope"](state, "viz_profile")
+        self.assertEqual(state["profile_rider"], "first-id")
+        self.assertEqual(state["pp_yr"], 2025)
+        self.assertEqual(state["profile_categories"], ["Moto2"])
+        self.assertEqual(state["pc"], ["jerez"])
+        self.assertEqual(state["language"], "Spanish")
+        self.assertEqual(state["_report_history"], [])
+        with self.assertRaises(ValueError):
+            namespace["navigate_report"](state, "nav_riders", "arbitrary", {})
+
+    def test_home_rider_link_and_return_preserve_season_and_language(self):
+        app = self.start_app()
+        app.selectbox(key="language").select("🇪🇸 Español").run()
+        app.selectbox(key="sb_year").set_value(2026).run()
+        app.button(key="home_rider_sample-rider").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="profile_rider").value, "sample-rider")
+        self.assertEqual(app.selectbox(key="pp_yr").value, 2026)
+        self.assertEqual(app.multiselect(key="profile_categories").value, ["MotoGP"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="home_view").value, "home_championship")
+        self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        self.assertEqual(app.selectbox(key="language").value, "🇪🇸 Español")
+
+    def test_race_circuit_link_and_return_keep_event_and_session(self):
+        def matching_circuit(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = matching_circuit
+        app = self.start_race_analysis()
+        app.button(key="race_open_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_history").value, "viz_circuits")
+        self.assertEqual(app.selectbox(key="circuit_selection").value, "jerez")
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_race").value, "viz_laptimes")
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Race")
+
+    def test_profile_season_link_uses_actual_class_and_returns_to_same_rider(self):
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.selectbox(key="profile_season_destination").set_value((2026, "Moto2")).run()
+        self.read_sql.reset_mock()
+        app.button(key="profile_open_championship").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_category").value, "intermediate")
+        self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        self.assertEqual(app.session_state["_championship_class"], "Moto2")
+        scoped_queries = [call for call in self.read_sql.call_args_list
+                          if "SUM(cl.points) AS race_pts" in call.args[0]
+                          or "FROM championship_standings cs JOIN riders" in call.args[0]]
+        self.assertEqual(len(scoped_queries), 2)
+        self.assertTrue(all(call.kwargs["params"] == [2026, "Moto2"] for call in scoped_queries))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="profile_rider").value, "sample-rider")
+        self.assertEqual(app.multiselect(key="profile_categories").value, ["Moto2", "Moto3", "MotoGP"])
+
     def test_podium_highlights_set_readable_foreground_and_background(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         highlight = next(
@@ -230,7 +994,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.radio(key="home_view").value, "home_coverage")
         app.radio(key="home_view").set_value("home_championship").run()
         self.assertFalse(app.exception)
-        self.assertEqual(len(app.button), 1)
+        self.assertTrue(app.button(key="home_open_championship"))
 
     def test_rider_career_defaults_to_all_classes_and_does_not_merge_points(self):
         app = self.start_app()
@@ -888,27 +1652,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(table["Champion Pts"].tolist(), [900])
 
     def test_grid_proxy_includes_unclassified_starters_in_conversion_denominator(self):
-        def qualifying(sql, conn=None, params=None):
-            if "s.category, s.session_number" in sql:
-                return pd.DataFrame([
-                    dict(event_id="por", season_year=2026, category="MotoGP",
-                         session_number=stage, rider_id=rider, position=position)
-                    for stage, riders in [(1, ["a", "b", "q1-only", "dns"]),
-                                          (2, ["a", "b", *map(str, range(10))])]
-                    for position, rider in enumerate(riders, 1)
-                ])
-            if "c.position AS finish_pos, c.status" in sql:
-                return pd.DataFrame([
-                    dict(event_id="por", season_year=2026, short_name="POR", category="MotoGP",
-                         session_id="por-race", session_type="RAC", rider_id=rider,
-                         rider=rider, finish_pos=position, status=status)
-                    for rider, position, status in [
-                        ("a", 1, "INSTND"), ("b", None, "OUTSTND"),
-                        ("q1-only", 3, "INSTND"), ("dns", None, "NOTSTARTED"),
-                    ]
-                ])
-            return sample_query(sql, conn, params)
-        self.read_sql.side_effect = qualifying
+        self.read_sql.side_effect = sample_grid_query
         app = self.start_app()
         app.session_state["selected_view_nav_season"] = "viz_grid"
         app.selectbox(key="nav_group").set_value("nav_season").run()
@@ -917,6 +1661,142 @@ class DashboardTests(unittest.TestCase):
         app.slider[1].set_value(13).run()
         self.assertFalse(app.exception)
         self.assertIn("66.7%", " ".join(element.value for element in app.markdown))
+        records = app.dataframe[0].value
+        self.assertEqual(records["rider_id"].tolist(), ["a", "b", "q1-only"])
+        self.assertEqual(records["category"].unique().tolist(), ["MotoGP"])
+        unclassified = records[records["rider_id"].eq("b")].iloc[0]
+        self.assertTrue(pd.isna(unclassified["finish_pos"]))
+        self.assertTrue(pd.isna(unclassified["points"]))
+        self.assertEqual(unclassified["source_kind"], "external")
+        app.selectbox(key="grid_source_metric").set_value("in_top").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a", "q1-only"])
+        app.selectbox(key="grid_source_metric").set_value("starters").run()
+        app.radio(key="grid_race_type").set_value("both").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 5)
+        app.selectbox(key="grid_source_destination").set_value(("por-race", "b")).run()
+        app.button(key="grid_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_season").value, "viz_grid")
+        self.assertEqual(app.radio(key="grid_race_type").value, "both")
+        self.assertEqual(app.slider(key="grid_start_top").value, 13)
+        self.assertEqual(app.selectbox(key="grid_source_destination").value, ("por-race", "b"))
+        self.assertEqual(len(app.dataframe[0].value), 5)
+
+    def test_grid_bar_selection_and_keyboard_scope_use_exact_contributors(self):
+        self.read_sql.side_effect = sample_grid_query
+        native_plotly = st.plotly_chart
+        source_groups = []
+        selected_points = [{"customdata": ["top:1"]}]
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("grid_conversion_"):
+                source_groups.extend(row[0] for row in figure.data[0].customdata)
+                return {"selection": {"points": selected_points}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_grid"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 1)
+            self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a"])
+            self.assertEqual(source_groups[:10], [f"top:{value}" for value in range(1, 11)])
+            app.selectbox(key="grid_source_threshold").set_value(10).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["a", "b"])
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 10)
+            self.assertTrue(any("por-race · a" in label for label in app.selectbox(key="grid_source_destination").options))
+            self.assertTrue(any("por-race · b" in label for label in app.selectbox(key="grid_source_destination").options))
+            app.selectbox(key="language").select("🇪🇸 Español").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="grid_source_threshold").value, 10)
+            self.assertEqual(app.radio(key="grid_race_type").value, "RAC")
+            selected_points = [{"customdata": ["top:999"]}]
+            app.run()
+            self.assertTrue(app.error)
+            self.assertFalse(app.exception)
+
+    def test_reliability_contributors_keep_cancelled_nulls_name_groups_and_return(self):
+        self.read_sql.side_effect = sample_reliability_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_reliability"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="rel_source_group").set_value("Shared Name").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 7)
+        self.assertEqual(app.dataframe[0].value["category"].unique().tolist(), ["MotoGP"])
+        self.assertTrue(app.dataframe[0].value["points"].isna().all())
+        self.assertTrue(any("contains 2 recorded rider identities" in caption.value for caption in app.caption))
+        self.assertTrue(any("1/7 (14.3%)" in caption.value and "4" in caption.value for caption in app.caption))
+        app.selectbox(key="rel_source_destination").set_value(("rel-0", "identity-a")).run()
+        self.assertTrue(app.button(key="rel_source_destination_open").disabled)
+        app.selectbox(key="rel_source_outcome").set_value("DNF").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["session_id"].tolist(), ["por-race"])
+        app.selectbox(key="rel_source_destination").set_value(("por-race", "identity-b")).run()
+        app.button(key="rel_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_season").value, "viz_reliability")
+        self.assertEqual(app.selectbox(key="rel_source_group").value, "Shared Name")
+        self.assertEqual(app.selectbox(key="rel_source_outcome").value, "DNF")
+        self.assertEqual(app.selectbox(key="rel_source_destination").value, ("por-race", "identity-b"))
+
+    def test_reliability_bar_and_keyboard_select_exact_outcomes_and_reject_drift(self):
+        mismatch = False
+
+        def source_query(sql, conn=None, params=None):
+            rows = sample_reliability_query(sql, conn, params)
+            if mismatch and "cl.source_kind" in sql:
+                rows.loc[rows["status"].eq("OUTSTND"), "status"] = "NOTSTARTED"
+            return rows
+
+        self.read_sql.side_effect = source_query
+        native_plotly = st.plotly_chart
+        rendered_groups = []
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("reliability_outcomes_"):
+                rendered_groups.extend(row[0] for trace in figure.data for row in trace.customdata)
+                return {"selection": {"points": [{"customdata": ["DNF:Shared Name"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_reliability"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="rel_source_group").value, "Shared Name")
+            self.assertEqual(app.selectbox(key="rel_source_outcome").value, "DNF")
+            self.assertEqual(app.dataframe[0].value["session_id"].tolist(), ["por-race"])
+            self.assertIn("DNF:Shared Name", rendered_groups)
+            self.assertFalse(any("Other Only" in group for group in rendered_groups))
+            app.selectbox(key="rel_source_group").set_value("Other Only").run()
+            app.selectbox(key="rel_source_outcome").set_value("Other").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.dataframe[0].value), 3)
+            self.assertTrue(any("0/3 (0.0%)" in caption.value for caption in app.caption))
+            app.selectbox(key="rel_source_group").set_value("Shared Name").run()
+            self.assertEqual(len(app.dataframe[0].value), 3)
+            mismatch = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("do not match" in error.value for error in app.error))
+            self.assertTrue(app.get("plotly_chart"))
+            self.assertFalse(any(button.key == "rel_source_destination_open" for button in app.button))
 
     def test_views_restore_their_own_filters_without_inheriting_category(self):
         app = self.start_race_analysis()
@@ -1006,6 +1886,8 @@ class DashboardTests(unittest.TestCase):
                     circuit_name="Jerez", short_name="SPA", circuit_place="Jerez", country_name="Spain",
                     season_year=year, category=category, rider=f"Winner {year}", constructor="Bike",
                     team_name="Team", position=1, points=25, best_lap_time=None, top_speed=None,
+                    event_id=params[0], session_id=f"{year}-race", rider_id=f"winner-{year}",
+                    session_label="Race", session_type="RAC", session_status="FINISHED", source_kind="official-api",
                 ) for year, category in classes])
             return sample_query(sql, conn, params)
 
@@ -1037,7 +1919,8 @@ class DashboardTests(unittest.TestCase):
             display = Mock()
             namespace = {"st": display, "t": translator, "canonical_category": canonical_category,
                          "comparison_categories": ["premier", "intermediate"],
-                         "final_points_need_verification": lambda rows: False}
+                         "final_points_need_verification": lambda rows: False,
+                         "season_activity_status": __import__("season_lifecycle").season_activity_status}
             exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
             for year, source, expected in [(2001, "500cc", "500cc"), (2002, " MotoGP™ ", "MotoGP"),
                                            (2009, "250cc", "250cc"), (2010, "Moto2", "Moto2")]:
@@ -1154,6 +2037,28 @@ class DashboardTests(unittest.TestCase):
                           * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
                     metres += 2 * 6371008.8 * math.asin(math.sqrt(min(1, a)))
                 self.assertLess(abs(metres / (record["length_km"] * 1000) - 1), 0.03)
+
+    def test_event_completion_caption_matches_exact_event_and_language(self):
+        valencia = "723031d1-27bd-4467-b59c-4cb8f7e081ab"
+
+        def event_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[rows["event_id"].eq("val"), "event_id"] = valencia
+            return rows
+
+        self.read_sql.side_effect = event_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value(valencia).run()
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            caption = get_translator(language)("event_operator_complete")
+            self.assertEqual([item.value for item in app.caption].count(caption), 1)
+        app.selectbox(key="sb_gp").set_value("por").run()
+        self.assertFalse(app.exception)
+        self.assertNotIn(caption, [item.value for item in app.caption])
 
     def test_race_pages_show_matching_outline_with_credits_and_no_cross_event_leak(self):
         def race_query(sql, conn=None, params=None):
@@ -1339,7 +2244,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_championship_shortcut_opens_the_current_season(self):
         app = self.start_app()
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox(key="nav_group").value, "nav_season")
         self.assertEqual(app.radio(key="view_nav_season").value, "viz_championship")
@@ -1386,7 +2291,7 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
         self.read_sql.side_effect = historical_query
         app = self.start_app()
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         app.selectbox(key="sb_year").set_value(1989).run()
         self.assertFalse(app.exception)
         standings = app.dataframe[0].value
@@ -1735,9 +2640,9 @@ class DashboardTests(unittest.TestCase):
         app.selectbox(key="sb_category").set_value("intermediate").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Points"].tolist(), [200.5, 190])
-        self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+        self.assertIn("Official standings", [h.value for h in app.subheader])
         self.assertEqual(app.metric[0].value, "200.5")
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.dataframe[0].value["Rider"].tolist(), ["Sample Rider 2", "Sample Rider 1"])
 
@@ -1753,6 +2658,7 @@ class DashboardTests(unittest.TestCase):
                     display = Mock()
                     namespace = {"st": display, "t": translator,
                                  "final_points_need_verification": lambda rows: False,
+                                 "season_activity_status": __import__("season_lifecycle").season_activity_status,
                                  "comparison_categories": None}
                     exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
                     standings = pd.DataFrame([dict(
@@ -1764,6 +2670,7 @@ class DashboardTests(unittest.TestCase):
                     display.subheader.assert_called_once_with(translator(expected))
                     method = "season_finality_confirmed" if status == "official_final" else "season_finality_unknown"
                     self.assertIn(translator(method), [call.args[0] for call in display.caption.call_args_list])
+                    self.assertEqual(translator("season_ended") in [call.args[0] for call in display.caption.call_args_list], year == 1969)
                     self.assertEqual(display.dataframe.call_args.args[0][translator("points")].tolist(), [90])
 
     def test_lifecycle_binds_confirmation_to_exact_displayed_source_snapshot(self):
@@ -1845,7 +2752,8 @@ class DashboardTests(unittest.TestCase):
                 patch.object(lifecycle, "_standing_rows", return_value=current_rows):
             app = self.start_app()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings", [h.value for h in app.subheader])
+            self.assertIn("Season ended (operator confirmed)", [c.value for c in app.caption])
             before = app.dataframe[0].value.copy()
             installed.return_value = True
             app.run()
@@ -1860,11 +2768,11 @@ class DashboardTests(unittest.TestCase):
             supplied.loc[0, "source_json"] = current_rows[0][6]
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings", [h.value for h in app.subheader])
             connection.execute.return_value.fetchone.return_value = confirmation()
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings", [h.value for h in app.subheader])
             pd.testing.assert_frame_equal(before, app.dataframe[0].value)
 
             st.cache_data.clear()
@@ -1875,7 +2783,8 @@ class DashboardTests(unittest.TestCase):
             connection.execute.return_value.fetchone.return_value = (*confirmation()[:8], datetime(2026, 12, 2))
             app.run()
             self.assertFalse(app.exception)
-            self.assertIn("Official standings (finality unconfirmed)", [h.value for h in app.subheader])
+            self.assertIn("Official standings", [h.value for h in app.subheader])
+            self.assertIn("Season ended (operator confirmed)", [c.value for c in app.caption])
 
     def test_standings_only_historical_category_and_missing_final_do_not_infer_points(self):
         def historical_query(sql, conn=None, params=None):
@@ -1966,7 +2875,7 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
         self.read_sql.side_effect = no_laps
         app = self.start_app()
-        self.assertEqual(len(app.button), 1)
+        self.assertTrue(app.button(key="home_open_championship"))
         self.assertIn("Sample Rider 1", [h.value for h in app.subheader])
 
     def test_championship_preserves_fractional_points_and_shared_ranks(self):
@@ -1982,7 +2891,7 @@ class DashboardTests(unittest.TestCase):
         standings = app.dataframe[0].value
         self.assertEqual(standings["Position"].tolist(), [1, 1, 3, 4])
         self.assertEqual(standings["Points"].tolist(), [66, 66, 46, 11.5])
-        app.button[0].click().run()
+        app.button(key="home_open_championship").click().run()
         self.assertFalse(app.exception)
         detailed_standings = app.dataframe[0].value
         self.assertEqual(detailed_standings["Pos"].tolist(), [1, 1, 3, 4])
@@ -2151,6 +3060,37 @@ class PremierScopeTests(unittest.TestCase):
         self.assertEqual(queries[-1][1], {"family": "intermediate"})
         self.assertEqual(queries[-1][0][1], [2026])
 
+    def test_championship_loaders_bind_actual_class_without_changing_family_defaults(self):
+        from category_scope import canonical_category, category_sql
+
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        names = {"load_championship", "load_official_standings"}
+        loaders = [node for node in tree.body
+                   if isinstance(node, ast.FunctionDef) and node.name in names]
+        for loader in loaders:
+            loader.decorator_list = []
+        classification_query = Mock(return_value=pd.DataFrame())
+        standings_query = Mock(return_value=pd.DataFrame())
+        namespace = {
+            "pd": pd, "premier_q": classification_query, "q": standings_query,
+            "CATEGORY_FAMILIES": CATEGORY_FAMILIES,
+            "canonical_category": canonical_category, "category_sql": category_sql,
+        }
+        exec(compile(ast.Module(body=loaders, type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        namespace["load_championship"](2001, "premier", "500cc")
+        self.assertEqual(classification_query.call_args.args[1], [2001, "500cc"])
+        self.assertIn("REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=?",
+                      classification_query.call_args.args[0])
+        namespace["load_official_standings"](1969, "350cc", "350cc")
+        self.assertEqual(standings_query.call_args.args[1], [1969, "350cc"])
+        self.assertIn("REPLACE(LTRIM(RTRIM(cs.category)), N'™', N'')=?",
+                      standings_query.call_args.args[0])
+        namespace["load_official_standings"](1969, "intermediate")
+        self.assertEqual(standings_query.call_args.args[1], [1969])
+        self.assertNotIn("N'™', N'')=?", standings_query.call_args.args[0])
+        with self.assertRaisesRegex(ValueError, "does not belong"):
+            namespace["load_official_standings"](1969, "intermediate", "500cc")
+
     def test_scope_reset_removes_only_dependent_selections(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         names = {"reset_category_selection", "reset_analysis_selection"}
@@ -2163,6 +3103,7 @@ class PremierScopeTests(unittest.TestCase):
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(DASHBOARD), "exec"), namespace)
         state = {"_category_scope": "premier", "sel_year": 2026, "sel_event_id": "old",
                  "sel_session_label": "Race", "sb_gp": "old", "pos_r": ["Old rider"],
+                 "_championship_class": "500cc",
                  "language": "🇮🇹 Italiano", "selected_nav_group": "nav_race"}
         namespace["reset_category_selection"](state, "lightweight")
         self.assertEqual(state, {

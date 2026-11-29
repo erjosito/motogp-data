@@ -85,6 +85,7 @@ class LifecyclePresentationTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 data = response.json()
                 self.assertEqual(data["lifecycle"], status)
+                self.assertEqual(data["season_activity"], "unknown")
                 self.assertEqual(data["is_final"], status["status"] == "official_final")
                 self.assertEqual([(row["position"], row["points"]) for row in data["standings"]], [(1, 100), (2, 99.5)])
                 self.assertEqual((data["rounds"], data["gp_results"]), ([], 0))
@@ -92,7 +93,23 @@ class LifecyclePresentationTests(unittest.TestCase):
                 if data["is_final"]:
                     self.assertEqual(data["story"]["kind"], "close-finish")
                 else:
-                    self.assertIn("Finality has not been verified", data["story"]["summary"])
+                    self.assertIn("official source order", data["story"]["summary"])
+                    self.assertNotIn("verified", data["story"]["summary"])
+
+    def test_season_ended_is_independent_of_standings_finality_and_availability(self):
+        client = TestClient(preview_api.app)
+        for season, rows in ((1969, [raw_standing(1969, "500cc")]),
+                             (2026, [raw_standing(2026, "MotoGP")]), (2026, [])):
+            with self.subTest(season=season, rows=len(rows)):
+                results = [rows] if season < 1990 else [rows, []]
+                with patch.object(preview_api, "query", side_effect=results), \
+                     patch.object(preview_api, "championship_coverage", return_value={}):
+                    response = client.get(f"/api/championship?season={season}")
+                self.assertEqual(response.status_code, 200)
+                data = response.json()
+                self.assertEqual(data["season_activity"], "ended")
+                self.assertEqual(data["lifecycle"]["status"], "unknown")
+                self.assertFalse(data["is_final"])
 
     def test_operational_lifecycle_failure_is_not_a_success_shaped_unknown_response(self):
         self.reader.side_effect = pyodbc.OperationalError("08001", "Database unavailable")
@@ -163,6 +180,56 @@ def result(session, rider, points, position, kind="RAC"):
 
 
 class ChampionshipTests(unittest.TestCase):
+    def test_contender_progression_uses_top_eight_displayed_ids_and_keeps_missing_scores_rider_specific(self):
+        standings = [{"rider_id": f"rider-{index}"} for index in range(10)]
+        rows = [result("first-race", f"rider-{index}", index, index + 1) for index in range(10)]
+        rows += [result("last-race", f"rider-{index}", None if index == 7 else 25, index + 1) for index in range(10)]
+        evidence = preview_api.contender_points_history(rows, standings)
+        self.assertEqual(evidence["rider_ids"], [f"rider-{index}" for index in range(8)])
+        self.assertEqual(evidence["history"][0]["points"]["rider-0"], 0)
+        self.assertEqual(evidence["history"][-1]["points"]["rider-0"], 25)
+        self.assertEqual(evidence["history"][0]["points"]["rider-7"], 7)
+        self.assertIsNone(evidence["history"][-1]["points"]["rider-7"])
+        self.assertEqual(evidence["missing_scores"], [{"rider_id": "rider-7", "session_id": "last-race"}])
+        pair = preview_api.leading_pair_history(evidence)
+        self.assertEqual([point["margin"] for point in pair["history"]], [-1, -1])
+        self.assertEqual(pair["missing_scores"], [])
+
+    def test_leading_pair_uses_displayed_ids_and_gp_endpoints_with_sprint_and_restart_scores(self):
+        rows = [
+            result("first-original", "second", 0, 1), result("first-original", "first", 0, 2),
+            result("first-restart", "second", 12.5, 1), result("first-restart", "first", 10, 2),
+            result("middle-sprint", "first", 5, 1, "SPR"), result("middle-sprint", "second", 0, 2, "SPR"),
+            result("middle-race", "first", 10, 2), result("middle-race", "second", 12.5, 1),
+            result("last-race", "first", 25, 1), result("last-race", "second", 20, 2),
+        ]
+        standings = [{"rider_id": "first", "points": 50}, {"rider_id": "second", "points": 45}]
+        evidence = preview_api.leading_pair_history(preview_api.contender_points_history(rows, standings))
+        self.assertEqual(evidence["rider_ids"], ["first", "second"])
+        self.assertEqual([point["margin"] for point in evidence["history"]], [-2.5, 0, 5])
+        self.assertEqual([point["session_id"] for point in evidence["history"]],
+                         ["first-restart", "middle-race", "last-race"])
+        self.assertEqual([point["leader_points"] for point in evidence["history"]], [10, 25, 50])
+        self.assertEqual([len(point["sessions"]) for point in evidence["history"]], [2, 2, 1])
+        self.assertEqual(evidence["missing_scores"], [])
+
+    def test_leading_pair_does_not_carry_missing_scores_forward_as_zero(self):
+        rows = [
+            result("first-race", "first", 0, None), result("first-race", "second", 10, 2),
+            result("middle-race", "first", None, 2), result("middle-race", "second", 25, 1),
+            result("last-race", "first", 25, 1), result("last-race", "second", 0, None),
+            result("empty-race", None, None, None),
+        ]
+        evidence = preview_api.leading_pair_history(preview_api.contender_points_history(rows, [{"rider_id": "first"}, {"rider_id": "second"}]))
+        self.assertEqual([point["margin"] for point in evidence["history"]], [-10, None, None, None])
+        self.assertEqual([point["runner_up_points"] for point in evidence["history"]], [10, 35, 35, None])
+        self.assertEqual(evidence["missing_scores"], [
+            {"session_id": "middle-race", "rider_id": "first"},
+            {"session_id": "empty-race", "rider_id": "first"},
+            {"session_id": "empty-race", "rider_id": "second"},
+        ])
+        self.assertIsNone(preview_api.leading_pair_history(preview_api.contender_points_history(rows, [{"rider_id": "first"}])))
+
     def test_comeback_tracks_102_point_low_and_recovery_after_sprint_and_race(self):
         marc, rival = preview_api.MARC_ID, "rival"
         rows = [
@@ -253,6 +320,20 @@ class PreviewApiTests(unittest.TestCase):
         lifecycle = patch.object(preview_api, "lifecycle_for_standings", return_value={})
         lifecycle.start()
         self.addCleanup(lifecycle.stop)
+
+    def test_official_pair_history_preserves_scores_without_replacing_standings_or_legacy_series(self):
+        official = [raw_standing(year=2026, rider="first", points=302.5),
+                    raw_standing(year=2026, rider="second", position=2, points=302)]
+        rows = [result("first-race", "first", 10, 2), result("first-race", "second", 12.5, 1),
+                result("last-race", None, None, None)]
+        with patch.object(preview_api, "query", side_effect=[official, rows]) as query:
+            data = self.client.get("/api/championship?season=2026&category=intermediate").json()
+        self.assertEqual([rider["points"] for rider in data["standings"]], [302.5, 302])
+        self.assertEqual([rider["series"] for rider in data["standings"]], [[], []])
+        self.assertEqual([point["margin"] for point in data["leading_pair"]["history"]], [-2.5, None])
+        self.assertIn("FROM sessions s", query.call_args_list[1].args[0])
+        self.assertIn("LEFT JOIN dbo.vw_effective_classifications", query.call_args_list[1].args[0])
+        self.assertIn("s.status = 'FINISHED'", query.call_args_list[1].args[0])
 
     def test_finish_comparison_uses_elapsed_durations_without_reordering_source_ranks(self):
         rows = [
@@ -527,6 +608,82 @@ class CategoryApiTests(unittest.TestCase):
         sql = sql.replace("cs.source_json AS source_json", "'{}' AS source_json")
         return [dict(row) for row in self.db.execute(sql, params)]
 
+    def test_declared_race_parts_order_gp_provenance_despite_missing_dates_and_reversed_ids(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
+        self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('parts',2026,'PARTS','2026-11-29')")
+        for sid, number, label in [("z-original", 1, "Race"), ("a-restart", 2, "Race 2")]:
+            self.db.execute("INSERT INTO sessions VALUES (?, 'parts','Moto2','RAC',?,NULL,?,'FINISHED',NULL,NULL,NULL)",
+                            (sid, label, number))
+            for rid, position, score in [("rider", 1, 0 if number == 1 else 12.5),
+                                         ("second", 2, 0 if number == 1 else 10)]:
+                self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES (?,?,?,?)",
+                                (sid, rid, position, score))
+        for original_date, restart_date in [(None, None), ("2026-11-29T12:00:00", None),
+                                            (None, "2026-11-29T12:30:00")]:
+            self.db.execute("UPDATE sessions SET session_date=? WHERE session_id='z-original'", (original_date,))
+            self.db.execute("UPDATE sessions SET session_date=? WHERE session_id='a-restart'", (restart_date,))
+            for prefix in ("", "/paddock"):
+                with self.subTest(original_date=original_date, restart_date=restart_date, prefix=prefix):
+                    baseline_rows = self.query("""
+                        SELECT s.session_id, s.session_type, s.session_label, s.session_date,
+                               e.event_id, e.short_name, e.date_end, c.rider_id,
+                               r.full_name AS rider, COALESCE(c.rider_number,r.number) AS number,
+                               c.position,c.points,c.source_kind,t.team_name AS team,
+                               COALESCE(c.constructor_name,t.constructor) AS constructor
+                        FROM sessions s JOIN events e ON e.event_id=s.event_id
+                        JOIN dbo.vw_effective_classifications c ON c.session_id=s.session_id
+                        JOIN riders r ON r.rider_id=c.rider_id
+                        LEFT JOIN teams t ON t.team_id=c.team_id AND t.season_year=e.season_year
+                        WHERE e.season_year=2026 AND s.category IN ('Moto2',' Moto2™ ')
+                        ORDER BY e.date_end,s.session_date,
+                                 CASE WHEN s.session_type='SPR' THEN 0 ELSE 1 END,s.session_id,c.position
+                    """)
+                    legacy = preview_api.build_championship(baseline_rows, 2026, "intermediate")
+                    data = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+                    self.assertEqual(data["rounds"], legacy["rounds"])
+                    for key in ("gp_results", "weekends", "scoring_sessions", "comeback"):
+                        self.assertEqual(data[key], legacy[key])
+                    self.assertEqual([rider["points"] for rider in data["standings"]], [123, 120])
+                    self.assertEqual([rider["series"] for rider in data["standings"]], [[], []])
+                    for evidence_key in ("contender_points", "leading_pair"):
+                        endpoint = data[evidence_key]["history"][-1]
+                        self.assertEqual(endpoint["session_id"], "a-restart")
+                        self.assertEqual(endpoint["label"], "PARTS / Race 2")
+                        self.assertEqual(endpoint["event_id"], "parts")
+                        self.assertEqual([part["session_id"] for part in endpoint["sessions"]], ["z-original", "a-restart"])
+                    self.assertEqual(data["contender_points"]["history"][-1]["points"]["rider"], 23.5)
+                    with patch.object(preview_api, "query", side_effect=lambda sql, params=():
+                                      [] if "FROM championship_standings" in sql else self.query(sql, params)):
+                        computed = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+                    self.assertEqual(computed["standings"], legacy["standings"])
+                    self.assertEqual(computed["rounds"], legacy["rounds"])
+
+    def test_pair_inventory_keeps_finished_empty_gp_but_excludes_unfinished_and_other_classes(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
+        self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('session-1','second',2,10)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('last',2026,'LAST','2026-11-29')")
+        self.db.execute("INSERT INTO sessions VALUES ('empty','last','Moto2','RAC','Race',NULL,1,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO sessions VALUES ('future','last','Moto2','RAC','Race 2',NULL,2,'NOTSTARTED',NULL,NULL,NULL)")
+        for prefix in ("", "/paddock"):
+            data = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+            evidence = data["leading_pair"]
+            self.assertEqual(evidence["rider_ids"], ["rider", "second"])
+            self.assertEqual(evidence["session_count"], 2)
+            self.assertEqual([point["session_id"] for point in evidence["history"]], ["session-1", "empty"])
+            self.assertEqual([point["margin"] for point in evidence["history"]], [1, None])
+            self.assertEqual(evidence["history"][-1]["leader_points"], None)
+            self.assertEqual(evidence["missing_scores"], [
+                {"session_id": "empty", "rider_id": "rider"},
+                {"session_id": "empty", "rider_id": "second"},
+            ])
+            self.assertEqual(data["standings"][0]["points"], 123)
+            self.assertEqual(data["contender_points"]["history"][0]["points"], {"rider": 11, "second": 10})
+            self.assertEqual(data["contender_points"]["history"][-1]["points"], {"rider": None, "second": None})
+            self.assertEqual(data["gp_results"], 1)
+            self.assertEqual([round["session_id"] for round in data["rounds"]], ["session-1"])
+
     def test_every_family_isolates_sessions_and_both_mounts(self):
         for prefix in ["", "/paddock"]:
             for index, family in enumerate(preview_api.CATEGORY_FAMILIES):
@@ -542,6 +699,17 @@ class CategoryApiTests(unittest.TestCase):
                     self.assertEqual(response.json()["results"][0]["number"], 20 + index)
                     self.assertEqual(self.client.get(f"{prefix}/api/sessions/session-{(index + 1) % 6}/analysis{query}").status_code, 404)
         self.assertEqual(self.client.get("/api/sessions/session-1/analysis").status_code, 404)
+
+    def test_event_completion_is_operator_declared_for_exact_valencia_event(self):
+        event_id = "723031d1-27bd-4467-b59c-4cb8f7e081ab"
+        self.db.execute("UPDATE events SET event_id=? WHERE event_id='gp'", (event_id,))
+        self.db.execute("UPDATE sessions SET event_id=? WHERE event_id='gp'", (event_id,))
+        for prefix in ("", "/paddock"):
+            result = self.client.get(f"{prefix}/api/events?season=2026&category=premier").json()
+            self.assertEqual(result[0]["completion_status"], "operator_declared_complete")
+        self.db.execute("UPDATE events SET season_year=2025")
+        result = self.client.get("/api/events?season=2025&category=premier").json()
+        self.assertEqual(result[0]["completion_status"], "unknown")
 
     def test_identity_numbers_use_latest_known_number_and_rossi_46_without_rewriting_races(self):
         self.db.execute("UPDATE riders SET number=NULL WHERE rider_id='rider'")
@@ -925,6 +1093,35 @@ class CategoryApiTests(unittest.TestCase):
         boundary = self.client.get("/api/sessions/session-0/timing-evidence?metric=classic_clean_laps").json()
         self.assertEqual([row["lap_number"] for row in boundary["records"]], [1, 2, 6])
 
+    def test_classic_sector_evidence_discloses_name_groups_and_nonfinite_values(self):
+        for rider, name in (("id1", "Shared Name"), ("id2", "Shared Name"), ("id3", "Other")):
+            self.db.execute("INSERT INTO riders VALUES (?, ?, NULL)", (rider, name))
+        for rider, t1, t2, t3, t4 in (("id1", "7", "inf", "-inf", "nan"),
+                                      ("id2", "2", "inf", "2", None),
+                                      ("id3", "3", "9", "3", "4")):
+            self.db.execute("INSERT INTO laps VALUES ('session-0',?,1,'100',?,?,?,?,NULL,0,1,NULL,NULL)",
+                            (rider, t1, t2, t3, t4))
+        for prefix in ("", "/paddock"):
+            base = prefix + "/api/sessions/session-0/timing-evidence?"
+            self.assertEqual(self.client.get(base + "metric=classic_sector_best&sector=1&riders=id1").status_code, 422)
+            result = self.client.get(base + "metric=classic_sector_best&sector=1&riders=id1,id2").json()
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["records"][0]["rider_id"], "id2")
+            self.assertEqual(result["records"][0]["name_group_rider_ids"], ["id1", "id2"])
+            self.assertEqual(result["records"][0]["contributing_sectors"], [1])
+            infinity = self.client.get(base + "metric=classic_sector_best&sector=2&riders=id1,id2").json()
+            self.assertEqual(infinity["total"], 2)
+            self.assertEqual(infinity["records"][0]["sector_nonfinite"][1], "positive_infinity")
+            self.assertIsNone(infinity["records"][0]["sectors"][1])
+            negative = self.client.get(base + "metric=classic_sector_benchmark&sector=3").json()
+            self.assertEqual(negative["total"], 1)
+            self.assertEqual(negative["records"][0]["sector_nonfinite"][2], "negative_infinity")
+            distribution = self.client.get(base + "metric=classic_sector_distribution&sector=4").json()
+            self.assertEqual([row["rider_id"] for row in distribution["records"]], ["id3"])
+            self.assertEqual(self.client.get(base + "metric=classic_sector_distribution").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=classic_sector_benchmark&riders=id1").status_code, 422)
+            self.assertEqual(self.client.get(base + "metric=classic_sector_best&riders=").json()["total"], 0)
+
     def test_unsupported_keys_are_rejected_before_database_access(self):
         with patch.object(preview_api, "query") as query:
             for endpoint in ["/seasons", "/events?season=2026", "/events/gp/sessions",
@@ -944,7 +1141,8 @@ class CategoryApiTests(unittest.TestCase):
         self.assertEqual(data["standings"][0]["wins"], 1)
         self.assertEqual(data["standings"][0]["number"], 21)
         self.assertIsNone(data["comeback"])
-        self.assertIn("not confirmed as a final", data["story"]["summary"])
+        self.assertIn("official source order", data["story"]["summary"])
+        self.assertNotIn("verified", data["story"]["summary"])
         self.assertTrue(data["external_sources_used"])
         premier = self.client.get("/api/championship?season=2026").json()
         self.assertEqual(premier["standings"][0]["points"], 10)
@@ -1008,7 +1206,7 @@ class CategoryApiTests(unittest.TestCase):
             self.assertIn("Period scoring or source discrepancies", data["points_warning"])
             self.assertEqual(data["story"]["metric_label"], "OFFICIAL RANK")
             self.assertEqual(data["story"]["metric"], 1)
-            self.assertEqual(data["story"]["metric_note"], "Official rank; finality has not been verified")
+            self.assertEqual(data["story"]["metric_note"], "Official rank")
             self.assertNotIn("verification", str(data["story"]))
             self.assertNotIn("discrepancies", str(data["story"]))
             self.assertNotIn("-19", str(data["story"]))
@@ -1038,6 +1236,11 @@ class CategoryApiTests(unittest.TestCase):
             self.assertTrue(data["official_points_inconsistent"])
             self.assertTrue(all(row["gap"] is None for row in data["standings"]))
             self.assertIn("best six", data["points_correction"]["note"])
+            for language, caption in (("es", "seis mejores carreras"), ("it", "sei migliori gare")):
+                translated = self.client.get(f"{prefix}/api/championship?season=1970&category=350cc&lang={language}").json()
+                self.assertIn(caption, translated["points_correction"]["note"])
+                self.assertEqual(translated["standings"], data["standings"])
+                self.assertEqual(translated["points_correction"]["source_url"], data["points_correction"]["source_url"])
         self.assertEqual(
             [row["points"] for row in self.db.execute(
                 "SELECT points FROM championship_standings WHERE season_year=1970 AND category='350cc' ORDER BY position"
@@ -1102,6 +1305,87 @@ class CategoryApiTests(unittest.TestCase):
         self.db.execute("INSERT INTO championship_standings VALUES (1967,'80cc',1,'rider',40,'Bike','https://example.com',1)")
         self.assertEqual(self.client.get("/api/seasons?category=80cc").json(), [2026, 1967])
         self.assertEqual(self.client.get("/api/events?season=2000&category=80cc").json(), [])
+
+
+class LocalizationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(preview_api.app)
+
+    def test_language_only_changes_authored_text_not_championship_evidence(self):
+        responses = []
+        rows = [raw_standing(points=99.5)]
+        lifecycle = {(2032, "MotoGP"): {"status": "unknown", "evidence": None}}
+        for prefix in ("", "/paddock"):
+            for language in ("en", "es", "it"):
+                with patch.object(preview_api, "query", side_effect=[rows, []]), \
+                     patch.object(preview_api, "lifecycle_for_standings", return_value=lifecycle), \
+                     patch.object(preview_api, "season_activity_status", return_value="unknown"):
+                    response = self.client.get(f"{prefix}/api/championship?season=2032&category=premier&lang={language}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Content-Language"], language)
+                body = response.json()
+                if language != "en":
+                    self.assertIn("99,5", body["story"]["summary"])
+                    self.assertNotEqual(body["story"]["headline"], responses[0]["story"]["headline"])
+                self.assertIn("one", body["story"]["headline"])
+                responses.append(body)
+        for body in responses[1:]:
+            self.assertEqual({k: v for k, v in body.items() if k != "story"},
+                             {k: v for k, v in responses[0].items() if k != "story"})
+            self.assertEqual(body["story"]["kind"], responses[0]["story"]["kind"])
+            self.assertEqual(body["story"]["metric"], 99.5)
+
+    def test_invalid_and_repeated_language_reject_before_querying(self):
+        with patch.object(preview_api, "query") as query:
+            for suffix in ("lang=fr", "lang=es&lang=it", "lang=en&lang=en"):
+                self.assertEqual(self.client.get(f"/api/seasons?{suffix}").status_code, 422)
+            query.assert_not_called()
+
+    def test_concurrent_languages_are_isolated_and_default_remains_english(self):
+        from concurrent.futures import ThreadPoolExecutor
+        expected = ["Unsupported category family.", "Familia de categorías no admitida.",
+                    "Famiglia di categorie non supportata."]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = list(pool.map(
+                lambda language: self.client.get(f"/api/seasons?category=wrong&lang={language}").json()["detail"],
+                ("en", "es", "it"),
+            ))
+        self.assertEqual(responses, expected)
+        self.assertEqual(self.client.get("/api/seasons?category=wrong").json()["detail"], expected[0])
+        self.assertEqual(preview_api.request_language.get(), "en")
+
+    def test_database_error_retains_request_language_after_dependency_teardown(self):
+        with patch.object(preview_api, "query", side_effect=pyodbc.Error("fixture failure")), \
+             self.assertLogs("preview_api", level="ERROR"):
+            response = self.client.get("/paddock/api/seasons?lang=it")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"],
+                         "Il servizio dati non è disponibile. Riprova tra un momento.")
+
+    def test_authored_template_coverage_interpolation_and_explicit_fallback(self):
+        import ast
+        from collections import Counter
+        from string import Formatter
+        from preview_i18n import MESSAGES, translate
+        def fields(text):
+            return Counter((name, spec, conversion) for _, name, spec, conversion in Formatter().parse(text)
+                           if name is not None)
+        for template, entry in MESSAGES.items():
+            self.assertEqual(set(entry), {"es", "it"})
+            for translation in entry.values():
+                self.assertEqual(fields(template), fields(translation), template)
+        tree = ast.parse(Path(preview_api.__file__).read_text(encoding="utf-8"))
+        for call in ast.walk(tree):
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "translate" \
+                    and isinstance(call.args[0], ast.Constant):
+                self.assertIn(call.args[0].value, MESSAGES)
+        template = "After {p0}, Marc Marquez was 102 points behind the strongest rival. His latest margin is {p1:+g} points. The timeline includes every imported Sprint and Grand Prix."
+        self.assertIn("-0,5", translate(template, language="es", p0="VAL / Race", p1=-0.5))
+        with self.assertLogs("preview_i18n", level="WARNING"):
+            self.assertEqual(translate("Uncatalogued {rider}", language="it", rider="{not_recursive}"),
+                             "Uncatalogued {not_recursive}")
+        with self.assertRaises(KeyError):
+            translate(template, language="es", p0="VAL")
 
 
 if __name__ == "__main__":

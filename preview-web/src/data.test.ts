@@ -15,7 +15,7 @@ describe('lap comparison data', () => {
     expect(confirmedFinal()).toBe(false)
     expect(confirmedFinal({ status: 'unknown', evidence: null })).toBe(false)
     expect(confirmedFinal({ status: 'official_final', evidence: null })).toBe(false)
-    expect(standingsLabel()).toBe('Standings · finality unverified')
+    expect(standingsLabel()).toBe('Standings')
     expect(statisticText('At that point in the season, 9 points behind.')).toContain('At that point in the season')
   })
   it('simplifies statistic qualifiers without changing counts, units, timing or final/to-date scope', () => {

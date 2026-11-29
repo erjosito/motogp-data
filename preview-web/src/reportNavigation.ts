@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { reportParams } from './selection'
+import { reportParams, selectionParams } from './selection'
+import { selectedLanguage } from './i18n'
+import type { Language } from './i18n'
 import { savedCircuitHistory, savedEvidence, savedQ2Evidence, savedTimingEvidence } from './drillDown'
 import type { SavedCircuitHistory, SavedEvidence, SavedQ2Evidence, SavedTimingEvidence } from './drillDown'
 
-interface ReportLocation {
+export interface ReportLocation {
   search: string
   scroll: number
   disclosures?: boolean[]
@@ -13,6 +15,12 @@ interface ReportLocation {
   timingEvidence?: SavedTimingEvidence
   q2Evidence?: SavedQ2Evidence
   returnTo?: ReportLocation
+}
+
+export function reportLanguage(location: ReportLocation | undefined, language: Language): ReportLocation | undefined {
+  if (!location) return
+  return { ...location, search: `?${selectionParams(new URLSearchParams(location.search), { lang: language })}`,
+    returnTo: reportLanguage(location.returnTo, language) }
 }
 
 interface ReportHistory {
@@ -65,10 +73,12 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
   const pendingDisclosures = useRef<boolean[] | undefined>(undefined)
   const disclosures = () => Array.from(document.querySelectorAll<HTMLDetailsElement>('main details')).map((element) => element.open)
 
-  const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation) => {
+  const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation, presentationOnly = false) => {
     const previous = historyReport()
     const source: ReportLocation = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(),
       riderEvidence: previous.riderEvidence, circuitHistory: previous.circuitHistory, timingEvidence: previous.timingEvidence, q2Evidence: previous.q2Evidence, returnTo: previous.returnTo }
+    // A language change is a history entry, not a new analysis scope.
+    if (presentationOnly) restore = reportLanguage(source, selectedLanguage(params))
     window.history.replaceState({ ...window.history.state, paddock: { ...previous, scroll: source.scroll, disclosures: source.disclosures } }, '')
     const nextReturn = restore != null ? restore.returnTo : drillDown ? source : previous.returnTo
     window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures,
@@ -146,5 +156,9 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
     navigate(reportParams(url.searchParams), !isReturn, isReturn ? returnTo : undefined)
   }
 
-  return { navigate, followLink, returnTo }
+  const changeLanguage = (language: Language) => {
+    navigate(selectionParams(new URLSearchParams(window.location.search), { lang: language }), false, undefined, true)
+  }
+
+  return { navigate, followLink, returnTo, changeLanguage }
 }
