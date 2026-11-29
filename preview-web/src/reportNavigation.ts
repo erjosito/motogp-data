@@ -1,23 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { reportParams } from './selection'
+import { savedEvidence } from './drillDown'
+import type { SavedEvidence } from './drillDown'
 
 interface ReportLocation {
   search: string
   scroll: number
   disclosures?: boolean[]
+  riderEvidence?: SavedEvidence
 }
 
 interface ReportHistory {
   scroll?: number
   returnTo?: ReportLocation
   disclosures?: boolean[]
+  riderEvidence?: SavedEvidence
 }
 
 function historyReport(): ReportHistory {
   const state: unknown = window.history.state?.paddock
   if (!state || typeof state !== 'object') return {}
   const result: ReportHistory = {}
+  if ('riderEvidence' in state) result.riderEvidence = savedEvidence(state.riderEvidence)
   if ('disclosures' in state && Array.isArray(state.disclosures) && state.disclosures.every((value) => typeof value === 'boolean')) {
     result.disclosures = state.disclosures
   }
@@ -29,6 +34,7 @@ function historyReport(): ReportHistory {
     if ('search' in source && typeof source.search === 'string' && source.search.startsWith('?') &&
         'scroll' in source && typeof source.scroll === 'number' && Number.isFinite(source.scroll)) {
       result.returnTo = { search: `?${reportParams(new URLSearchParams(source.search))}`, scroll: Math.max(0, source.scroll) }
+      if ('riderEvidence' in source) result.returnTo.riderEvidence = savedEvidence(source.riderEvidence)
       if ('disclosures' in source && Array.isArray(source.disclosures) && source.disclosures.every((value) => typeof value === 'boolean')) {
         result.returnTo.disclosures = source.disclosures
       }
@@ -45,11 +51,11 @@ export function useReportNavigation(setParams: (params: URLSearchParams) => void
   const disclosures = () => Array.from(document.querySelectorAll<HTMLDetailsElement>('main details')).map((element) => element.open)
 
   const navigate = (params: URLSearchParams, drillDown = false, restore?: ReportLocation) => {
-    const source = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures() }
     const previous = historyReport()
+    const source = { search: `?${reportParams(new URLSearchParams(window.location.search))}`, scroll: window.scrollY, disclosures: disclosures(), riderEvidence: previous.riderEvidence }
     window.history.replaceState({ ...window.history.state, paddock: { ...previous, scroll: source.scroll, disclosures: source.disclosures } }, '')
     const nextReturn = restore != null ? undefined : drillDown ? source : previous.returnTo
-    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures, returnTo: nextReturn } }, '',
+    window.history.pushState({ paddock: { scroll: restore?.scroll ?? window.scrollY, disclosures: restore?.disclosures, riderEvidence: restore?.riderEvidence, returnTo: nextReturn } }, '',
       `${window.location.pathname}?${params}`)
     setReturnTo(nextReturn)
     pendingScroll.current = restore?.scroll ?? (drillDown ? 0 : null)

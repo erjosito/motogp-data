@@ -1,0 +1,87 @@
+import { profilePath, selectedCategory } from './selection'
+import type { Category } from './selection'
+import type { Round } from './types'
+
+export type EvidenceMetric = 'gp_wins' | 'gp_podiums' | 'gp_other_podiums' | 'gp_appearances' | 'sprint_wins' | 'sprint_appearances'
+
+export interface EvidenceScope {
+  metric: EvidenceMetric
+  season?: number
+  category?: Category
+  circuit?: string
+  expected: number
+}
+
+export interface PointDetail {
+  title: string
+  description: string
+  links: { label: string; href: string }[]
+  evidence?: EvidenceScope
+}
+
+export interface SavedEvidence {
+  riderId: string
+  scope: EvidenceScope
+  offset: number
+}
+
+export function savedEvidence(value: unknown): SavedEvidence | undefined {
+  if (!value || typeof value !== 'object' || !('riderId' in value) || typeof value.riderId !== 'string' ||
+      !('scope' in value) || !value.scope || typeof value.scope !== 'object') return
+  const scope = value.scope
+  if (!('metric' in scope) || typeof scope.metric !== 'string' ||
+      !['gp_wins', 'gp_podiums', 'gp_other_podiums', 'gp_appearances', 'sprint_wins', 'sprint_appearances'].includes(scope.metric) ||
+      !('expected' in scope) || typeof scope.expected !== 'number' || !Number.isFinite(scope.expected) || scope.expected < 0) return
+  const metric = scope.metric as EvidenceMetric
+  const result: EvidenceScope = { metric, expected: scope.expected }
+  if ('season' in scope) {
+    if (typeof scope.season !== 'number' || !Number.isInteger(scope.season) || scope.season < 1949 || scope.season > 3000) return
+    result.season = scope.season
+  }
+  if ('category' in scope) {
+    if (typeof scope.category !== 'string') return
+    const category = selectedCategory(scope.category)
+    if (!category) return
+    result.category = category
+  }
+  if ('circuit' in scope) {
+    if (typeof scope.circuit !== 'string' || !scope.circuit) return
+    result.circuit = scope.circuit
+  }
+  const offset = 'offset' in value && typeof value.offset === 'number' && Number.isInteger(value.offset) && value.offset >= 0 ? value.offset : 0
+  return { riderId: value.riderId, scope: result, offset }
+}
+
+export function readEvidence(riderId: string) {
+  if (typeof window === 'undefined' || !window.history) return
+  const saved = savedEvidence(window.history.state?.paddock?.riderEvidence)
+  return saved?.riderId === riderId ? saved : undefined
+}
+
+export function writeEvidence(riderId: string, scope: EvidenceScope | undefined, offset = 0) {
+  window.history.replaceState({ ...window.history.state, paddock: {
+    ...window.history.state?.paddock, riderEvidence: scope ? { riderId, scope, offset } : undefined,
+  } }, '')
+}
+
+export function sessionPoint(round: Round, riderId: string, season: number, category: Category,
+  current: URLSearchParams, value: number, measure: 'margin' | 'session' = 'margin'): PointDetail | null {
+  if (!round.event_id || !round.session_id) return null
+  return {
+    title: `${round.label} · ${round.type}`,
+    description: measure === 'session' ? `${value} imported session points. Counts may be incomplete; source adjustments are not inferred.`
+      : `${value} points relative to the strongest imported rival after this exact session; a margin is not points earned in this race.`,
+    links: [{ label: 'Open exact session classification', href: profilePath(current, {
+      view: 'results', season: String(season), category, event: round.event_id, session: round.session_id,
+      highlight: riderId,
+    }) }, { label: 'Rider profile', href: profilePath(current, { view: 'riders', rider: riderId }) }],
+  }
+}
+
+export function evidencePath(riderId: string, scope: EvidenceScope, offset: number) {
+  const query = new URLSearchParams({ metric: scope.metric, limit: '50', offset: String(offset) })
+  if (scope.season != null) query.set('season', String(scope.season))
+  if (scope.category) query.set('category', scope.category)
+  if (scope.circuit) query.set('circuit', scope.circuit)
+  return `/api/riders/${encodeURIComponent(riderId)}/race-evidence?${query}`
+}
