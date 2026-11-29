@@ -202,7 +202,21 @@ def sample_circuit_timing_query(sql, conn=None, params=None):
     if "MAX(l.speed_kmh) AS max_speed, AVG" in sql:
         return pd.DataFrame([dict(season_year=2026, max_speed=300.0,
                                   avg_speed=speed["speed_kmh"].mean(), source_count=54)])
-    return sample_query(sql, conn, params)
+    rows = sample_query(sql, conn, params)
+    if "SELECT event_id, short_name" in sql:
+        rows = pd.concat([rows, pd.DataFrame([{
+            **rows.iloc[0].to_dict(), "event_id": "jerez", "short_name": "SPA",
+            "circuit_name": "Circuito de Jerez - Ángel Nieto", "circuit_place": "Jerez",
+        }])], ignore_index=True)
+    if "SELECT session_id, session_type" in sql:
+        if params[0] == "jerez":
+            rows = pd.concat([rows, pd.DataFrame([{
+                **rows.iloc[0].to_dict(), "session_id": "jerez-race-2", "session_number": 2,
+            }])], ignore_index=True)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = [f"sample-rider-{index}" for index in range(1, len(rows) + 1)]
+        rows.loc[:1, "rider"] = "Shared Winner"
+    return rows
 
 
 def sample_archive_source_query(sql, conn=None, params=None):
@@ -239,10 +253,7 @@ def sample_archive_source_query(sql, conn=None, params=None):
         if "l.t1 IS NOT NULL AND l.t2 IS NOT NULL" in sql:
             rows = rows[rows[["t1", "t2", "t3", "t4"]].notna().all(axis=1)]
         return rows if params[0] == 2026 else rows.iloc[:0]
-    rows = sample_query(sql, conn, params)
-    if "SELECT c.position" in sql:
-        rows["rider_id"] = [f"sample-rider-{index}" for index in range(1, len(rows) + 1)]
-    return rows
+    return sample_circuit_timing_query(sql, conn, params)
 
 
 def sample_grid_query(sql, conn=None, params=None):
@@ -1213,6 +1224,32 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.error)
         self.assertTrue(next(table.value for table in app.dataframe if "lap_number" in table.value).empty)
 
+    def test_archive_sector_lap_actions_return_to_exact_cell_and_raw_identity(self):
+        self.read_sql.side_effect = sample_archive_source_query
+        app = self.start_app()
+        app.radio(key="home_view").set_value("home_coverage").run()
+        app.radio(key="archive_availability_metric").set_value("sectors").run()
+        app.selectbox(key="archive_source_class").set_value("MotoGP").run()
+        app.selectbox(key="archive_source_year").set_value(2026).run()
+        identity = ("jerez-race", "sample-rider-1", 27)
+        app.selectbox(key="archive_source_lap").set_value(identity).run()
+        app.button(key="archive_source_lap_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["sample-rider-1"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="archive_availability_metric").value, "sectors")
+        self.assertEqual(app.selectbox(key="archive_source_class").value, "MotoGP")
+        self.assertEqual(app.selectbox(key="archive_source_year").value, 2026)
+        self.assertEqual(app.selectbox(key="archive_source_lap").value, identity)
+        app.button(key="archive_source_lap_record_circuit").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="home_view").value, "home_coverage")
+        self.assertEqual(app.selectbox(key="archive_source_lap").value, identity)
+
     def test_archive_classification_sources_open_exact_missing_point_row(self):
         self.read_sql.side_effect = sample_archive_source_query
         app = self.start_app()
@@ -1846,6 +1883,34 @@ class DashboardTests(unittest.TestCase):
         detail = [table.value for table in app.dataframe if "minimum_input" in table.value][-1]
         self.assertEqual(detail["lap_number"].tolist(), [26])
         self.assertEqual(detail["session_id"].tolist(), ["jerez-race-2"])
+
+    def test_circuit_pace_page_two_lap_actions_retain_exact_classification_and_circuit_return(self):
+        self.read_sql.side_effect = sample_circuit_timing_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_circuits"
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = "circuit-pace:" + json.dumps([2026, "Shared Winner"])
+        app.selectbox(key="circuit_pace_source_group").set_value(group).run()
+        app.number_input(key="circuit_pace_source_lap_page").set_value(2).run()
+        identity = ("jerez-race-2", "sample-rider-2", 26)
+        app.selectbox(key="circuit_pace_source_lap").set_value(identity).run()
+        app.button(key="circuit_pace_source_lap_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["sample-rider-2"])
+        self.assertTrue(any("SELECT c.position" in call.args[0] and call.kwargs.get("params") == [2026, "jerez-race-2"]
+                            for call in self.read_sql.call_args_list))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="circuit_pace_source_lap_page").value, 2)
+        self.assertEqual(app.selectbox(key="circuit_pace_source_lap").value, identity)
+        app.button(key="circuit_pace_source_lap_record_circuit").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="circuit_pace_source_group").value, group)
+        self.assertEqual(app.number_input(key="circuit_pace_source_lap_page").value, 2)
+        self.assertEqual(app.selectbox(key="circuit_pace_source_lap").value, identity)
 
     def test_circuit_speed_marker_keeps_pit_and_missing_metadata_samples(self):
         self.read_sql.side_effect = sample_circuit_timing_query
