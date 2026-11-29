@@ -538,6 +538,8 @@ cleaning is added. Empty rider selection still means all names for maxima.
 
 Tyre Whisperers season-score bars and a keyboard GP selector expose all
 per-GP field comparators, including riders absent from the season ranking.
+The explicit All-GP choice survives classification/Circuit return; changing
+the source rider or scope resets it without changing the contributing cohort.
 Bounded raw non-pit RAC inputs retain median-cutoff and short-group eligibility
 evidence, with separate flags for retained scoring laps and exact first/last
 thirds. Existing GP/name grouping, strict 1.10 median cutoff, ordering, rounding

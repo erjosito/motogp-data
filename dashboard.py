@@ -421,7 +421,7 @@ VIEW_FILTER_KEYS = (
     "_speed_max_source_destination_page_chart", "_speed_max_source_destination_chart",
     "_speed_sample_source_destination_page_scope", "_speed_sample_source_destination_page_chart",
     "_speed_sample_source_destination_chart",
-    "_tyre_score_source_chart", "_tyre_score_group_source_page_scope",
+    "_tyre_score_source_chart", "_tyre_score_source_scope", "_tyre_score_group_source_page_scope",
     "_tyre_score_group_source_page_chart", "_tyre_score_lap_source_destination_page_scope",
     "_tyre_score_lap_source_destination_page_chart", "_tyre_score_lap_source_destination_chart",
     "_pilot_source_scope", "_pilot_source_chart", "_pilot_source_destination_page_scope",
@@ -3903,24 +3903,31 @@ elif viz == "🧙 Tyre Whisperers":
     except ValueError as error:
         st.error(t("navigation_error", reason=str(error)))
         st.stop()
+    all_gps = "__all_contributing_gps__"
     marker = (selected_year, selected)
     if selected is None:
         st.session_state.pop("_tyre_score_source_chart", None)
     elif st.session_state.get("_tyre_score_source_chart") != marker:
         st.session_state["tyre_score_source_rider"] = selected
-        st.session_state["tyre_score_source_gp"] = None
+        st.session_state["tyre_score_source_gp"] = all_gps
         st.session_state["_tyre_score_source_chart"] = marker
     if st.session_state.get("tyre_score_source_rider") not in season_score["rider"].tolist():
         st.session_state["tyre_score_source_rider"] = None
     source_rider = st.selectbox(
         t("source_display_group"), season_score["rider"].tolist(), index=None, key="tyre_score_source_rider")
+    source_scope = (selected_category, selected_year, source_rider)
+    previous_scope = st.session_state.get("_tyre_score_source_scope")
+    if previous_scope is not None and previous_scope != source_scope:
+        st.session_state["tyre_score_source_gp"] = all_gps
+    st.session_state["_tyre_score_source_scope"] = source_scope
     if source_rider is not None:
-        gp_options = [None, *scores_df.loc[scores_df["rider"].eq(source_rider), "gp"].tolist()]
+        gp_options = [all_gps, *scores_df.loc[scores_df["rider"].eq(source_rider), "gp"].tolist()]
         if st.session_state.get("tyre_score_source_gp") not in gp_options:
-            st.session_state["tyre_score_source_gp"] = None
-        source_gp = st.selectbox(
+            st.session_state["tyre_score_source_gp"] = all_gps
+        gp_choice = st.selectbox(
             t("grand_prix_label"), gp_options, key="tyre_score_source_gp",
-            format_func=lambda value: t("tyre_score_all_gps") if value is None else value)
+            format_func=lambda value: t("tyre_score_all_gps") if value == all_gps else value)
+        source_gp = None if gp_choice == all_gps else gp_choice
         gps = gp_options[1:] if source_gp is None else [source_gp]
         scope = (selected_category, selected_year, source_rider, tuple(gps))
         with st.expander(t("contributing_records"), expanded=True):

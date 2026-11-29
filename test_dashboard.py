@@ -836,6 +836,7 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             self.assertEqual(app.selectbox(key="tyre_score_source_rider").value, "Sample Rider 1")
+            self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, "__all_contributing_gps__")
             groups = next(table.value for table in app.dataframe if "field_avg_deg" in table.value)
             self.assertEqual(len(groups), 4)
             self.assertIn("Sample Rider 2", groups["rider"].tolist())
@@ -884,27 +885,46 @@ class DashboardTests(unittest.TestCase):
             return rows
 
         self.read_sql.side_effect = query
-        app = self.start_app()
-        app.selectbox(key="nav_group").set_value("nav_riders").run()
-        app.radio(key="view_nav_riders").set_value("viz_tyrewhisp").run()
-        app.selectbox(key="tyre_score_source_rider").set_value("Sample Rider 1").run()
-        app.selectbox(key="tyre_score_source_gp").set_value("POR").run()
-        self.assertFalse(app.exception)
-        inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
-        self.assertEqual(len(inputs), 50)
-        app.number_input(key="tyre_score_lap_source_destination_page").set_value(2).run()
-        inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
-        self.assertEqual(len(inputs), 4)
-        self.assertFalse(inputs["eligible_rider_gp"].any())
-        record = ("por-race", "short-7", 5)
-        app.selectbox(key="tyre_score_lap_source_destination").set_value(record).run()
-        app.button(key="tyre_score_lap_source_destination_record_circuit").click().run()
-        self.assertFalse(app.exception)
-        app.button(key="return_to_report").click().run()
-        self.assertFalse(app.exception)
-        self.assertEqual(app.number_input(key="tyre_score_lap_source_destination_page").value, 2)
-        self.assertEqual(app.selectbox(key="tyre_score_lap_source_destination").value, record)
-        self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, "POR")
+        all_gps = "__all_contributing_gps__"
+        for gp in (all_gps, "POR"):
+            with self.subTest(gp=gp):
+                app = self.start_app()
+                app.selectbox(key="nav_group").set_value("nav_riders").run()
+                app.radio(key="view_nav_riders").set_value("viz_tyrewhisp").run()
+                app.selectbox(key="tyre_score_source_rider").set_value("Sample Rider 1").run()
+                app.selectbox(key="tyre_score_source_gp").set_value(gp).run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, gp)
+                inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+                self.assertEqual(len(inputs), 50)
+                app.number_input(key="tyre_score_lap_source_destination_page").set_value(2).run()
+                inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+                self.assertEqual(len(inputs), 16 if gp == all_gps else 4)
+                self.assertEqual(len(inputs[inputs["gp"].eq("POR")]), 4)
+                self.assertFalse(inputs.loc[inputs["gp"].eq("POR"), "eligible_rider_gp"].any())
+                record = ("por-race", "short-7", 5)
+                app.selectbox(key="tyre_score_lap_source_destination").set_value(record).run()
+                for action in ("open", "circuit"):
+                    app.button(key=f"tyre_score_lap_source_destination_record_{action}").click().run()
+                    self.assertFalse(app.exception)
+                    if action == "open":
+                        history = list(app.session_state["_report_history"])
+                        history[-1]["filters"].pop("_tyre_score_source_scope", None)
+                        if gp == all_gps:
+                            history[-1]["filters"]["tyre_score_source_gp"] = None
+                        app.session_state["_report_history"] = history
+                    app.button(key="return_to_report").click().run()
+                    self.assertFalse(app.exception)
+                    self.assertEqual(app.number_input(key="tyre_score_lap_source_destination_page").value, 2)
+                    self.assertEqual(app.selectbox(key="tyre_score_lap_source_destination").value, record)
+                    self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, gp)
+                    self.assertEqual(app.selectbox(key="tyre_score_source_rider").value, "Sample Rider 1")
+                    returned = next(table.value for table in app.dataframe if "median_input" in table.value)
+                    pd.testing.assert_frame_equal(returned, inputs)
+                if gp == "POR":
+                    app.selectbox(key="tyre_score_source_rider").set_value(None).run()
+                    app.selectbox(key="tyre_score_source_rider").set_value("Sample Rider 1").run()
+                    self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, all_gps)
 
     def test_pilot_ranking_sources_keep_nationality_groups_denominators_and_qualifying_inputs(self):
         self.read_sql.side_effect = sample_pilot_ranking_query
