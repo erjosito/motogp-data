@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { profilePath, reportQueryError, selectedCategory } from './selection'
 import type { Category } from './selection'
-import type { Round } from './types'
 import { localizer, selectedLanguage } from './i18n'
+import type { LeadingPairPoint, Round, Standing } from './types'
 
 export type EvidenceMetric = 'gp_wins' | 'gp_podiums' | 'gp_other_podiums' | 'gp_appearances' | 'sprint_wins' | 'sprint_appearances'
 
@@ -226,18 +226,45 @@ export function writeEvidence(riderId: string, scope: EvidenceScope | undefined,
   } }, '')
 }
 
+function sessionClassificationLink(round: Round, riderId: string, season: number, category: Category,
+  current: URLSearchParams) {
+  if (!round.event_id || !round.session_id) return null
+  return { label: localizer(selectedLanguage(current)).t('Open exact session classification'), href: profilePath(current, {
+    view: 'results', season: String(season), category, event: round.event_id, session: round.session_id,
+    highlight: riderId,
+  }) }
+}
+
 export function sessionPoint(round: Round, riderId: string, season: number, category: Category,
   current: URLSearchParams, value: number, measure: 'margin' | 'session' = 'margin'): PointDetail | null {
-  if (!round.event_id || !round.session_id) return null
+  const classification = sessionClassificationLink(round, riderId, season, category, current)
+  if (!classification) return null
   const { t, number } = localizer(selectedLanguage(current))
   return {
     title: `${round.label} · ${round.type}`,
     description: measure === 'session' ? t('{value} imported session points. Counts may be incomplete; source adjustments are not inferred.', { value: number(value) })
       : t('{value} points relative to the strongest imported rival after this exact session; a margin is not points earned in this race.', { value: number(value) }),
-    links: [{ label: t('Open exact session classification'), href: profilePath(current, {
-      view: 'results', season: String(season), category, event: round.event_id, session: round.session_id,
-      highlight: riderId,
-    }) }, { label: t('Rider profile'), href: profilePath(current, { view: 'riders', rider: riderId }) }],
+    links: [classification, { label: t('Rider profile'), href: profilePath(current, { view: 'riders', rider: riderId }) }],
+  }
+}
+
+export function leadingPairPoint(point: LeadingPairPoint, pair: Standing[], season: number,
+  category: Category, current: URLSearchParams): PointDetail {
+  const [leader, runnerUp] = pair
+  return {
+    title: point.label,
+    description: point.margin == null
+      ? 'A preceding session score is missing. No cumulative margin is assigned to this GP.'
+      : `${leader.rider} ${point.leader_points} minus ${runnerUp.rider} ${point.runner_up_points} = ${point.margin} points after this GP. This is a cumulative margin, not points earned in this race.`,
+    links: [
+      ...point.sessions.flatMap((round) => {
+        const link = sessionClassificationLink(round, leader.rider_id, season, category, current)
+        return link ? [{ ...link, label: `Classification: ${round.label}` }] : []
+      }),
+      ...[leader, runnerUp].map((rider) => ({
+        label: rider.rider, href: profilePath(current, { view: 'riders', rider: rider.rider_id }),
+      })),
+    ],
   }
 }
 

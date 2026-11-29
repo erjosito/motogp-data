@@ -37,6 +37,20 @@ Historical leading-pair names and timing summary/sector names link to stable
 rider identities. Unknown event/session IDs do not silently open another race.
 Return locations are local allowlisted report queries, not external return URLs.
 
+Paddock's championship page also shows the leading pair's chronological points
+margin, without replacing its standings-endpoint charts. The pair uses the first
+two displayed standings IDs. Signed values are first-ranked rider minus
+second-ranked rider, after the last race part of each GP, including preceding
+Sprint scores. The additive `/api/championship` `leading_pair` evidence preserves
+exact event/session IDs, contributing race parts, and explicit score coverage.
+Null scores and missing rider classifications are not zero: affected cumulative
+totals and margins remain unavailable thereafter. The finished-session inventory
+includes sessions without classifications; it does not reconstruct unimported
+calendar events. The chart notes compare each ending total with the displayed
+standings, without inferring adjustments or changing official ranks. Hover,
+keyboard point actions and a cumulative-points table retain the complete GP
+sequence even when mobile axis labels are reduced.
+
 Career season bars, comeback/session points and recorded laps expose compact
 scoped actions before navigation. Expand **Explore chart points** for keyboard
 equivalents; legends still control visibility. Exact session actions use stored

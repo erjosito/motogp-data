@@ -30,11 +30,12 @@ export interface PlotChartProps {
   valueUnit?: string
   stacked?: boolean
   rank?: boolean
+  showLegend?: boolean
   annotations?: { x: number; y: number; text: string; rider_id: string }[]
   onPoint?: (seriesIndex: number, pointIndex: number) => void
 }
 
-export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, annotations, onPoint }: PlotChartProps) {
+export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, showLegend, annotations, onPoint }: PlotChartProps) {
   const { t, number, language } = useI18n()
   const units: Record<string, string> = {
     points: t('points'), rows: t('rows'), sessions: t('sessions'), records: t('records'),
@@ -116,7 +117,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
       hovermode: series.some((line) => line.type && line.type !== 'line') ? 'closest' : 'x unified',
       dragmode: false,
       hoverlabel: { bgcolor: color('--cp-surface'), bordercolor: color('--cp-border'), font: { color: color('--cp-text') } },
-      showlegend: series.length > 1 || series.some((line) => line.type === 'pie'), legend: { orientation: 'h', y: -0.23 },
+      showlegend: showLegend ?? (series.length > 1 || series.some((line) => line.type === 'pie')), legend: { orientation: 'h', y: -0.23 },
       barmode: stacked ? 'stack' : 'group',
       uirevision: `${theme}-${series.map((line) => line.id).join('-')}`,
       annotations: annotations?.map((annotation) => ({
@@ -176,7 +177,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     return () => {
       active = false
     }
-  }, [series, yTitle, xTitle, height, baseline, theme, timing, displayedUnit, stacked, rank, compact, annotations, language, number])
+  }, [series, yTitle, xTitle, height, baseline, theme, timing, displayedUnit, stacked, rank, showLegend, compact, annotations, language, number])
   return <>
     {error && <p role="alert">{t("This chart could not be rendered. The values remain available in the tables.")}</p>}
     <div ref={container} style={{ width: '100%', height }} />

@@ -126,6 +126,13 @@ export interface ComebackPoint extends Round {
   margin: number
 }
 
+export interface LeadingPairPoint extends Round {
+  leader_points: number | null
+  runner_up_points: number | null
+  margin: number | null
+  sessions: Round[]
+}
+
 export interface Standing extends Rider {
   source_url?: string
   position: number
@@ -139,6 +146,12 @@ export interface Standing extends Rider {
 }
 
 export interface Championship {
+  leading_pair?: {
+    rider_ids: string[]
+    history: LeadingPairPoint[]
+    missing_scores: { session_id: string; rider_id: string }[]
+    session_count: number
+  } | null
   lifecycle?: SeasonLifecycle
   season_activity?: 'ended' | 'unknown'
   season: number
