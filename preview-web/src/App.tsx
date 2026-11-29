@@ -377,6 +377,7 @@ function ChampionshipPage({ season, category, theme }: { season: number; categor
 
 export function ChampionshipContent({ data, category, theme }: { data: Championship; category: Category; theme: string }) {
   const i18n = useI18n()
+  const openSource = useSourceEvidence()
   const { t, date, number, language } = i18n
   const season = data.season
   const visual = seasonCharts(data, i18n)
@@ -389,6 +390,12 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   const story = data.comeback
   const pointsWarning = data.official_points_inconsistent || Boolean(data.points_warning)
   const featured = !pointsWarning && category === 'premier' && season === 2026 && story?.verified_102
+  const comebackCurve: SeasonChart | undefined = featured && story ? {
+    id: 'gap', title: t("The comeback curve"), kind: 'line', yTitle: t("Points vs nearest rival"),
+    description: t("Points relative to the strongest title rival after every Sprint and Grand Prix."),
+    note: '', series: [{ id: MARC_ID, name: 'Marc Márquez',
+      x: story.history.map((point) => point.label), y: story.history.map((point) => point.margin) }],
+  } : undefined
   const official = data.standings_source === 'official'
   const final = official && confirmedFinal(data.lifecycle)
   const officialLabel = standingsLabel(data.lifecycle, i18n)
@@ -430,14 +437,11 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
           <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? t("final rank") : t("standings rank")}</span></div><div><strong>{number(featured && marc ? marc.points : leader.points)}</strong><span>{t("points")}</span></div></div>
         </div>
       </div>
-      {featured && story && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
+      {featured && story && comebackCurve && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
         <div className="section-heading"><div><h3>{t("The comeback curve")}</h3><p>{t("Points relative to the strongest title rival after every Sprint and Grand Prix.")}</p></div><span className="chart-key"><i />Marc Márquez</span></div>
-        <DrillPlot details={[story.history.map((point) => sessionPoint(point, MARC_ID, season, category,
-          new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), point.margin))]} series={[{
-          id: MARC_ID, name: 'Marc Márquez',
-          x: story.history.map((point) => point.label),
-          y: story.history.map((point) => point.margin),
-        }]} yTitle={t("Points vs nearest rival")} theme={theme} baseline height={320} />
+        <DrillPlot details={seasonSourceDetails(comebackCurve, data,
+          new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), openSource)}
+          series={comebackCurve.series} yTitle={comebackCurve.yTitle} theme={theme} baseline height={320} />
         <div className="timeline-milestones">
           <div><ArrowDownRight size={17} /><span><b>{t("THE LOW /")}{' '}{story.low.event}</b><strong>{-story.max_deficit}{' '}{t("pts")}</strong></span></div>
           <div><span className="timeline-rule" /></div>
