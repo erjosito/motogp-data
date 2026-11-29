@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import App, { ChampionshipContent, RiderProfileContent } from './App'
+import App, { ChampionshipContent, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
 import * as api from './api'
-import type { Championship, RiderProfile } from './types'
+import type { Championship, Lap, RiderProfile, SeasonLifecycle } from './types'
+
+const reviewedFinal: SeasonLifecycle = {
+  status: 'official_final',
+  evidence: { url: 'https://www.motogp.com/results/final', sha256: 'a'.repeat(64),
+    review_note: 'Reviewed official classification for this exact season and class.',
+    confirmed_at: '2027-11-28T12:00:00Z', standings_sha256: 'b'.repeat(64),
+    import_kind: 'standings', import_sha256: 'c'.repeat(64) },
+}
 
 function render(search: string) {
   vi.stubGlobal('window', { location: { search, pathname: '/paddock/' } })
@@ -13,6 +21,29 @@ function render(search: string) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('keeps timing takeaways scoped to selected samples and separates theoretical sums from all-rider benchmarks', () => {
+  const riders = [{ rider_id: 'one', rider: 'One Rider', number: 1 }, { rider_id: 'two', rider: 'Two Rider', number: 2 }]
+  const lap = (rider_id: string, lap_number: number, time: number, sectors: (number | null)[]): Lap => ({
+    rider_id, rider: `${rider_id} Rider`, number: 1, lap_number, lap_seconds: time, sectors,
+    speed_kmh: null, is_pit: false, run_number: 1, front_tyre: null, rear_tyre: null,
+  })
+  const laps = [lap('one', 1, 100, [20, 25, 30, 25]), lap('one', 2, 102, [21, 24, 31, 26]),
+    lap('two', 4, 104, [21, 25, 30, 25]), lap('two', 5, 106, [22, 26, 31, 26])]
+  const scope = 'Example / Race; pit laps excluded; slow laps included'
+  const pace = renderToStaticMarkup(<LapComparison laps={laps} riders={riders} theme="dark" scope={scope} />)
+  expect(pace).toContain("One Rider&#x27;s median lap is 4.000s quicker than Two Rider&#x27;s")
+  expect(pace).toContain('2 timed laps · lap-number span 4–5')
+  expect(pace).toContain('not matched-lap or causal pace superiority')
+  expect(pace).toContain(scope)
+  const sector = renderToStaticMarkup(<SectorAnalysis laps={laps}
+    allLaps={[...laps, lap('other', 1, 90, [19, 23, 29, 24])]} riders={riders} scope={scope} />)
+  expect(sector).toContain("One Rider&#x27;s best-sector sum is 2.000s lower")
+  expect(sector).toContain('Theoretical sums can combine different laps, not actual completed laps')
+  expect(sector).toContain('including those not selected')
+  expect(sector).toContain('Session best 19.000s')
+  expect(sector).toContain('2 included laps')
 })
 
 describe('category selector and navigation', () => {
@@ -58,7 +89,8 @@ describe('category selector and navigation', () => {
 
     it('gives a standings-only historical rider two charts without claiming zero race results', () => {
       const season = { season: 1970, category: '350cc' as const, gp_appearances: 0, gp_wins: 0, gp_podiums: 0,
-        sprint_wins: 0, sprint_appearances: 0, position: 1, points: 9, is_final: true, source_url: 'https://example.com' }
+        sprint_wins: 0, sprint_appearances: 0, position: 1, points: 9, is_final: true,
+        lifecycle: reviewedFinal, source_url: 'https://example.com' }
       const data: RiderProfile = {
         rider: { rider_id: 'ago', rider: 'Giacomo Agostini', number: null }, headline: 'A remarkable rider.', summary: 'Official championship-winning seasons.',
         totals: { titles: 1, gp_appearances: 0, gp_wins: 0, gp_podiums: 0, sprint_appearances: 0, sprint_wins: 0 },
@@ -81,7 +113,8 @@ describe('category selector and navigation', () => {
 
     it('leads with race achievements instead of an incomplete title count', () => {
       const title = { season: 2012, category: 'intermediate' as const, gp_appearances: 17, gp_wins: 9, gp_podiums: 14,
-        sprint_wins: 0, sprint_appearances: 0, position: 1, points: 328, is_final: true, source_url: 'https://example.com' }
+        sprint_wins: 0, sprint_appearances: 0, position: 1, points: 328, is_final: true,
+        lifecycle: reviewedFinal, source_url: 'https://example.com' }
       const data: RiderProfile = {
         rider: { rider_id: 'rider', rider: 'A Rider', number: 93 }, headline: 'At the sharp end.', summary: 'A winning career.',
         totals: { titles: 1, gp_appearances: 35, gp_wins: 15, gp_podiums: 30, sprint_appearances: 0, sprint_wins: 0 },
@@ -130,7 +163,7 @@ describe('category selector and navigation', () => {
 
   it('preserves 9/28/46 supplied scores and official champion rank without displaying a points margin', () => {
     const data: Championship = {
-      season: 1970, category: '350cc', standings_source: 'official', is_final: true,
+      season: 1970, category: '350cc', standings_source: 'official', is_final: true, lifecycle: reviewedFinal,
       official_points_inconsistent: true,
       points_warning: 'Supplied official point totals require source verification. Period scoring or source discrepancies may explain this.',
       external_sources_used: false, rounds: [], gp_results: 0, weekends: 0,
@@ -180,6 +213,17 @@ describe('category selector and navigation', () => {
     expect(markup).toContain('data-chart-kind="bar"')
     expect(markup).toContain('data-chart-kind="scatter"')
     expect(markup).not.toContain('data-chart-kind="lollipop"')
+    for (const theme of ['light', 'dark'] as const) {
+      for (const lifecycle of [undefined, reviewedFinal, { status: 'unknown', evidence: null } as const]) {
+        const updated = renderToStaticMarkup(<ChampionshipContent data={{
+          ...data, season: 2032, is_final: false, lifecycle,
+        }} category="350cc" theme={theme} />)
+        expect(updated).toContain(lifecycle?.status === 'official_final' ? '2032 · Final standings' : '2032 · Standings · finality unverified')
+        expect(updated.includes('>CHAMPION</span>')).toBe(lifecycle?.status === 'official_final')
+        for (const points of [9, 28, 46]) expect(updated).toContain(`class="strong numeric">${points}</td>`)
+        expect(updated).toContain('does not establish complete race or timing archives')
+      }
+    }
   })
 
   it('identifies independently corrected points and preserves the no-margin guard', () => {

@@ -7,7 +7,7 @@ import {
 import { useResource } from './api'
 import { categories, categoryPath, navigationPath, profilePath, seasonCategory, selectedCategory, selectedSeason, selectedView, selectionParams } from './selection'
 import type { Category } from './selection'
-import { bestSectors, cleanLaps, lapTime, MARC_ID, median, riderStyle, signed, statisticText } from './data'
+import { bestSectors, cleanLaps, confirmedFinal, lapSamples, lapTakeaway, lapTime, MARC_ID, median, riderStyle, sectorTakeaway, signed, standingsLabel, statisticText } from './data'
 import type { Analysis, Championship, GrandPrix, Lap, Rider, RiderProfile, Session } from './types'
 import type { PlotChartProps } from './PlotChart'
 import { seasonCharts } from './seasonCharts'
@@ -37,14 +37,15 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
   const racing = data.seasons.filter((row) => row.gp_appearances > 0)
   const ranked = data.seasons.filter((row) => row.position != null)
   const titleHero = totals.titles > 0 && ranked.length === data.seasons.length
+  const titlesConfirmed = data.titles.length > 0 && data.titles.every((row) => confirmedFinal(row.lifecycle))
   const heroMetric = titleHero ? 'titles' : totals.gp_wins ? 'gp_wins' : totals.gp_podiums ? 'gp_podiums' : 'gp_appearances'
-  const heroLabel = titleHero ? 'TITLES' : !totals.gp_appearances ? 'SEASON RECORDS' : totals.gp_wins ? 'GP WINS' : totals.gp_podiums ? 'GP PODIUMS' : 'GP APPEARANCES'
+  const heroLabel = titleHero ? titlesConfirmed ? 'TITLES' : 'RANK-ONE SEASONS' : !totals.gp_appearances ? 'SEASON RECORDS' : totals.gp_wins ? 'GP WINS' : totals.gp_podiums ? 'GP PODIUMS' : 'GP APPEARANCES'
   const venueMetric = totals.gp_wins > 0 ? 'wins' : totals.gp_podiums > 0 ? 'podiums' : 'appearances'
   const venueRows = [...data.venues].sort((a, b) => b[venueMetric] - a[venueMetric]).slice(0, 7)
   const seasonLabel = (row: typeof data.seasons[number]) => `${row.season} / ${seasonCategory(row.category, row.season)}`
   const finalRanks = new Map<string, number>()
   for (const row of ranked) {
-    const label = `P${row.position}${row.is_final ? '' : ' (to date)'}`
+    const label = `P${row.position}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`
     finalRanks.set(label, (finalRanks.get(label) ?? 0) + 1)
   }
   return <>
@@ -54,15 +55,16 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
     <section className={`story-card rider-hero ${rider.rider_id === MARC_ID ? 'marc-hero' : ''}`}>
       <div className="rider-visual-header"><RiderVisualContext rider={rider} /><NumberArtworkAccent data={numberArtwork.data} /></div>
       <div className="story-intro"><div className="story-copy"><p className="eyebrow accent">{rider.rider_id === MARC_ID ? 'THE PROTAGONIST' : 'A CAREER IN FOCUS'}</p>
-        <h2>{statisticText(data.headline)}</h2><p>{statisticText(data.summary)}</p>
-        {!!data.titles.length && <p className="eyebrow">TITLE SEASONS</p>}
+        <h2>{!titlesConfirmed && /titles\. One remarkable rider\./.test(data.headline)
+          ? `${data.titles.length} rank-one seasons. One remarkable rider.` : statisticText(data.headline)}</h2><p>{statisticText(data.summary)}</p>
+        {!!data.titles.length && <p className="eyebrow">{titlesConfirmed ? 'TITLE SEASONS' : 'RANK-ONE SEASONS'}</p>}
         <div className="rider-title-years">{data.titles.map((row) => <a key={`${row.season}-${row.category}`}
           href={profilePath(params, { view: 'championship', season: String(row.season), category: row.category })}>
           <Trophy size={13} />{row.season}<span>{seasonCategory(row.category, row.season)}</span></a>)}</div>
         {!data.titles.length && <p>Explore results and championship positions below.</p>}
       </div><div className="comeback-score">
         <span className="eyebrow">{statisticText(heroLabel)}</span><div className="recovery-value">{titleHero || totals.gp_appearances ? totals[heroMetric] : ranked.length}</div>
-        <p>{titleHero ? 'Final rank-one season/class results' : !totals.gp_appearances ? 'Season/class championship positions' : 'Grand Prix'}</p><div className="mini-stats"><div><strong>{new Set(data.seasons.map((row) => row.season)).size}</strong><span>seasons</span></div>
+        <p>{titleHero ? titlesConfirmed ? 'Confirmed final rank-one season/class results' : 'Rank-one records; finality not fully verified' : !totals.gp_appearances ? 'Season/class championship positions' : 'Grand Prix'}</p><div className="mini-stats"><div><strong>{new Set(data.seasons.map((row) => row.season)).size}</strong><span>seasons</span></div>
           <div><strong>{new Set(data.seasons.map((row) => row.category)).size}</strong><span>category families</span></div></div>
       </div></div>
     </section>
@@ -77,10 +79,10 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
         <h2>{racing.length ? 'Seasons that made the rider' : 'A place in championship history'}</h2>
         <p>{racing.length ? totals.gp_podiums ? 'GP wins and other podiums, season by season and class by class.' : 'Grand Prix appearances, season by season and class by class.' : 'Championship positions, season by season.'}</p></div></div>
         {racing.length ? <Plot theme={theme} height={420} yTitle={totals.gp_podiums ? 'GP podiums' : 'GP appearances'} valueUnit={totals.gp_podiums ? 'podiums' : 'appearances'} stacked series={totals.gp_podiums ? [
-          { id: rider.rider_id, name: 'Wins', type: 'bar', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_wins) },
+          { id: rider.rider_id, name: 'Wins', type: 'bar', colors: riderStyle(rider.rider_id).token === '--cp-text-soft' ? '--cp-text' : undefined, x: racing.map(seasonLabel), y: racing.map((row) => row.gp_wins) },
           { id: 'other-podiums', name: 'Other podiums', type: 'bar', colors: '--cp-text-muted', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_podiums - row.gp_wins) },
         ] : [{ id: rider.rider_id, name: 'GP appearances', type: 'bar', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_appearances) }]} /> : <Plot theme={theme} height={420} yTitle="Official championship rank" rank valueUnit="rank" series={[
-          { id: rider.rider_id, name: rider.rider, type: 'scatter', x: ranked.map((row) => `${seasonLabel(row)}${row.is_final ? '' : ' (to date)'}`), y: ranked.map((row) => row.position) },
+          { id: rider.rider_id, name: rider.rider, type: 'scatter', x: ranked.map((row) => `${seasonLabel(row)}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`), y: ranked.map((row) => row.position) },
         ]} />}
       </section>
       <section className="panel" data-rider-chart="signature"><div className="section-heading"><div><p className="eyebrow">THE SIGNATURE</p>
@@ -98,7 +100,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
         <th title="First-place finishes in available supported Q2 sessions, not complete historical or penalty-adjusted grid poles">Q2 poles</th></tr></thead>
         <tbody>{[...data.seasons].reverse().map((row) => <tr key={`${row.season}-${row.category}`}>
           <td><a href={profilePath(params, { view: 'championship', season: String(row.season), category: row.category })}>{seasonLabel(row)} <ArrowUpRight size={12} /></a></td>
-          <td className="numeric">{row.position == null ? '\u2014' : `P${row.position}${row.is_final ? '' : ' · to date'}`}</td>
+          <td className="numeric">{row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · final' : ' · finality unverified'}`}</td>
           <td className="numeric">{row.gp_appearances ? row.gp_wins : '\u2014'}</td><td className="numeric">{row.gp_appearances ? row.gp_podiums : '\u2014'}</td>
           <td className="numeric" title={row.gp_poles == null ? 'No supported classified Q2 evidence available'
             : row.gp_poles_q2_events == null ? 'Q2 event coverage unavailable'
@@ -107,7 +109,12 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       <SourceNote><p>{rider.rider}: {data.summary}</p>
         {rider.number_source === 'latest-classification' && <p>{rider.rider}'s displayed #{rider.number} is the latest available classification number
           {rider.number_season != null ? ` (${rider.number_season}${rider.number_category ? ` / ${rider.number_category}` : ''})` : ''}, not necessarily a permanent career number.</p>}
-        <p>Titles use official final season/class ranks only. Race statistics describe stored classifications across supported classes, not certified complete-career totals. From 1990, only sessions awarding points are counted. Grand Prix and Sprint records remain separate.</p>
+        <p>Confirmed titles require a reviewed matching final standings snapshot. Rank-one season records preserve legacy championship positions without treating their imported final flags as proof. Race statistics describe stored classifications across supported classes, not certified complete-career totals. From 1990, only sessions awarding points are counted. Grand Prix and Sprint records remain separate.</p>
+        {data.seasons.map((row) => {
+          const evidence = row.lifecycle?.evidence
+          return confirmedFinal(row.lifecycle) && evidence ? <p key={`final-${row.season}-${row.category}`}>
+            {seasonLabel(row)} · <a href={evidence.url} target="_blank" rel="noreferrer">Finality evidence</a> · {evidence.review_note}</p> : null
+        })}
         <p>Q2 poles count first-place finishes in available classified Q2 sessions: MotoGP from 2013 and Moto2/Moto3 from 2019.
           Imports may be partial; these are not complete historical or penalty-adjusted starting-grid pole totals.
           Zero requires Q2 evidence; {'\u2014'} means unavailable. Each pole cell identifies this rider's available Q2 event count, not all Grand Prix weekends.</p>
@@ -205,8 +212,11 @@ function SeasonChartPanel({ chart, theme }: { chart: SeasonChart; theme: string 
   return <section className="panel season-chart-panel" data-season-chart={chart.id} data-chart-kind={chart.kind} aria-labelledby={`chart-${chart.id}`}>
     <div className="section-heading"><div><p className="eyebrow">THE STORY IN DATA</p><h2 id={`chart-${chart.id}`}>{statisticText(chart.title)}</h2></div>
       <span className="quiet-badge chart-type">{chart.kind === 'bridge' ? 'Recovery bridge' : chart.kind}</span></div>
-    <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
-      valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />
+    {chart.kind === 'comparison' ? <div className="score-comparison">{chart.series.map((series) =>
+      <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
+        <span className="eyebrow">P{series.y[0]}</span><h3>{series.name}</h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? 'point' : 'points'}</span>
+      </div>)}</div> : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
+      valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
   </section>
 }
@@ -236,11 +246,17 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
   const pointsWarning = data.official_points_inconsistent || Boolean(data.points_warning)
   const featured = !pointsWarning && category === 'premier' && season === 2026 && story?.verified_102
   const official = data.standings_source === 'official'
-  const final = official && data.is_final
-  const officialLabel = final ? 'Final standings' : 'Standings to date'
-  const narrative = data.story
+  const final = official && confirmedFinal(data.lifecycle)
+  const officialLabel = standingsLabel(data.lifecycle)
   const marc = data.standings.find((rider) => rider.rider_id === MARC_ID)
   const leader = data.standings[0]
+  const narrative = official && !final && ['close-finish', 'tie-break'].includes(data.story.kind) ? {
+    ...data.story, headline: `${leader.rider}: officially ranked first.`,
+    accent: 'Official standings, in source order.',
+    summary: 'Official positions and scores are preserved. Finality has not been verified.',
+    metric_label: 'OFFICIAL RANK', metric: leader.position,
+    metric_note: 'Official rank; finality unverified',
+  } : data.story
   const storyRider = featured && marc ? marc : leader
   const last = data.rounds.at(-1)
   const gap = story ? story.current_margin : 0
@@ -265,8 +281,9 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
         <div className="comeback-score">
           <span className="eyebrow">{statisticText(narrative.metric_label)}</span>
           <div className="recovery-value">{narrative.metric}<ArrowUpRight size={35} aria-hidden="true" /></div>
-          <p>{statisticText(narrative.metric_note)}</p>
-          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? 'final rank' : 'rank to date'}</span></div><div><strong>{featured && marc ? marc.points : leader.points}</strong><span>points</span></div></div>
+          <p>{official && !final && narrative.metric_label === 'OFFICIAL RANK'
+            ? 'Official rank; finality unverified' : statisticText(narrative.metric_note)}</p>
+          <div className="mini-stats"><div><strong>P{featured && marc ? marc.position : leader.position}</strong><span>{final ? 'final rank' : 'rank · finality unverified'}</span></div><div><strong>{featured && marc ? marc.points : leader.points}</strong><span>points</span></div></div>
         </div>
       </div>
       {featured && story && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
@@ -291,7 +308,7 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
     <div className="stats-grid">
       <Stat label={final ? 'OFFICIAL CHAMPION' : 'CHAMPIONSHIP LEADER'} value={leader.rider} note={pointsWarning ? `${leader.points} points` : `${leader.points} points${leader.wins == null ? '' : ` · ${leader.wins} imported Grand Prix wins`}`} />
       {pointsWarning ? <Stat label="OFFICIAL RANK" value={`P${leader.position}`} note="Position in the official standings" /> : <Stat label={featured ? 'MÁRQUEZ / THE GAP' : 'LEAD OVER SECOND'} value={featured ? marginLabel : data.standings[1]?.gap == null ? '—' : `${data.standings[1].gap} pts`} note={featured ? 'Relative to the closest title rival' : official ? `From ${officialLabel.toLowerCase()}` : 'Calculated from imported results'} />}
-      <Stat label={official ? 'OFFICIAL CLASSIFICATION' : 'SCORING WEEKENDS'} value={official ? data.standings.length : data.weekends} note={official ? `Riders in the ${final ? 'final' : 'current'} standings` : `${data.gp_results} GP race results · ${data.scoring_sessions} scoring sessions`} />
+      <Stat label={official ? 'OFFICIAL CLASSIFICATION' : 'SCORING WEEKENDS'} value={official ? data.standings.length : data.weekends} note={official ? `Riders in the ${final ? 'final' : 'available'} standings` : `${data.gp_results} GP race results · ${data.scoring_sessions} scoring sessions`} />
     </div>
 
     {!featured && <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
@@ -313,6 +330,10 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
       </DetailSection>
     </div>
     {official && leader.source_url && <SourceNote><p><a href={leader.source_url} target="_blank" rel="noreferrer">{season} · official championship source</a></p></SourceNote>}
+    <SourceNote><p>Championship finality is {final ? 'confirmed for the matching reviewed standings snapshot' : 'not verified'}.
+      It does not establish complete race or timing archives, or certify independently corrected scores.</p>
+      {final && data.lifecycle?.evidence && <p><a href={data.lifecycle.evidence.url} target="_blank" rel="noreferrer">Finality evidence</a> ·
+        {data.lifecycle.evidence.review_note} · reviewed {data.lifecycle.evidence.confirmed_at}</p>}</SourceNote>
   </>
 }
 
@@ -351,17 +372,27 @@ function ResultTable({ data, category }: { data: Analysis; category: Category })
   </>
 }
 
-function LapComparison({ laps, riders, theme }: { laps: Lap[]; riders: Rider[]; theme: string }) {
-  const series = riders.map((rider) => {
-    const recorded = laps.filter((lap) => lap.rider_id === rider.rider_id)
+export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; riders: Rider[]; theme: string; scope: string }) {
+  const samples = lapSamples(laps, riders)
+  const takeaway = lapTakeaway(laps, riders)
+  const series = samples.map(({ rider, laps: recorded }) => {
     return {
       id: rider.rider_id, name: rider.rider, x: recorded.map((lap) => lap.lap_number),
       y: recorded.map((lap) => lap.lap_seconds), text: recorded.map((lap) => lapTime(lap.lap_seconds)),
     }
   })
+  const bestLap = samples.flatMap((sample) => sample.laps).sort((a, b) =>
+    a.lap_seconds! - b.lap_seconds! || a.rider_id.localeCompare(b.rider_id) || a.lap_number - b.lap_number)[0]
+  const annotations = bestLap ? [{ x: bestLap.lap_number, y: bestLap.lap_seconds!,
+    text: `${bestLap.rider}\nBest included lap ${lapTime(bestLap.lap_seconds)}`, rider_id: bestLap.rider_id }] : []
   return <>
-    <section className="panel"><div className="section-heading"><div><p className="eyebrow">THE PACE</p><h2>Every lap tells a story</h2><p>Lower is faster. Hover or tap to compare lap times.</p></div><Timer size={22} className="muted" /></div>
-      {series.some((line) => line.x.length) ? <Plot series={series} yTitle="Lap time (seconds)" theme={theme} timing height={420} /> : <p className="panel-note" role="status">No laps match these riders and filters.</p>}
+    <section className="panel"><div className="section-heading"><div><p className="eyebrow">THE PACE</p><h2>{takeaway.title}</h2><p>{takeaway.detail}</p></div><Timer size={22} className="muted" /></div>
+      <p className="panel-note">Included recorded times under the current filters: {scope}. Samples may contain different laps; this is not matched-lap or causal pace superiority.</p>
+      <div className="timing-labels">{samples.map((sample) => <div key={sample.rider.rider_id}
+        style={{ borderLeftColor: `var(${riderStyle(sample.rider.rider_id).token})` }}>
+        <RiderName rider={sample.rider} /><span>{sample.values.length} timed laps{sample.laps.length ? ` · lap-number span ${Math.min(...sample.laps.map((lap) => lap.lap_number))}–${Math.max(...sample.laps.map((lap) => lap.lap_number))}` : ''}</span>
+        <strong>Median {lapTime(sample.median)}</strong></div>)}</div>
+      {series.some((line) => line.x.length) ? <Plot series={series} yTitle="Lap time (seconds)" theme={theme} timing height={420} annotations={annotations} /> : <p className="panel-note" role="status">No laps match these riders and filters.</p>}
     </section>
     <section className="panel"><div className="section-heading"><div><h2>Pace at a glance</h2><p>Calculated from the laps currently included above.</p></div></div>
       <div className="table-scroll"><table><thead><tr><th>Rider</th><th>Included laps</th><th>Best</th><th>Median</th><th>Spread*</th></tr></thead>
@@ -374,21 +405,23 @@ function LapComparison({ laps, riders, theme }: { laps: Lap[]; riders: Rider[]; 
   </>
 }
 
-function SectorAnalysis({ laps, allLaps, riders }: { laps: Lap[]; allLaps: Lap[]; riders: Rider[] }) {
+export function SectorAnalysis({ laps, allLaps, riders, scope }: { laps: Lap[]; allLaps: Lap[]; riders: Rider[]; scope: string }) {
   const benchmark = bestSectors(allLaps)
   const rows = riders.map((rider) => ({ rider, sectors: bestSectors(laps.filter((lap) => lap.rider_id === rider.rider_id)) }))
   const deltas = rows.flatMap((row) => row.sectors.flatMap((value, index) => value == null || benchmark[index] == null ? [] : [value - benchmark[index]!]))
   const maximum = Math.max(0.001, ...deltas)
   const ideal = benchmark.every((value) => value != null) ? benchmark.reduce<number>((total, value) => total + (value ?? 0), 0) : null
+  const takeaway = sectorTakeaway(laps, riders)
   return <>
     <div className="stats-grid">
       <Stat label="THEORETICAL BEST" value={lapTime(ideal)} note="Sum of the fastest sectors; not an actual lap" />
       <Stat label="SECTORS" value={`${benchmark.filter((value) => value != null).length} / 4`} note="Based on all riders using the current lap filters" />
-      <Stat label="COMPARISON FIELD" value={riders.length} note="Selected riders with available timing records" />
+      <Stat label="COMPARISON FIELD" value={riders.length} note="Selected riders; filtered values may be unavailable" />
     </div>
-    <section className="panel"><div className="section-heading"><div><p className="eyebrow">FIND THE ADVANTAGE</p><h2>The sector picture</h2><p>Each rider’s best sector, compared with the best in the entire session.</p></div><span className="quiet-badge">Seconds</span></div>
+    <section className="panel"><div className="section-heading"><div><p className="eyebrow">BEST SECTORS / SELECTED RIDERS</p><h2>{takeaway.title}</h2><p>{takeaway.detail}</p></div><span className="quiet-badge">Seconds</span></div>
+      <p className="panel-note">Best recorded sectors under the current filters: {scope}. Theoretical sums can combine different laps, not actual completed laps. Table gaps use all included session riders, including those not selected.</p>
       <div className="table-scroll"><table className="sector-table"><thead><tr><th>Rider</th>{benchmark.map((value, index) => <th key={index}><span>SECTOR {index + 1}</span><small>Session best {value == null ? '—' : `${value.toFixed(3)}s`}</small></th>)}<th>Theoretical lap</th></tr></thead>
-        <tbody>{rows.map(({ rider, sectors }) => <tr key={rider.rider_id}><td><RiderName rider={rider} /></td>{sectors.map((value, index) => {
+        <tbody>{rows.map(({ rider, sectors }) => <tr key={rider.rider_id}><td><RiderName rider={rider} /><small>{laps.filter((lap) => lap.rider_id === rider.rider_id).length} included laps</small></td>{sectors.map((value, index) => {
           const delta = value == null || benchmark[index] == null ? null : value - benchmark[index]!
           const strength = delta == null ? 0 : 7 + (delta / maximum) * 32
           return <td key={index}><div className={`sector-cell ${delta === 0 ? 'sector-best' : ''}`} style={{ backgroundColor: `color-mix(in srgb, var(--cp-accent) ${strength}%, var(--cp-surface))` }}>
@@ -420,6 +453,7 @@ function AnalysisPanel({ data, view, theme, category }: { data: Analysis; view: 
   const allLaps = cleanLaps(data.laps, excludePit, excludeSlow)
   const laps = allLaps.filter((lap) => selected.includes(lap.rider_id))
   const riders = ordered.filter((rider) => selected.includes(rider.rider_id))
+  const scope = `${data.session.season_year} / ${data.session.event_name} / ${data.session.session_label}; pit laps ${excludePit ? 'excluded' : 'included'}; laps above 115% of each rider's median ${excludeSlow ? 'excluded' : 'included'}`
   return <>
     <DetailSection title="comparison controls" note={`${selected.length} riders selected · pit laps ${excludePit ? 'excluded' : 'included'} · slow laps ${excludeSlow ? 'hidden' : 'included'}`} className="rider-picker">
       <div className="section-heading"><div><h2>Choose your comparison</h2><p>{selected.length} selected · rider colors stay consistent across charts</p></div>
@@ -436,8 +470,8 @@ function AnalysisPanel({ data, view, theme, category }: { data: Analysis; view: 
       </div>
     </DetailSection>
     {!riders.length ? <p className="selection-message" role="status">Select at least one rider to begin the comparison.</p>
-      : view === 'laps' ? <LapComparison laps={laps} riders={riders} theme={theme} />
-        : <SectorAnalysis laps={laps} allLaps={allLaps} riders={riders} />}
+      : view === 'laps' ? <LapComparison laps={laps} riders={riders} theme={theme} scope={scope} />
+        : <SectorAnalysis laps={laps} allLaps={allLaps} riders={riders} scope={scope} />}
   </>
 }
 

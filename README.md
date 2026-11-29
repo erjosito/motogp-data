@@ -29,6 +29,14 @@ The Classic domain root is unchanged.
 Classic's sidebar includes an **Open Paddock App** link with an external-link
 icon; it opens the new app in a separate tab without replacing the current analysis.
 Paddock's always-visible **Data analysis** shortcut opens Classic in a new tab.
+Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
+filters. Lap medians require at least two included timed laps per rider and are
+not matched-lap or causal pace comparisons. Best-sector sums are theoretical
+combinations, not actual laps; sector table gaps retain the all-rider filtered
+session benchmark. Sample counts, direct rider labels and one best-included-lap
+annotation keep comparisons explicit. Close pre-1990 official standings without
+a timeline use a directly labeled score pair and field-gap bars, preserving
+official ranks, ties, decimals and source notes.
 Profile/directory race numbers fall back to the latest positive classification
 number when the rider record is empty; Valentino Rossi's identity uses #46.
 This read-only presentation fallback does not rewrite historical session numbers.
@@ -830,6 +838,22 @@ displayed raw rows, especially when using cached data. Database errors are not
 silently treated as confirmation. Changes outside these importers are detected
 while mismatched, but must be explicitly invalidated if reverted; do not make
 direct SQL changes to reviewed standings without unfinalizing first.
+
+Paddock exposes this reviewed state as `lifecycle` on championship responses and
+each rider-season record. It checks the complete original stored standings
+before any independently sourced display correction; the correction retains
+its separate provenance. A confirmed snapshot automatically enables final
+standings, final ranks and title wording for any supported season/class.
+Missing, stale, unmigrated or ambiguous class evidence remains explicitly
+unverified, not an inferred in-progress state. Refreshed API responses update
+the labels without yearly frontend edits.
+
+Legacy rider-season `is_final` flags and title-candidate counts remain
+compatibility metadata. Paddock presents unreviewed candidates as rank-one
+season records, preserving their original positions and counts rather than
+claiming reviewed titles. Confirmed title wording requires matching lifecycle
+evidence. Race counts, latest imported margins and timing coverage remain
+independent even when the championship snapshot is confirmed final.
 
 `standings_imports` stores the complete payload, source URL/hash, calendar,
 category identity, supplied PDF/XML links, row count and legacy finality flag separately from
