@@ -481,9 +481,9 @@ TRANSLATIONS = {
         "it": "Non è disponibile una conferma verificata dell'importazione finale per questa istantanea memorizzata della classifica di stagione e categoria. Questo non indica se la stagione è terminata. La copertura degli archivi di gare e tempi viene valutata separatamente.",
     },
     "season_ended": {
-        "en": "Season ended",
-        "es": "Temporada terminada",
-        "it": "Stagione conclusa",
+        "en": "Season ended (operator confirmed)",
+        "es": "Temporada terminada (confirmada por el operador)",
+        "it": "Stagione conclusa (confermata dall'operatore)",
     },
     "season_status_error": {
         "en": "Cannot verify season lifecycle status: {reason}",

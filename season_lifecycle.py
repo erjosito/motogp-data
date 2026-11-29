@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlparse
 MIGRATION_VERSION = "20261128_02_season_lifecycle"
 UNKNOWN = {"status": "unknown", "evidence": None}
 
-# Explicitly recorded season completion through 2026; this is not a review of
+# Operator-confirmed season completion through 2026; this is not a review of
 # any class's standings or archive coverage.
 ENDED_SEASONS = range(1949, 2027)
 
