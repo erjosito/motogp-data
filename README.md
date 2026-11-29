@@ -712,7 +712,11 @@ The expanded-history views are available in Classic:
 - **Riders → Pilot Profile** starts with a class-lane career timeline. Circles
   combine recorded race participation with independently stored official final
   standings; stars indicate official world titles. Standings-only seasons are
-  retained, and linked sources remain available. Race-result detail selects one
+  retained, and linked sources remain available. An optional official final
+  championship-position view puts P1 at the top and keeps each class on its own
+  line. Unavailable final ranks remain gaps with an explicit note, never inferred
+  from race points. Both views honor the profile's selected seasons and classes
+  and label only observed integer years. Race-result detail selects one
   season rather than overlaying every career season.
 - **History → Cross-Year → Champions by year and class** shows official final
   rank-one records only, with an adjustable era, actual classes, joint winners,
