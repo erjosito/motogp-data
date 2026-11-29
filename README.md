@@ -95,7 +95,8 @@ view/season/category/actual-class/rider/event/session/circuit/selection/language
 context. Paddock timing controls are not presented as equivalent to Classic's
 fixed methodology: these filter parameters are omitted and the difference is
 disclosed beside timing reports. Shared language keys are retained for Classic;
-Paddock's shell supports English, Spanish and Italian; its theme remains frontend-specific.
+Paddock supports English, Spanish and Italian across its shell and reports;
+its theme remains frontend-specific.
 Repeated shared keys and inconsistent actual-class scopes are surfaced rather
 than silently selecting an alternative identity.
 
@@ -126,17 +127,32 @@ than silently selecting an alternative identity.
    language. Evidence focus uses stable `data-evidence` identities rather than
    translated accessible names. Report language follows the selected locale.
    Canonical source labels, names, statuses and quoted evidence remain unchanged.
-3. **Dynamic API narratives:** localize backend-produced profile/season/result
-   stories, explanatory notes and API errors through a deliberate language
-   contract or stable message codes plus typed values. Never translate rider/
-   event/session/circuit IDs, class/category keys, source URLs or source evidence
-   prose by guessing. Coordinate this stage with the result-wording/data owners;
-   preserve approved snapshot wording, counts and null semantics.
-4. **Parity gate:** review Spanish/Italian terminology, exercise every report,
-   chart/accessibility state and cross-app source-return flow in all languages
-   and both themes before claiming full report localization. Release integration
-   and deployment remain separate gates; the first-stage shell is not full
-   Paddock language parity with Classic.
+3. **Dynamic API narratives (implemented):** API routes accept optional
+   `lang=en|es|it`, defaulting to English. Unsupported or repeated values return
+   422. `preview_i18n.py` uses request-local context and exact authored templates
+   in `preview_messages.json` for profile/season narratives, explanatory notes,
+   curated correction captions and API errors. Interpolation retains Python
+   number specifications, using locale decimal separators; missing translations
+   log a warning and fall back to English. Frontend requests follow the selected
+   language. Language-only refetches retain report mounts and open evidence;
+   aborted/stale requests cannot overwrite a newer selection. HTTP failures
+   retain their status, and network failures have localized messages.
+4. **Parity gate (verified locally):** catalog/placeholder, interpolation,
+   request isolation and evidence-invariance regressions cover all three
+   languages. Native Chromium checks exercise the six report surfaces in
+   Light/Dark at desktop/mobile widths, translated championship chronology
+   charts and tables, evidence focus/counts/nulls, empty selections, URL history,
+   source-return and Classic-link language retention. Delayed responses verify
+   cancellation and mount preservation; Plotly layout separators localize
+   numeric labels without resetting hidden legend traces. These checks use
+   deterministic API fixtures, including the actual authored API translators,
+   not live SQL or a public deployment. Release integration and deployment
+   remain separate gates.
+
+Names, canonical class/category/status codes, exact session labels, IDs, URLs,
+artwork credits and reviewed source quotations intentionally retain their
+source text. Localization does not rewrite evidence, infer missing scores or
+change the lifecycle/coverage interpretation.
 
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are

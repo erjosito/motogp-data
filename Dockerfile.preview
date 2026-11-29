@@ -18,6 +18,7 @@ COPY requirements-preview.txt .
 RUN pip install --no-cache-dir -r requirements-preview.txt
 COPY preview_api.py sql_connection.py category_scope.py archive_analytics.py standings_corrections.py season_lifecycle.py rider_profiles.py rider_media.py rider_numbers.py circuit_catalog.py circuit_catalog.json media_catalog.json ./
 COPY rider_profiles.reviewed.json ./
+COPY preview_i18n.py preview_messages.json ./
 COPY assets/ ./assets/
 COPY --from=web /web/dist ./preview-web/dist
 EXPOSE 8501

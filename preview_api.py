@@ -8,10 +8,11 @@ import statistics
 from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
+from typing import Literal
 
 import pyodbc
 from azure.core.exceptions import ClientAuthenticationError
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -26,9 +27,25 @@ from rider_media import read_portrait
 from rider_numbers import list_numbers, read_identity_number, read_number
 from standings_corrections import corrected_standings
 from season_lifecycle import event_completion_status, read_season_status, season_activity_status, standings_digest
+from preview_i18n import request_language, translate
 
 app = FastAPI(title="MotoGP Preview API", docs_url="/api/docs", openapi_url="/api/openapi.json")
-api = APIRouter()
+
+
+async def localized_request(
+    request: Request, response: Response, lang: Literal["en", "es", "it"] = "en",
+):
+    token = request_language.set(lang)
+    try:
+        if len(request.query_params.getlist("lang")) > 1:
+            raise HTTPException(422, translate("Repeated lang parameters are ambiguous."))
+        response.headers["Content-Language"] = lang
+        yield
+    finally:
+        request_language.reset(token)
+
+
+api = APIRouter(dependencies=[Depends(localized_request)])
 logger = logging.getLogger(__name__)
 MARC_ID = "f55b433d-38b8-4d1d-bb3a-a709c82a0260"
 PROFILE_RACE_FILTER = """
@@ -50,14 +67,14 @@ def validate_actual_class(actual_class, category):
             if canonical_category(actual_class) != actual_class:
                 raise ValueError("Class must be canonical")
         except ValueError:
-            raise HTTPException(422, "Unsupported canonical class.")
+            raise HTTPException(422, translate('Unsupported canonical class.'))
         if category is not None and rider_category(actual_class) != category:
-            raise HTTPException(422, "Class does not belong to category family.")
+            raise HTTPException(422, translate('Class does not belong to category family.'))
 
 
 def selected_class(category: str, column: str = "s.category") -> str:
     if category not in CATEGORY_FAMILIES:
-        raise HTTPException(422, "Unsupported category family.")
+        raise HTTPException(422, translate('Unsupported category family.'))
     return category_sql(category, column)
 
 
@@ -68,7 +85,8 @@ def database_error(request: Request, error: Exception):
     logger.error("Preview request failed on %s (%s)", request.url.path, type(error).__name__)
     return JSONResponse(
         status_code=503,
-        content={"detail": "The data service is unavailable. Please retry in a moment."},
+        content={"detail": translate('The data service is unavailable. Please retry in a moment.',
+                                     language=request.query_params.get("lang", "en"))},
     )
 
 
@@ -296,16 +314,14 @@ def season_story(data: dict) -> dict:
     if not standings:
         return {
             "kind": "coverage",
-            "headline": f"{season}: the story is still incomplete.",
-            "accent": "The missing points matter.",
+            "headline": translate('{p0}: the story is still incomplete.', p0=season),
+            "accent": translate('The missing points matter.'),
             "summary": (
-                "Official final standings are unavailable for this season and category. "
-                "Available race classifications, including external supplementation, are not a substitute "
-                "and cannot establish a final championship or champion."
+                translate('Official final standings are unavailable for this season and category. Available race classifications, including external supplementation, are not a substitute and cannot establish a final championship or champion.')
                 if season < 1990 else
-                "No usable championship standings are available. Session results are not a substitute for missing title points."
+                translate('No usable championship standings are available. Session results are not a substitute for missing title points.')
             ),
-            "metric_label": "SEASON", "metric": season, "metric_note": "Waiting for usable championship evidence",
+            "metric_label": translate('SEASON'), "metric": season, "metric_note": translate('Waiting for usable championship evidence'),
             "context_url": None,
         }
     leader = standings[0]
@@ -317,56 +333,56 @@ def season_story(data: dict) -> dict:
     if official and data.get("official_points_inconsistent"):
         return {
             "kind": "standings",
-            "headline": f"{name}: officially ranked first.",
-            "accent": "Official standings, in source order.",
+            "headline": translate('{p0}: officially ranked first.', p0=name),
+            "accent": translate('Official standings, in source order.'),
             "summary": (
-                "Official ranks are preserved; two scores use independently sourced corrections."
+                translate('Official ranks are preserved; two scores use independently sourced corrections.')
                 if data.get("points_correction") else
-                "Official positions and supplied scores are preserved unchanged."
+                translate('Official positions and supplied scores are preserved unchanged.')
             ),
-            "metric_label": "OFFICIAL RANK", "metric": leader["position"],
-            "metric_note": "Official champion rank" if final else "Official rank",
+            "metric_label": translate('OFFICIAL RANK'), "metric": leader["position"],
+            "metric_note": translate('Official champion rank') if final else translate('Official rank'),
             "context_url": None,
         }
     summary = (
-        f"{name} is officially ranked first on {leader['points']:g} points"
-        if official else f"{name} leads the imported results on {leader['points']:g} points"
+        translate('{p0} is officially ranked first on {p1:g} points', p0=name, p1=leader['points'])
+        if official else translate('{p0} leads the imported results on {p1:g} points', p0=name, p1=leader['points'])
     )
     if second:
-        summary += f", {gap:g} ahead of {second['rider']}."
+        summary += translate(', {p0:g} ahead of {p1}.', p0=gap, p1=second['rider'])
     else:
         summary += "."
     story = {
         "kind": "standings",
-        "headline": f"{season}: {name}'s season.",
-        "accent": "The points tell the story.",
+        "headline": translate("{p0}: {p1}'s season.", p0=season, p1=name),
+        "accent": translate('The points tell the story.'),
         "summary": summary,
-        "metric_label": "POINTS AT THE TOP", "metric": leader["points"],
-        "metric_note": ("Official final total" if final else "Official standings") if official else "From imported GP + Sprint classifications",
+        "metric_label": translate('POINTS AT THE TOP'), "metric": leader["points"],
+        "metric_note": (translate('Official final total') if final else translate('Official standings')) if official else translate('From imported GP + Sprint classifications'),
         "context_url": None,
     }
     marc_dominance = (data.get("category", "premier") == "premier" and season == 2025
                       and leader["rider_id"] == MARC_ID and (leader["wins"] or 0) >= 10)
     if official and final and not marc_dominance:
-        story["summary"] += " Period scoring rules and official ranks are preserved; no race-by-race progression is inferred."
+        story["summary"] += translate(' Period scoring rules and official ranks are preserved; no race-by-race progression is inferred.')
         if second and gap == 0:
-            story.update(kind="tie-break", headline="Equal points.", accent="One official champion.",
-                         metric_label="POINTS BETWEEN THE TOP TWO", metric=0,
-                         metric_note="The official classification, not a recalculated tie-break, decides the order")
+            story.update(kind="tie-break", headline=translate('Equal points.'), accent=translate('One official champion.'),
+                         metric_label=translate('POINTS BETWEEN THE TOP TWO'), metric=0,
+                         metric_note=translate('The official classification, not a recalculated tie-break, decides the order'))
         elif second and gap <= 10:
-            story.update(kind="close-finish", headline=f"{name}: a narrow crown.", accent=f"{gap:g} points made the difference.",
-                         metric_label="OFFICIAL WINNING MARGIN", metric=gap,
-                         metric_note=f"Points ahead of {second['rider']}")
+            story.update(kind="close-finish", headline=translate('{p0}: a narrow crown.', p0=name), accent=translate('{p0:g} points made the difference.', p0=gap),
+                         metric_label=translate('OFFICIAL WINNING MARGIN'), metric=gap,
+                         metric_note=translate('Points ahead of {p0}', p0=second['rider']))
         else:
-            story.update(headline=f"{name} sets the standard.", accent=f"{season}, in the record books.")
+            story.update(headline=translate('{p0} sets the standard.', p0=name), accent=translate('{p0}, in the record books.', p0=season))
         return story
     if official and not marc_dominance and not (data.get("category", "premier") == "premier" and season == 2026
                                                and data["comeback"] and data["comeback"]["verified_102"]):
         if second and gap == 0:
-            story.update(headline="Equal points.", accent="Official ranks, unchanged.",
-                         metric_label="POINTS BETWEEN THE TOP TWO", metric=0,
-                         metric_note="Official source order is preserved")
-        story["summary"] += " The standings preserve the official source order."
+            story.update(headline=translate('Equal points.'), accent=translate('Official ranks, unchanged.'),
+                         metric_label=translate('POINTS BETWEEN THE TOP TWO'), metric=0,
+                         metric_note=translate('Official source order is preserved'))
+        story["summary"] += translate(' The standings preserve the official source order.')
         return story
 
     comeback = data["comeback"]
@@ -374,36 +390,32 @@ def season_story(data: dict) -> dict:
         low = next(point for point in comeback["history"] if point["margin"] == -102)
         story.update(
             kind="comeback",
-            headline="102 points behind.", accent="A title fight rewritten.",
-            summary=f"After {low['label']}, Marc Marquez was 102 points behind the strongest rival. "
-                    f"His latest margin is {comeback['current_margin']:+g} points. The timeline includes every imported Sprint and Grand Prix.",
-            metric_label="THE RECOVERY", metric=comeback["recovered"],
-            metric_note="Points recovered since the lowest margin",
+            headline=translate('102 points behind.'), accent=translate('A title fight rewritten.'),
+            summary=translate('After {p0}, Marc Marquez was 102 points behind the strongest rival. His latest margin is {p1:+g} points. The timeline includes every imported Sprint and Grand Prix.', p0=low['label'], p1=comeback['current_margin']),
+            metric_label=translate('THE RECOVERY'), metric=comeback["recovered"],
+            metric_note=translate('Points recovered since the lowest margin'),
         )
         if official:
-            story["summary"] += (" The curve uses imported race points; the table preserves confirmed final official standings."
-                                if final else " The curve uses imported race points; the table preserves the official standings snapshot.")
+            story["summary"] += (translate(' The curve uses imported race points; the table preserves confirmed final official standings.')
+                                if final else translate(' The curve uses imported race points; the table preserves the official standings snapshot.'))
     elif marc_dominance:
         story.update(
             kind="dominance",
-            headline="Back to the summit.", accent="Back to dominance.",
-            summary=f"Marc Marquez tops the imported season with {leader['wins']} GP wins, "
-                    f"{leader['points']:g} points and a {gap:g}-point advantage. "
-                    "The results show dominance; MotoGP's account supplies the context of his long injury recovery.",
-            metric_label="GRAND PRIX WINS", metric=leader["wins"],
-            metric_note=f"Across {data['gp_results']} imported GP races",
+            headline=translate('Back to the summit.'), accent=translate('Back to dominance.'),
+            summary=translate("Marc Marquez tops the imported season with {p0} GP wins, {p1:g} points and a {p2:g}-point advantage. The results show dominance; MotoGP's account supplies the context of his long injury recovery.", p0=leader['wins'], p1=leader['points'], p2=gap),
+            metric_label=translate('GRAND PRIX WINS'), metric=leader["wins"],
+            metric_note=translate('Across {p0} imported GP races', p0=data['gp_results']),
             context_url="https://www.motogp.com/en/news/2025/11/27/the-marc-marquez-story-chapter-2-to-hell-and-back/822595",
         )
         if official:
-            story["summary"] += " Points and rank use the official standings; the win count uses imported GP classifications."
+            story["summary"] += translate(' Points and rank use the official standings; the win count uses imported GP classifications.')
     elif second and second["wins"] > leader["wins"] and leader["wins"] <= data["gp_results"] / 4:
         story.update(
             kind="consistency",
-            headline="Winning the title fight.", accent="Not just the races.",
-            summary=f"{name} leads by {gap:g} points with {leader['wins']} GP wins. "
-                    f"{second['rider']} won {second['wins']} GPs: winning more races did not mean scoring more points.",
-            metric_label="POINTS BETWEEN THE TOP TWO", metric=gap,
-            metric_note="Imported GP + Sprint points; not race wins alone",
+            headline=translate('Winning the title fight.'), accent=translate('Not just the races.'),
+            summary=translate('{p0} leads by {p1:g} points with {p2} GP wins. {p3} won {p4} GPs: winning more races did not mean scoring more points.', p0=name, p1=gap, p2=leader['wins'], p3=second['rider'], p4=second['wins']),
+            metric_label=translate('POINTS BETWEEN THE TOP TWO'), metric=gap,
+            metric_note=translate('Imported GP + Sprint points; not race wins alone'),
         )
     else:
         margins = []
@@ -412,30 +424,30 @@ def season_story(data: dict) -> dict:
             margins.append(points - rival)
         deficit = max(0, -min(margins, default=0))
         if len(margins) > 1 and margins[-2] < 0 <= margins[-1]:
-            story.update(kind="late-surge", headline="The latest imported race changed the lead.",
-                         accent=f"{name} took the top spot.",
-                         summary=summary + " The leading rider in the imported points changed in the latest scoring session.",
-                         metric_label="LATEST IMPORTED MARGIN", metric=gap,
-                         metric_note="Points ahead after the last imported session")
+            story.update(kind="late-surge", headline=translate('The latest imported race changed the lead.'),
+                         accent=translate('{p0} took the top spot.', p0=name),
+                         summary=summary + translate(' The leading rider in the imported points changed in the latest scoring session.'),
+                         metric_label=translate('LATEST IMPORTED MARGIN'), metric=gap,
+                         metric_note=translate('Points ahead after the last imported session'))
         elif deficit >= 25:
-            story.update(kind="comeback", headline=f"{name}: the long way back.", accent=f"From {deficit:g} behind to the top.",
-                         summary=summary + f" Earlier in the imported timeline, the deficit reached {deficit:g} points.",
-                         metric_label="POINTS RECOVERED", metric=deficit + gap,
-                         metric_note="From the lowest margin to the latest imported result")
+            story.update(kind="comeback", headline=translate('{p0}: the long way back.', p0=name), accent=translate('From {p0:g} behind to the top.', p0=deficit),
+                         summary=summary + translate(' Earlier in the imported timeline, the deficit reached {p0:g} points.', p0=deficit),
+                         metric_label=translate('POINTS RECOVERED'), metric=deficit + gap,
+                         metric_note=translate('From the lowest margin to the latest imported result'))
         elif data["gp_results"] and leader["wins"] >= data["gp_results"] / 2:
-            story.update(kind="dominance", headline=f"{name} takes control.", accent="Victory became the pattern.",
-                         summary=summary + f" {leader['wins']} wins in {data['gp_results']} imported GP races underpin the advantage.",
-                         metric_label="GRAND PRIX WINS", metric=leader["wins"],
-                         metric_note=f"Across {data['gp_results']} imported GP races")
+            story.update(kind="dominance", headline=translate('{p0} takes control.', p0=name), accent=translate('Victory became the pattern.'),
+                         summary=summary + translate(' {p0} wins in {p1} imported GP races underpin the advantage.', p0=leader['wins'], p1=data['gp_results']),
+                         metric_label=translate('GRAND PRIX WINS'), metric=leader["wins"],
+                         metric_note=translate('Across {p0} imported GP races', p0=data['gp_results']))
         elif second and gap <= 10:
-            story.update(kind="close-finish", headline=f"{name}: every point mattered.", accent=f"Only {gap:g} points between them.",
-                         metric_label="POINTS BETWEEN THE TOP TWO", metric=gap,
-                         metric_note="From imported scoring classifications")
+            story.update(kind="close-finish", headline=translate('{p0}: every point mattered.', p0=name), accent=translate('Only {p0:g} points between them.', p0=gap),
+                         metric_label=translate('POINTS BETWEEN THE TOP TWO'), metric=gap,
+                         metric_note=translate('From imported scoring classifications'))
         elif data["gp_results"] and leader["podiums"] >= data["gp_results"] / 2:
-            story.update(kind="consistency", headline=f"{name}: always in the picture.", accent="Consistency wrote the story.",
-                         summary=summary + f" {leader['podiums']} podiums across {data['gp_results']} GP races.",
-                         metric_label="GRAND PRIX PODIUMS", metric=leader["podiums"],
-                         metric_note=f"Across {data['gp_results']} imported GP races")
+            story.update(kind="consistency", headline=translate('{p0}: always in the picture.', p0=name), accent=translate('Consistency wrote the story.'),
+                         summary=summary + translate(' {p0} podiums across {p1} GP races.', p0=leader['podiums'], p1=data['gp_results']),
+                         metric_label=translate('GRAND PRIX PODIUMS'), metric=leader["podiums"],
+                         metric_note=translate('Across {p0} imported GP races', p0=data['gp_results']))
     return story
 
 
@@ -532,20 +544,20 @@ def build_rider_profile(rider: dict, races: list[dict], standings: list[dict],
     best = max((row for row in career if row["gp_appearances"]), key=lambda row: (row["gp_wins"], row["gp_podiums"], row["season"]), default=None)
     is_marc = rider["rider_id"] == MARC_ID
     name = rider["rider"].split(" ")[0]
-    title_label = "title" if len(titles) == 1 else "titles"
+    title_label = translate('title') if len(titles) == 1 else translate('titles')
     if len(confirmed_titles) != len(titles):
-        title_label = "rank-one season" if len(titles) == 1 else "rank-one seasons"
-    headline = "The art of coming back." if is_marc else (
-        f"{len(titles)} {title_label}. One remarkable rider."
+        title_label = translate('rank-one season') if len(titles) == 1 else translate('rank-one seasons')
+    headline = translate('The art of coming back.') if is_marc else (
+        translate('{p0} {p1}. One remarkable rider.', p0=len(titles), p1=title_label)
         if titles and all(row["position"] is not None for row in career) else
-        f"{name}, at the sharp end." if totals["gp_wins"] else f"{name}, beyond the standings.")
+        translate('{p0}, at the sharp end.', p0=name) if totals["gp_wins"] else translate('{p0}, beyond the standings.', p0=name))
     if best and best["gp_wins"]:
-        summary = f"{best['gp_wins']} GP wins in {best['season']}: the strongest winning season."
+        summary = translate('{p0} GP wins in {p1}: the strongest winning season.', p0=best['gp_wins'], p1=best['season'])
     elif titles:
-        summary = ("A career defined by confirmed championship-winning seasons."
-                   if len(confirmed_titles) == len(titles) else "A career defined by rank-one championship records.")
+        summary = (translate('A career defined by confirmed championship-winning seasons.')
+                   if len(confirmed_titles) == len(titles) else translate('A career defined by rank-one championship records.'))
     else:
-        summary = "The seasons, results and championship positions that tell this rider's story."
+        summary = translate("The seasons, results and championship positions that tell this rider's story.")
     for venue in venues.values():
         venue["circuits"] = sorted(venue["circuits"].values(), key=lambda row: row["circuit_key"] or "")
     return {
@@ -700,7 +712,7 @@ def rider_profile(rider_id: str):
         WHERE r.rider_id = ?
     """, (rider_id,))
     if not riders:
-        raise HTTPException(404, "Rider not found.")
+        raise HTTPException(404, translate('Rider not found.'))
     races = query(f"""
         SELECT e.season_year AS season, s.category, s.session_type, c.position,
                e.circuit_name, e.circuit_place, e.event_name
@@ -733,7 +745,7 @@ def rider_profile(rider_id: str):
     """, (rider_id,))
     profile = build_rider_profile(rider_identity(riders[0]), races, standings, qualifying)
     if not profile["seasons"]:
-        raise HTTPException(404, "No Grand Prix career evidence is available for this rider.")
+        raise HTTPException(404, translate('No Grand Prix career evidence is available for this rider.'))
     return profile
 
 
@@ -754,12 +766,12 @@ def rider_race_evidence(
         "sprint_appearances": "s.session_type = 'SPR'",
     }
     if metric not in metrics:
-        raise HTTPException(422, "Unsupported rider race metric.")
+        raise HTTPException(422, translate('Unsupported rider race metric.'))
     if category is not None:
         selected_class(category)
     validate_actual_class(actual_class, category)
     if not query("SELECT rider_id FROM riders WHERE rider_id = ?", (rider_id,)):
-        raise HTTPException(404, "Rider not found.")
+        raise HTTPException(404, translate('Rider not found.'))
 
     family_scope = " OR ".join(f"({selected_class(family)})" for family in CATEGORY_FAMILIES)
     predicates = ["c.rider_id = ?", PROFILE_RACE_FILTER, metrics[metric], f"({family_scope})"]
@@ -788,7 +800,7 @@ def rider_race_evidence(
         if not event_ids:
             return {"metric": metric, "total": 0, "limit": limit, "offset": offset, "records": []}
         if len(event_ids) > 2000:
-            raise HTTPException(422, "Circuit scope has too many events; narrow the request.")
+            raise HTTPException(422, translate('Circuit scope has too many events; narrow the request.'))
         predicates.append(f"e.event_id IN ({','.join('?' for _ in event_ids)})")
         params.extend(event_ids)
 
@@ -836,9 +848,9 @@ def rider_q2_evidence(
     standings_scope = selected_class(category, "cs.category")
     validate_actual_class(actual_class, category)
     if metric not in ("poles", "observed"):
-        raise HTTPException(422, "Unsupported Q2 evidence metric.")
+        raise HTTPException(422, translate('Unsupported Q2 evidence metric.'))
     if not query("SELECT rider_id FROM riders WHERE rider_id = ?", (rider_id,)):
-        raise HTTPException(404, "Rider not found.")
+        raise HTTPException(404, translate('Rider not found.'))
     races = query(f"""
         SELECT COUNT(*) AS total FROM dbo.vw_effective_classifications c
         JOIN sessions s ON s.session_id = c.session_id JOIN events e ON e.event_id = s.event_id
@@ -916,14 +928,14 @@ def classification_evidence(
         "classic_sprint_wins": "s.session_type = 'SPR' AND c.position = 1",
     }
     if metric not in metrics:
-        raise HTTPException(422, "Unsupported classification evidence metric.")
+        raise HTTPException(422, translate('Unsupported classification evidence metric.'))
     outcomes = {
         "finished": "c.status = 'INSTND'", "dnf": "c.status = 'OUTSTND'",
         "dnf_lap_1": "c.status = 'NOTFINISHFIRST'", "dns": "c.status = 'NOTSTARTED'",
         "other": "(c.status IS NULL OR c.status NOT IN ('INSTND','OUTSTND','NOTFINISHFIRST','NOTSTARTED'))",
     }
     if outcome is not None and (metric != "reliability" or outcome not in outcomes):
-        raise HTTPException(422, "Unsupported reliability outcome.")
+        raise HTTPException(422, translate('Unsupported reliability outcome.'))
     scope = selected_class(category)
     validate_actual_class(actual_class, category)
     predicate = metrics[metric]
@@ -986,13 +998,13 @@ def qualifying_grid_evidence(
     scope = selected_class(category)
     validate_actual_class(actual_class, category)
     if metric not in ("starters", "finishers") or race_type not in ("both", "RAC", "SPR"):
-        raise HTTPException(422, "Unsupported qualifying proxy scope.")
+        raise HTTPException(422, translate('Unsupported qualifying proxy scope.'))
     if metric == "finishers" and max_finish is None:
-        raise HTTPException(422, "max_finish is required for finishers.")
+        raise HTTPException(422, translate('max_finish is required for finishers.'))
     if metric == "starters" and max_finish is not None:
-        raise HTTPException(422, "max_finish applies only to finishers.")
+        raise HTTPException(422, translate('max_finish applies only to finishers.'))
     if not query("SELECT event_id FROM events WHERE event_id = ?", (event_id,)):
-        raise HTTPException(404, "Grand Prix not found.")
+        raise HTTPException(404, translate('Grand Prix not found.'))
     rows = query(f"""
         SELECT e.season_year AS season, e.event_id, e.event_name, e.short_name,
                e.circuit_name, e.circuit_place, s.category, s.session_id, s.session_type,
@@ -1059,7 +1071,7 @@ def lap_evidence(
         "coverage_sectors": "s.status = 'FINISHED' AND l.t1 IS NOT NULL AND l.t2 IS NOT NULL AND l.t3 IS NOT NULL AND l.t4 IS NOT NULL",
     }
     if metric not in metrics:
-        raise HTTPException(422, "Unsupported lap evidence metric.")
+        raise HTTPException(422, translate('Unsupported lap evidence metric.'))
     scope = selected_class(category)
     validate_actual_class(actual_class, category)
     filters = ["e.season_year = ?", scope, metrics[metric]]
@@ -1113,18 +1125,18 @@ def timing_evidence(
     sector_metrics = {"paddock_sector_best", "paddock_sector_benchmark", "classic_sector_best",
                       "classic_sector_benchmark", "classic_sector_distribution"}
     if metric not in metrics:
-        raise HTTPException(422, "Unsupported timing evidence metric.")
+        raise HTTPException(422, translate('Unsupported timing evidence metric.'))
     if sector is not None and metric not in sector_metrics:
-        raise HTTPException(422, "Sector scope requires a sector metric.")
+        raise HTTPException(422, translate('Sector scope requires a sector metric.'))
     if metric == "classic_sector_distribution" and sector is None:
-        raise HTTPException(422, "Sector is required for Classic sector distribution.")
+        raise HTTPException(422, translate('Sector is required for Classic sector distribution.'))
     if metric.startswith("classic_") and (exclude_pit != 1 or exclude_slow != 1):
-        raise HTTPException(422, "Classic clean laps always exclude pit and slow laps.")
+        raise HTTPException(422, translate('Classic clean laps always exclude pit and slow laps.'))
     if metric in ("paddock_sector_benchmark", "classic_sector_benchmark") and riders is not None:
-        raise HTTPException(422, "The sector benchmark includes all session riders.")
+        raise HTTPException(422, translate('The sector benchmark includes all session riders.'))
     selected = None if riders is None else set(riders.split(",")) if riders else set()
     if selected is not None and ("" in selected or len(selected) > 100):
-        raise HTTPException(422, "Invalid rider selection.")
+        raise HTTPException(422, translate('Invalid rider selection.'))
     scope = selected_class(category)
     metadata = query(f"""
         SELECT e.season_year AS season, e.event_id, e.event_name, e.short_name,
@@ -1134,7 +1146,7 @@ def timing_evidence(
         WHERE s.session_id = ? AND {scope}
     """, (session_id,))
     if not metadata:
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, translate('Session not found.'))
     context = metadata[0]
     context["class"] = canonical_category(context.pop("category"))
     context["category"] = category
@@ -1175,7 +1187,7 @@ def timing_evidence(
         for row in usable:
             groups[row["rider"]].add(row["rider_id"])
         if selected is not None and any(ids & selected and not ids <= selected for ids in groups.values()):
-            raise HTTPException(422, "Select all rider IDs sharing the Classic display-name group.")
+            raise HTTPException(422, translate('Select all rider IDs sharing the Classic display-name group.'))
         for row in usable:
             values = [classic_lap_seconds(row[key]) for key in ("t1", "t2", "t3", "t4")]
             row["_sector_values"] = [value if value is not None and not math.isnan(value) else None for value in values]
@@ -1301,7 +1313,7 @@ def rider_number_identity(rider_id: str):
 def rider_number_identity_image(rider_id: str):
     result = read_identity_number(rider_id)
     if result is None:
-        raise HTTPException(404, "No verified number identity artwork for this rider.")
+        raise HTTPException(404, translate('No verified number identity artwork for this rider.'))
     return Response(content=result[1], media_type="image/png")
 
 
@@ -1318,10 +1330,10 @@ def rider_number_art(rider_id: str):
 @api.get("/api/riders/{rider_id}/number-art/{season}/{category}/{number}")
 def rider_number_image(rider_id: str, season: int, category: str, number: int):
     if category not in ("MotoGP", "Moto2", "Moto3", "500cc", "250cc", "125cc", "350cc", "50cc", "80cc"):
-        raise HTTPException(400, "Unsupported category.")
+        raise HTTPException(400, translate('Unsupported category.'))
     result = read_number(rider_id, season, category, number)
     if result is None:
-        raise HTTPException(404, "No unambiguous number artwork in this scope.")
+        raise HTTPException(404, translate('No unambiguous number artwork in this scope.'))
     return Response(content=result[1], media_type="image/png")
 
 
@@ -1331,7 +1343,7 @@ def rider_portrait_image(rider_id: str, width: int, season: int = Query(ge=1949,
     asset = read_portrait(rider_id, season, CATEGORY_FAMILIES[category])
     variant = next((item for item in asset["display_derivatives"] if item["width_px"] == width), None) if asset else None
     if variant is None:
-        raise HTTPException(404, "No approved portrait in this scope.")
+        raise HTTPException(404, translate('No approved portrait in this scope.'))
     return FileResponse(Path(__file__).parent / variant["path"], media_type="image/webp",
                         headers={"Link": f'<{variant["license_url"]}>; rel="license"'})
 
@@ -1359,7 +1371,7 @@ def events(season: int = Query(ge=1949, le=3000), category: str = "premier"):
 def sessions(event_id: str, category: str = "premier"):
     scope = selected_class(category)
     if not query("SELECT event_id FROM events WHERE event_id = ?", (event_id,)):
-        raise HTTPException(404, "Grand Prix not found.")
+        raise HTTPException(404, translate('Grand Prix not found.'))
     rows = query(f"""
         SELECT s.session_id, s.event_id, s.category, s.session_type, s.session_number, s.session_label, s.session_date,
                s.weather, s.air_temp, s.ground_temp
@@ -1397,8 +1409,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         (row["position"], float(row["points"])) for row in official_rows
     ])
     points_warning = (
-        "Supplied official point totals require source verification: points do not follow official ranks. "
-        "Period scoring or source discrepancies may explain this."
+        translate('Supplied official point totals require source verification: points do not follow official ranks. Period scoring or source discrepancies may explain this.')
         if inconsistent else None
     )
     if season < 1990:
@@ -1413,7 +1424,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         data["standings_source"] = "official"
         data["official_points_inconsistent"] = inconsistent
         data["points_warning"] = points_warning
-        data["points_correction"] = correction
+        data["points_correction"] = {**correction, "note": translate(correction["note"])} if correction else None
         data["season_activity"] = season_activity_status(season)
         data["lifecycle"] = lifecycle
         data["is_final"] = lifecycle["status"] == "official_final"
@@ -1500,7 +1511,7 @@ def analysis(session_id: str, category: str = "premier"):
         WHERE s.session_id = ? AND {scope}
     """, (session_id,))
     if not metadata:
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, translate('Session not found.'))
     metadata[0]["class"] = canonical_category(metadata[0]["category"])
     metadata[0]["circuit_key"] = event_circuit_key(metadata[0]["circuit_name"], metadata[0]["circuit_place"])
     results = query("""
@@ -1552,24 +1563,24 @@ def add_finish_gaps(session_type: str, results: list[dict]) -> None:
     for row in results:
         gap = None
         if session_type not in ("RAC", "SPR"):
-            reason = "Not a race or Sprint."
+            reason = translate('Not a race or Sprint.')
         elif winner_time is None:
-            reason = "A unique classified P1 with supported elapsed time is unavailable."
+            reason = translate('A unique classified P1 with supported elapsed time is unavailable.')
         elif not isinstance(row["position"], int) or row["position"] < 1 or sum(item["position"] == row["position"] for item in results) != 1:
-            reason = "A unique classification rank is unavailable."
+            reason = translate('A unique classification rank is unavailable.')
         elif not finished(row):
-            reason = "A classified finish and positive completed lap count are required."
+            reason = translate('A classified finish and positive completed lap count are required.')
         elif row["total_laps"] != winner["total_laps"]:
-            reason = "Different completed lap count; not comparable on this time scale."
+            reason = translate('Different completed lap count; not comparable on this time scale.')
         elif (recorded := elapsed(row)) is None:
-            reason = "Supported elapsed race time is unavailable."
+            reason = translate('Supported elapsed race time is unavailable.')
         elif (difference := round(recorded - winner_time, 3)) < 0:
-            reason = "Elapsed time conflicts with classification order."
+            reason = translate('Elapsed time conflicts with classification order.')
         else:
             source_gap = str(row.get("gap_first") or "").strip().removeprefix("+")
             # Compare the source label literally; never turn lap/penalty/status text into seconds.
             if source_gap and source_gap != f"{difference:.3f}":
-                reason = "Source gap differs from the elapsed-time comparison or has another basis."
+                reason = translate('Source gap differs from the elapsed-time comparison or has another basis.')
             else:
                 gap, reason = difference, None
         row["finish_gap_seconds"] = gap
