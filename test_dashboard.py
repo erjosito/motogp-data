@@ -4946,7 +4946,12 @@ class DashboardTests(unittest.TestCase):
         group = json.dumps(["premier", "events", [], False, None])
         app.selectbox(key="home_coverage_source_group").set_value(group).run()
         self.assertFalse(app.error)
-        app.selectbox(key="home_coverage_source_event").set_value("por").run()
+        number = next(item for item in app.number_input
+                      if item.key.startswith("home_coverage_source_event_row_lookup_"))
+        number.set_value(3).run()
+        next(item for item in app.button
+             if item.key.startswith("home_coverage_source_event_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="home_coverage_source_event").value, "por")
         self.assertFalse(any(button.key == "home_coverage_source_circuit" for button in app.button))
         app.selectbox(key="home_coverage_source_event_class").set_value(" MotoGP™ ").run()
         app.button(key="home_coverage_source_circuit").click().run()
@@ -4982,7 +4987,12 @@ class DashboardTests(unittest.TestCase):
         app.selectbox(key="comparison_coverage_source_group").set_value(group).run()
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
-        app.selectbox(key="comparison_coverage_source_destination").set_value(("por-race", "None")).run()
+        number = next(item for item in app.number_input
+                      if item.key.startswith("comparison_coverage_source_destination_row_lookup_"))
+        number.set_value(1).run()
+        next(item for item in app.button
+             if item.key.startswith("comparison_coverage_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="comparison_coverage_source_destination").value, ("por-race", "None"))
         url = next(button.url for button in app.link_button if "session=por-race" in button.url)
         self.assertEqual(parse_qs(urlsplit(url).query)["class"], ["Moto2"])
         self.assertNotIn("highlight", parse_qs(urlsplit(url).query))
