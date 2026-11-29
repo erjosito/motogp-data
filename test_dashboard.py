@@ -365,6 +365,55 @@ def sample_cross_pace_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_year_group_query(sql, conn=None, params=None):
+    if "COALESCE(ta.canonical_name, t.team_name) AS Team" in sql and "AS total_pts" in sql:
+        return pd.DataFrame([
+            dict(season_year=2026, Team="Factory", total_pts=36, wins=1, podiums=2, riders=3, source_count=4),
+            dict(season_year=2026, Team="Outside", total_pts=2, wins=0, podiums=0, riders=1, source_count=1),
+        ])
+    if "AS race_entries" in sql and "AS total_pts" in sql:
+        return pd.DataFrame([
+            dict(season_year=2026, constructor="Ducati", total_pts=None, wins=1, riders=3, race_entries=3, source_count=4),
+            dict(season_year=2026, constructor="Outside Bike", total_pts=2, wins=0, riders=1, race_entries=1, source_count=1),
+        ])
+    if "r.nationality AS country" in sql:
+        return pd.DataFrame([
+            dict(season_year=2026, country="ESP", riders=3, pts=24, wins=1, source_count=3),
+            *[dict(season_year=2026, country=f"NAT-{index}", riders=1, pts=2, wins=0, source_count=1)
+              for index in range(9)],
+        ])
+    if "SELECT g.source_group_id" in sql:
+        bindings = {(params[index + 1], params[index + 2]): params[index]
+                    for index in range(0, len(params), 3)}
+        kind = "nationality" if "r.nationality AS source_label" in sql else (
+            "team" if "ta.canonical_name" in sql else "constructor")
+        members = [
+            ("por-race", "a", "RAC", 25, 1, "FINISHED"),
+            ("por-sprint", "a", "SPR", 12, 1, "FINISHED"),
+            ("por-race", "b", "RAC", -1, None, "FINISHED"),
+            ("q-cancelled", "c", "RAC", None, 3, "CANCELLED"),
+        ]
+        rows = []
+        labels = ("Factory", "Outside") if kind == "team" else (
+            ("Ducati", "Outside Bike") if kind == "constructor" else ("ESP", *[f"NAT-{index}" for index in range(9)]))
+        for index, label in enumerate(labels):
+            if (2026, label) not in bindings:
+                continue
+            group_members = members if index == 0 else [(f"other-{index}", f"other-rider-{index}", "RAC", 2, 5, "FINISHED")]
+            for session, identity, session_type, points, position, status in group_members:
+                if kind == "nationality" and session_type != "RAC":
+                    continue
+                rows.append(dict(
+                    source_group_id=bindings[(2026, label)], source_label=label.lower() + " ",
+                    season_year=2026, event_id="por", session_id=session, session_type=session_type,
+                    category="MotoGP", rider_id=identity, rider=identity, position=position, points=points,
+                    status="INSTND", source_kind="official-api", session_label="Race" if session_type == "RAC" else "Sprint",
+                    session_status=status, short_name="POR", circuit_name="Sample Circuit", circuit_place="Sample City",
+                ))
+        return pd.DataFrame(rows)
+    return sample_grid_query(sql, conn, params)
+
+
 def sample_reliability_query(sql, conn=None, params=None):
     if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
         rows = pd.DataFrame([
@@ -1861,6 +1910,130 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.multiselect(key="pc").value, [circuit_key("Sample Circuit", "Sample City")])
         self.assertEqual(app.number_input(key="cross_pace_source_lap_page").value, 2)
         self.assertEqual(app.selectbox(key="cross_pace_source_lap").value, record)
+
+    def test_evolution_and_nationality_sources_preserve_original_groups_points_and_full_diversity(self):
+        native_plotly = st.plotly_chart
+        self.read_sql.side_effect = sample_year_group_query
+        cases = [
+            ("cross_team_evolution", "team_evolution_source", "team", "Factory", "team_evolution_points_"),
+            ("cross_constructor_evolution", "constructor_evolution_source", "constructor", "Ducati", "constructor_evolution_wins_"),
+            ("cross_nationality_trends", "nationality_source", "nationality", "ESP", "nationality_diversity_"),
+        ]
+        for chart, key, kind, label, chart_key in cases:
+            with self.subTest(chart=chart):
+                selected = "year:2026" if kind == "nationality" else json.dumps([kind, 2026, label])
+
+                def select_group(figure, **kwargs):
+                    result = native_plotly(figure, **kwargs)
+                    if str(kwargs.get("key", "")).startswith(chart_key):
+                        return {"selection": {"points": [{"customdata": [selected]}]}}
+                    return result
+
+                with patch("streamlit.plotly_chart", side_effect=select_group):
+                    app = self.start_app()
+                    app.session_state["selected_view_nav_history"] = "viz_crossyear"
+                    app.session_state["_view_filters"] = {
+                        "viz_crossyear": {"cross_analysis": get_translator("en")(chart)},
+                    }
+                    app.selectbox(key="nav_group").set_value("nav_history").run()
+                    self.assertFalse(app.exception)
+                    self.assertFalse(app.error)
+                    self.assertEqual(app.selectbox(key=f"{key}_group").value, selected)
+                    records = next(item.value for item in app.dataframe if "win_input" in item.value)
+                    if kind == "nationality":
+                        self.assertEqual(records["source_group_id"].nunique(), 10)
+                        self.assertEqual(len(records), 12)
+                        self.assertTrue(records["session_type"].eq("RAC").all())
+                    else:
+                        self.assertEqual(len(records), 4)
+                        self.assertIn(-1, records["points"].tolist())
+                        self.assertEqual(records["point_input"].sum(), 3)
+                        self.assertEqual(records["win_input"].sum(), 1)
+                        self.assertTrue(records["source_label"].str.endswith(" ").all())
+                        if kind == "team":
+                            self.assertEqual(records["podium_input"].sum(), 2)
+                        else:
+                            self.assertEqual(records["race_entry_input"].sum(), 3)
+                    app.selectbox(key=f"{key}_group").set_value("all").run()
+                    self.assertEqual(app.selectbox(key=f"{key}_group").value, "all")
+                    self.assertFalse(app.error)
+
+    def test_team_evolution_source_page_two_exact_return_and_partial_group_rejection(self):
+        incomplete = False
+
+        def query(sql, conn=None, params=None):
+            rows = sample_year_group_query(sql, conn, params)
+            if "COALESCE(ta.canonical_name, t.team_name) AS Team" in sql and "AS total_pts" in sql:
+                rows.loc[rows["Team"].eq("Factory"), "source_count"] += 51
+            if "SELECT g.source_group_id" in sql:
+                factory = rows[rows["source_group_id"].eq(json.dumps(["team", 2026, "Factory"]))]
+                if not factory.empty:
+                    template = factory.iloc[0].to_dict()
+                    rows = pd.concat([rows, pd.DataFrame([
+                        {**template, "session_id": f"aaa-{index:03d}", "points": 0, "position": 5}
+                        for index in range(51)
+                    ])], ignore_index=True)
+                if incomplete:
+                    rows = rows[rows["session_id"].ne("q-cancelled")]
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_team_evolution")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        group = json.dumps(["team", 2026, "Factory"])
+        app.selectbox(key="team_evolution_source_group").set_value(group).run()
+        app.number_input(key="team_evolution_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(item.value for item in app.dataframe if "win_input" in item.value)
+        self.assertEqual(len(records), 5)
+        record = ("por-race", "a")
+        app.selectbox(key="team_evolution_source_destination").set_value(record).run()
+        app.button(key="team_evolution_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="team_evolution_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="team_evolution_source_destination").value, record)
+        incomplete = True
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("SQL group counts" in item.value for item in app.error))
+        self.assertFalse(any(item.key == "team_evolution_source_destination" for item in app.selectbox))
+
+    def test_year_group_helpers_preserve_distinct_joins_partial_sum_and_complete_constructor_points(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        names = {"load_year_group_source_rows", "validate_year_group_sources"}
+        helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+        calls = []
+
+        def query(sql, params, family):
+            calls.append((sql, params, family))
+            return pd.DataFrame({"source_group_id": params[::3]})
+
+        namespace = {"pd": pd, "np": np, "math": __import__("math"), "premier_q": query}
+        exec(compile(ast.Module(body=helpers, type_ignores=[]), "year-group-helpers", "exec"), namespace)
+        parents = pd.DataFrame([
+            dict(source_group_id=f"group-{index}", season_year=2026, source_label="ESP") for index in range(801)
+        ])
+        namespace["load_year_group_source_rows"](parents, "nationality", "premier")
+        self.assertEqual([len(params) for _, params, _ in calls], [1200, 1200, 3])
+        self.assertTrue(all("JOIN teams" not in sql and "team_aliases" not in sql for sql, _, _ in calls))
+        records = pd.DataFrame([
+            dict(source_group_id="one", rider_id="a", session_type="RAC", position=1, points=25),
+            dict(source_group_id="one", rider_id="a", session_type="SPR", position=1, points=None),
+        ])
+        parent = pd.DataFrame([dict(source_group_id="one", source_count=2, riders=1, wins=1, podiums=1,
+                                   race_entries=1, total_pts=25)])
+        namespace["validate_year_group_sources"](records, parent, "team")
+        with self.assertRaisesRegex(ValueError, "SQL group total"):
+            namespace["validate_year_group_sources"](records, parent, "constructor")
+        namespace["validate_year_group_sources"](records, parent.assign(total_pts=np.nan), "constructor")
 
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))

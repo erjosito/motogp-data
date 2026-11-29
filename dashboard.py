@@ -191,6 +191,9 @@ DEPENDENT_WIDGETS = (
     "pole_source_group", "pole_source_destination", "pole_source_destination_page",
     "cross_pace_source_group", "cross_pace_source_destination", "cross_pace_source_destination_page",
     "cross_pace_source_lap", "cross_pace_source_lap_page",
+    "team_evolution_source_group", "team_evolution_source_destination", "team_evolution_source_destination_page",
+    "constructor_evolution_source_group", "constructor_evolution_source_destination", "constructor_evolution_source_destination_page",
+    "nationality_source_group", "nationality_source_destination", "nationality_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -334,6 +337,12 @@ VIEW_FILTER_KEYS = (
     "_cross_pace_source_destination_page_scope", "_cross_pace_source_destination_page_chart",
     "_cross_pace_source_destination_chart", "_cross_pace_source_lap_page_scope",
     "_cross_pace_source_lap_page_chart", "_cross_pace_source_lap_chart",
+    "_team_evolution_source_scope", "_team_evolution_source_chart", "_team_evolution_source_destination_page_scope",
+    "_team_evolution_source_destination_page_chart", "_team_evolution_source_destination_chart",
+    "_constructor_evolution_source_scope", "_constructor_evolution_source_chart", "_constructor_evolution_source_destination_page_scope",
+    "_constructor_evolution_source_destination_page_chart", "_constructor_evolution_source_destination_chart",
+    "_nationality_source_scope", "_nationality_source_chart", "_nationality_source_destination_page_scope",
+    "_nationality_source_destination_page_chart", "_nationality_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1923,6 +1932,129 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def year_group_source_ids(groups, kind, label):
+    return [
+        json.dumps([kind, int(row["season_year"]), None if pd.isna(row[label]) else row[label]])
+        for _, row in groups.iterrows()
+    ]
+
+
+def load_year_group_source_rows(groups, kind, family):
+    expression = {
+        "team": "COALESCE(ta.canonical_name,t.team_name)",
+        "constructor": "COALESCE(c.constructor_name,t.constructor)",
+        "nationality": "r.nationality",
+    }[kind]
+    team_join = "" if kind == "nationality" else (
+        "LEFT JOIN teams t ON c.team_id=t.team_id AND t.season_year=e.season_year"
+    )
+    alias_join = "LEFT JOIN team_aliases ta ON t.team_name=ta.team_name" if kind == "team" else ""
+    predicate = "t.team_name IS NOT NULL" if kind == "team" else f"{expression} IS NOT NULL"
+    session_types = "'RAC'" if kind == "nationality" else "'RAC','SPR'"
+    batches = []
+    for offset in range(0, len(groups), 400):
+        batch = groups.iloc[offset:offset + 400]
+        bindings = []
+        for row in batch.itertuples():
+            bindings.extend([row.source_group_id, int(row.season_year), row.source_label])
+        values = ", ".join([
+            "(CAST(? AS nvarchar(max)), CAST(? AS int), CAST(? AS nvarchar(max)))"
+        ] * len(batch))
+        batches.append(premier_q(f"""
+            SELECT g.source_group_id, {expression} AS source_label, e.season_year, e.event_id,
+                s.session_id, s.session_type, s.category, c.rider_id, r.full_name AS rider,
+                c.position, c.points, c.status, c.source_kind, s.session_label,
+                s.status AS session_status, e.short_name, e.circuit_name, e.circuit_place
+            FROM classifications c JOIN sessions s ON c.session_id=s.session_id
+            JOIN events e ON s.event_id=e.event_id JOIN riders r ON c.rider_id=r.rider_id
+            {team_join} {alias_join}
+            JOIN (VALUES {values}) g(source_group_id, season_year, label)
+                ON e.season_year=g.season_year AND {expression}=g.label
+            WHERE s.session_type IN ({session_types}) AND {predicate}
+        """, bindings, family=family))
+    return pd.concat(batches, ignore_index=True)
+
+
+def validate_year_group_sources(records, parents, kind):
+    counts = records.groupby("source_group_id").size()
+    expected = parents.set_index("source_group_id")["source_count"]
+    if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
+        raise ValueError("Source rows do not match the original SQL group counts")
+    for row in parents.itertuples():
+        members = records[records["source_group_id"].eq(row.source_group_id)]
+        known_points = pd.to_numeric(members["points"])
+        points = known_points.sum(min_count=1)
+        if kind == "constructor" and known_points.isna().any():
+            points = np.nan
+        expected_points = row.pts if kind == "nationality" else row.total_pts
+        if not ((pd.isna(points) and pd.isna(expected_points)) or
+                (pd.notna(points) and pd.notna(expected_points)
+                 and math.isclose(float(points), float(expected_points), rel_tol=1e-12, abs_tol=1e-9))):
+            raise ValueError("Source points do not match the original SQL group total")
+        if members["rider_id"].nunique() != row.riders:
+            raise ValueError("Source rider identities do not match the original SQL distinct count")
+        race = members["session_type"].eq("RAC")
+        if int((race & members["position"].eq(1)).sum()) != row.wins:
+            raise ValueError("Source winners do not match the original SQL group count")
+        if kind == "team" and int((race & members["position"].le(3)).sum()) != row.podiums:
+            raise ValueError("Source podiums do not match the original SQL group count")
+        if kind == "constructor" and int(race.sum()) != row.race_entries:
+            raise ValueError("Source race entries do not match the original SQL group count")
+
+
+def render_year_group_sources(parents, channels, kind, family, key):
+    scope = (family, tuple(parents["source_group_id"]))
+    if st.session_state.get(f"_{key}_scope") != scope:
+        st.session_state[f"{key}_group"] = None
+        st.session_state[f"_{key}_scope"] = scope
+        st.session_state[f"_{key}_chart"] = {}
+    choices = {"all": parents}
+    labels = {"all": t("year_group_source_all")}
+    for row in parents.itertuples():
+        choices[row.source_group_id] = parents[parents["source_group_id"].eq(row.source_group_id)]
+        labels[row.source_group_id] = f"{row.season_year} · {row.source_label}"
+    for year, rows in parents.groupby("season_year"):
+        group = "year:" + str(int(year))
+        choices[group] = rows
+        labels[group] = str(int(year))
+    chart_state = st.session_state.setdefault(f"_{key}_chart", {})
+    for channel, selection in channels:
+        try:
+            chosen = selected_chart_group(selection["selection"]["points"], choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            chart_state.pop(channel, None)
+        elif chart_state.get(channel) != chosen:
+            st.session_state[f"{key}_group"] = chosen
+            chart_state[channel] = chosen
+    if st.session_state.get(f"{key}_group") not in choices:
+        st.session_state[f"{key}_group"] = None
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("year_group_source_method"))
+        chosen = st.selectbox(t("metric"), list(choices), index=None, key=f"{key}_group", format_func=labels.get)
+        if chosen is not None:
+            selected = choices[chosen]
+            records = load_year_group_source_rows(selected, kind, family)
+            try:
+                validate_year_group_sources(records, selected, kind)
+            except (TypeError, ValueError) as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            records["win_input"] = records["session_type"].eq("RAC") & records["position"].eq(1)
+            records["point_input"] = records["points"].notna()
+            if kind == "team":
+                records["podium_input"] = records["session_type"].eq("RAC") & records["position"].le(3)
+            if kind == "constructor":
+                records["race_entry_input"] = records["session_type"].eq("RAC")
+            st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(records, f"{key}_destination", scope=(scope, chosen))
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, f"{key}_destination")
 
 
 def load_pole_source_rows(groups, family):
@@ -6402,7 +6534,7 @@ elif viz == "📈 Cross-Year":
                 SUM(c.points) AS total_pts,
                 COUNT(CASE WHEN c.position = 1 AND s.session_type = 'RAC' THEN 1 END) AS wins,
                 COUNT(CASE WHEN c.position <= 3 AND s.session_type = 'RAC' THEN 1 END) AS podiums,
-                COUNT(DISTINCT r.rider_id) AS riders
+                COUNT(DISTINCT r.rider_id) AS riders, COUNT(*) AS source_count
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -6416,30 +6548,45 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         teams["Year"] = teams["season_year"].astype(str)
+        teams["source_group_id"] = year_group_source_ids(teams, "team", "Team")
+        teams["source_label"] = teams["Team"]
 
         # Top teams by career points
         career_pts = teams.groupby("Team")["total_pts"].sum().nlargest(10).index.tolist()
         top = teams[teams["Team"].isin(career_pts)]
 
         fig = px.line(top, x="Year", y="total_pts", color="Team", markers=True,
+                      custom_data=["source_group_id"],
                       title=t("team_total_pts_title"),
                       labels={"total_pts": t("points")})
         fig.update_layout(height=450, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        points_selection = st.plotly_chart(
+            fig, width="stretch", key=f"team_evolution_points_{selected_category}_{tuple(teams['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )
+        channels = [("points", points_selection)]
 
         # Team wins stacked
         team_wins = top[top["wins"] > 0]
         if not team_wins.empty:
             fig2 = px.bar(team_wins, x="Year", y="wins", color="Team", barmode="stack",
+                          custom_data=["source_group_id"],
                           title=t("race_wins_by_team"), labels={"wins": t("wins")})
             fig2.update_layout(height=420)
-            st.plotly_chart(fig2, width="stretch")
+            channels.append(("wins", st.plotly_chart(
+                fig2, width="stretch", key=f"team_evolution_wins_{selected_category}_{tuple(teams['source_group_id'])}",
+                on_select="rerun", selection_mode="points",
+            )))
 
         # Team podiums
         fig3 = px.line(top, x="Year", y="podiums", color="Team", markers=True,
+                       custom_data=["source_group_id"],
                        title=t("podiums_by_team"), labels={"podiums": t("podiums")})
         fig3.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig3, width="stretch")
+        channels.append(("podiums", st.plotly_chart(
+            fig3, width="stretch", key=f"team_evolution_podiums_{selected_category}_{tuple(teams['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )))
 
         # Team standings table per year
         st.subheader(t("alltime_team_rankings"))
@@ -6449,6 +6596,7 @@ elif viz == "📈 Cross-Year":
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
         ).reset_index().sort_values("Points", ascending=False)
         st.dataframe(team_career.head(15), width="stretch", hide_index=True)
+        render_year_group_sources(teams, channels, "team", selected_category, "team_evolution_source")
 
     # --- Constructor Evolution ---
     elif cross == t("cross_constructor_evolution"):
@@ -6459,7 +6607,8 @@ elif viz == "📈 Cross-Year":
                 COUNT(DISTINCT r.rider_id) AS riders,
                 CASE WHEN COUNT(c.points)=COUNT(*) THEN SUM(c.points) END AS total_pts,
                 COUNT(CASE WHEN c.position = 1 AND s.session_type = 'RAC' THEN 1 END) AS wins,
-                COUNT(CASE WHEN s.session_type = 'RAC' THEN 1 END) AS race_entries
+                COUNT(CASE WHEN s.session_type = 'RAC' THEN 1 END) AS race_entries,
+                COUNT(*) AS source_count
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
@@ -6473,28 +6622,46 @@ elif viz == "📈 Cross-Year":
         const["Year"] = const["season_year"].astype(str)
         const["total_pts"] = pd.to_numeric(const["total_pts"])
         const["avg_pts"] = (const["total_pts"] / const["riders"]).round(1)
+        const["source_group_id"] = year_group_source_ids(const, "constructor", "constructor")
+        const["source_label"] = const["constructor"]
 
         # Avg points per rider (fair comparison)
         fig = px.line(const, x="Year", y="avg_pts", color="constructor", markers=True,
+                      custom_data=["source_group_id"],
                       title=t("constructor_avg_pts_title"),
                       labels={"avg_pts": t("avg_pts_rider_label"), "constructor": t("constructor")})
         fig.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig, width="stretch")
+        points_selection = st.plotly_chart(
+            fig, width="stretch", key=f"constructor_evolution_points_{selected_category}_{tuple(const['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Win share per season (stacked area)
         const_wins = const[const["wins"] > 0].copy()
         fig2 = px.bar(const_wins, x="Year", y="wins", color="constructor", barmode="stack",
+                      custom_data=["source_group_id"],
                       title=t("race_wins_by_constructor"),
                       labels={"wins": t("wins")})
         fig2.update_layout(height=420)
-        st.plotly_chart(fig2, width="stretch")
+        wins_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"constructor_evolution_wins_{selected_category}_{tuple(const['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Number of riders per constructor
         fig3 = px.bar(const, x="Year", y="riders", color="constructor", barmode="group",
+                      custom_data=["source_group_id"],
                       title=t("grid_size_constructor"),
                       labels={"riders": t("riders")})
         fig3.update_layout(height=400)
-        st.plotly_chart(fig3, width="stretch")
+        riders_selection = st.plotly_chart(
+            fig3, width="stretch", key=f"constructor_evolution_riders_{selected_category}_{tuple(const['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )
+        render_year_group_sources(
+            const, [("points", points_selection), ("wins", wins_selection), ("riders", riders_selection)],
+            "constructor", selected_category, "constructor_evolution_source",
+        )
 
     # --- Rider Career Tracker ---
     elif cross == t("cross_rider_career"):
@@ -7285,7 +7452,7 @@ elif viz == "📈 Cross-Year":
             SELECT e.season_year, r.nationality AS country,
                 COUNT(DISTINCT r.rider_id) AS riders,
                 SUM(c.points) AS pts,
-                COUNT(CASE WHEN c.position = 1 THEN 1 END) AS wins
+                COUNT(CASE WHEN c.position = 1 THEN 1 END) AS wins, COUNT(*) AS source_count
             FROM classifications c
             JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
@@ -7297,34 +7464,51 @@ elif viz == "📈 Cross-Year":
             st.info(t("no_data")); st.stop()
 
         nat["Year"] = nat["season_year"].astype(str)
+        nat["source_group_id"] = year_group_source_ids(nat, "nationality", "country")
+        nat["source_label"] = nat["country"]
 
         # Points by nationality stacked
         top_nations = nat.groupby("country")["pts"].sum().nlargest(8).index.tolist()
         nat_top = nat[nat["country"].isin(top_nations)]
 
         fig = px.bar(nat_top, x="Year", y="pts", color="country", barmode="stack",
+                     custom_data=["source_group_id"],
                      title=t("race_pts_by_nationality"),
                      labels={"pts": t("points"), "country": t("nationality")})
         fig.update_layout(height=450)
-        st.plotly_chart(fig, width="stretch")
+        points_selection = st.plotly_chart(
+            fig, width="stretch", key=f"nationality_points_{selected_category}_{tuple(nat['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )
+        channels = [("points", points_selection)]
 
         # Wins by nationality
         nat_wins = nat_top[nat_top["wins"] > 0]
         if not nat_wins.empty:
             fig2 = px.bar(nat_wins, x="Year", y="wins", color="country", barmode="stack",
+                          custom_data=["source_group_id"],
                           title=t("race_wins_by_nationality"),
                           labels={"wins": t("wins")})
             fig2.update_layout(height=400)
-            st.plotly_chart(fig2, width="stretch")
+            channels.append(("wins", st.plotly_chart(
+                fig2, width="stretch", key=f"nationality_wins_{selected_category}_{tuple(nat['source_group_id'])}",
+                on_select="rerun", selection_mode="points",
+            )))
 
         # Grid diversity — unique nationalities per season
         diversity = nat.groupby("Year")["country"].nunique().reset_index()
         diversity.columns = ["Year", "Nationalities"]
+        diversity["_source_group"] = "year:" + diversity["Year"]
         fig3 = px.line(diversity, x="Year", y="Nationalities", markers=True,
+                       custom_data=["_source_group"],
                        title=t("grid_nationality_diversity"),
                        labels={"Nationalities": t("unique_nationalities")})
         fig3.update_layout(height=350)
-        st.plotly_chart(fig3, width="stretch")
+        channels.append(("diversity", st.plotly_chart(
+            fig3, width="stretch", key=f"nationality_diversity_{selected_category}_{tuple(nat['source_group_id'])}",
+            on_select="rerun", selection_mode="points",
+        )))
+        render_year_group_sources(nat, channels, "nationality", selected_category, "nationality_source")
 
     # --- Circuit Pace Evolution ---
     elif cross == t("cross_circuit_pace"):

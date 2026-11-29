@@ -635,6 +635,14 @@ being presented as raw laps. Missing/invalid raw times remain visible in input
 cohorts; bounded exact classification/lap actions retain circuit selections,
 source group, page and row on return.
 
+Team/Constructor Evolution and Nationality sources preserve complete original
+SQL year/group memberships. Team/nationality SUMs retain partial known points;
+constructor totals stay unknown when any input lacks points. Distinct UUID
+counts, race-only wins/podiums/entries and original aliases are validated.
+Year/all modes expose complete diversity and career-ranking cohorts, including
+groups outside displayed leaders. Bounded raw sources preserve exact actions,
+page and row; they are not official team/constructor points allocations.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual
