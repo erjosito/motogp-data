@@ -5774,6 +5774,7 @@ elif viz == "🏅 Pilot Rankings":
                 }
                 if st.session_state.get("pilot_title_source_destination") not in choices:
                     st.session_state["pilot_title_source_destination"] = None
+                render_source_row_lookup(choices, "pilot_title_source_destination")
                 title = st.selectbox(
                     t("pilot_title_source"), list(choices), index=None, key="pilot_title_source_destination",
                     format_func=lambda value: f"{value[0]} · {value[1]} · {value[2]}",
@@ -7786,6 +7787,7 @@ elif viz == "📈 Cross-Year":
                 choices = {row.session_id: row for row in sessions.itertuples()}
                 if st.session_state.get("dnf_source_session") not in choices:
                     st.session_state["dnf_source_session"] = None
+                render_source_row_lookup(choices, "dnf_source_session")
                 chosen = st.selectbox(t("session"), list(choices), index=None, key="dnf_source_session")
                 if chosen is not None:
                     record = sessions[sessions["session_id"].eq(chosen)].iloc[0]

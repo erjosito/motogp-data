@@ -994,7 +994,12 @@ class DashboardTests(unittest.TestCase):
         titles = next(table.value for table in app.dataframe if "source_url" in table.value)
         self.assertEqual(titles["season_year"].tolist(), [2026])
         record = (2026, "MotoGP", "title-only")
-        app.selectbox(key="pilot_title_source_destination").set_value(record).run()
+        number = next(item for item in app.number_input
+                      if item.key.startswith("pilot_title_source_destination_row_lookup_"))
+        number.set_value(51).run()
+        next(item for item in app.button
+             if item.key.startswith("pilot_title_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="pilot_title_source_destination").value, record)
         app.button(key="pilot_title_source_open").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state["_championship_class"], "MotoGP")
@@ -5915,7 +5920,13 @@ class DashboardTests(unittest.TestCase):
         sessions = next(table.value for table in app.dataframe if "has_classification_input" in table.value)
         self.assertEqual(len(sessions), 10)
         self.assertFalse(sessions.set_index("session_id").loc["por-empty", "has_classification_input"])
-        app.selectbox(key="dnf_source_session").set_value("por-empty").run()
+        ordinal = int(sessions.set_index("session_id").loc["por-empty", "source_row"])
+        number = next(item for item in app.number_input
+                      if item.key.startswith("dnf_source_session_row_lookup_"))
+        number.set_value(ordinal).run()
+        next(item for item in app.button
+             if item.key.startswith("dnf_source_session_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="dnf_source_session").value, "por-empty")
         link = next(element for element in app.get("link_button") if "/paddock/" in element.proto.url)
         self.assertNotIn("highlight=", link.proto.url)
         app.button(key="dnf_source_session_record_open").click().run()

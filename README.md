@@ -614,6 +614,8 @@ counts. Exact lap/session/event controls retain the selected source and page. SQ
 sources also expose scoped source-row ordinals and explicit number/Go lookup,
 without replacing physical navigation identities or downloading all laps.
 Projected Circuit and rider-profile source tables retain these visible ordinals.
+Standalone ranking-title and DNF session-denominator selectors also use the
+same scoped number/Go lookup before their existing exact-record choices.
 
 Cross-Year DNF/Safety sources preserve its two distinct denominators. The
 non-Finished percentage includes DNS and Other among all RAC classifications;
