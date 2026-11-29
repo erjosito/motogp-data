@@ -66,9 +66,47 @@ view/season/category/actual-class/rider/event/session/circuit/selection/language
 context. Paddock timing controls are not presented as equivalent to Classic's
 fixed methodology: these filter parameters are omitted and the difference is
 disclosed beside timing reports. Shared language keys are retained for Classic;
-Paddock's interface remains English and its theme remains frontend-specific.
+Paddock's shell supports English, Spanish and Italian; its theme remains frontend-specific.
 Repeated shared keys and inconsistent actual-class scopes are surfaced rather
 than silently selecting an alternative identity.
+
+#### Paddock internationalization stages
+
+1. **Foundation and shell (implemented):** `preview-web/src/i18n.ts` provides
+   typed message keys/interpolation, complete initial `en`/`es`/`it` catalogs,
+   explicit English default and locale number/date helpers. `LanguageProvider`
+   exposes these to report components. The top-bar language selector writes
+   `lang` to the URL, making reloads, shared links and browser history persistent
+   without another storage preference. Unsupported/repeated language parameters
+   still produce query errors, with an English shell for unsupported codes.
+   Navigation, sidebar, breadcrumbs, top-bar controls/accessibility labels,
+   source-return action, footer and shared session headings are translated;
+   session dates use the selected locale in UTC. Language changes retain active
+   evidence, disclosure/scroll state, canonical IDs, empty rider selections,
+   pit/slow filters and theme. Nested source-return links adopt the newly selected
+   language; Back/Forward restores the language of the visited history entry.
+2. **Remaining static report UI:** migrate rider directory/search/profile,
+   championship and circuit headings/controls, session filters/weather labels,
+   results/timing/sector tables and comparison controls, chart titles/axes/units/
+   legends/tooltips/keyboard alternatives, evidence drawers/pagination,
+   loading/error/empty states, visual-context captions/alt text, and
+   `DetailSection`, `ResultStory`, `PageNotes` methodology/source copy.
+   These remain English, including locally constructed analytical narratives
+   in `data.ts`, `seasonCharts.ts` and `drillDown.ts`. Report bodies and page notes
+   are explicitly marked English for assistive technology during the staged
+   migration. Formatting helpers do not yet replace report-wide numeric,
+   lap-duration, birthday or championship-date formatting.
+3. **Dynamic API narratives:** localize backend-produced profile/season/result
+   stories, explanatory notes and API errors through a deliberate language
+   contract or stable message codes plus typed values. Never translate rider/
+   event/session/circuit IDs, class/category keys, source URLs or source evidence
+   prose by guessing. Coordinate this stage with the result-wording/data owners;
+   preserve approved snapshot wording, counts and null semantics.
+4. **Parity gate:** review Spanish/Italian terminology, exercise every report,
+   chart/accessibility state and cross-app source-return flow in all languages
+   and both themes before claiming full report localization. Release integration
+   and deployment remain separate gates; the first-stage shell is not full
+   Paddock language parity with Classic.
 
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are

@@ -62,6 +62,7 @@ describe('category selector and navigation', () => {
     expect(header).toContain('class="streamlit-link" href="https://motogp-data.com/?view=riders&amp;rider=')
     expect(header).toContain('Data analysis')
     expect(header).toContain('Open Data analysis in this report context')
+    expect(header).toContain('lang=en')
   })
 
   it('keeps an extinct category selectable alongside every lineage while resources load', () => {
@@ -79,12 +80,29 @@ describe('category selector and navigation', () => {
   it('does not label all-years circuit history with a default current season', () => {
     const markup = render('?view=circuits&circuit=exact-key&category=premier&lang=es')
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))
-    expect(header).toContain('Circuit history')
-    expect(header).toContain('All available years')
+    expect(header).toContain('Historia del circuito')
+    expect(header).toContain('Todos los años disponibles')
     expect(header).toContain('view=circuits')
     expect(header).toContain('circuit=exact-key')
     expect(header).toContain('lang=es')
     expect(header).not.toContain('aria-label="Season"')
+  })
+
+  it.each([
+    ['es', 'Los pilotos', 'Idioma', 'Análisis de datos', 'Actualizar datos', 'Español'],
+    ['it', 'I piloti', 'Lingua', 'Analisi dei dati', 'Aggiorna dati', 'Italiano'],
+  ])('localizes the %s shell without translating canonical route or API values', (language, riders, label, analysis, refresh, name) => {
+    const spy = vi.spyOn(api, 'useResource').mockReturnValue({ key: '', data: null, error: null, loading: true, retry: () => {} })
+    const html = render(`?view=riders&rider=exact-id&lang=${language}&riders=&clawpilotTheme=dark`)
+    expect(html).toContain(riders)
+    expect(html).toContain(`aria-label="${label}"`)
+    expect(html).toContain(analysis)
+    expect(html).toContain(`aria-label="${refresh}"`)
+    expect(html).toContain(name)
+    expect(html).toContain(`lang=${language}`)
+    expect(html).toContain('riders=&amp;')
+    expect(spy).toHaveBeenCalledWith('/api/riders/exact-id')
+    expect(html).not.toContain('all languages are still in Classic')
   })
 
   it('defaults to premier but offers recovery for invalid deep-linked categories', () => {

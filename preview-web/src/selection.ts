@@ -1,3 +1,5 @@
+import { isLanguage } from './i18n'
+
 export const categories = {
   premier: 'MotoGP / 500cc',
   intermediate: 'Moto2 / 250cc',
@@ -70,7 +72,7 @@ export function reportQueryError(params: URLSearchParams) {
     return 'The requested actual class is unsupported or inconsistent with the category family.'
   }
   if (params.has('circuit') && !params.get('circuit')?.trim()) return 'An exact, nonempty circuit identity is required.'
-  if (params.has('lang') && !['en', 'es', 'it'].includes(params.get('lang')!)) return 'The requested language key is unsupported.'
+  if (params.has('lang') && !isLanguage(params.get('lang'))) return 'The requested language key is unsupported.'
   if (selectedView(params) === 'circuits' && params.has('season')) {
     const year = Number(params.get('season'))
     if (!Number.isInteger(year) || year < 1949 || year > 3000) return 'The requested circuit-history season is invalid.'
