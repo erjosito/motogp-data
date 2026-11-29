@@ -163,6 +163,67 @@ def sample_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_modified_lap_comparison_and_explicit_empty_selection_survive_circuit_return(self):
+        def circuit_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = circuit_query
+        app = self.start_race_analysis()
+        defaults = app.multiselect(key="lap_r").value
+        self.assertGreater(len(defaults), 1)
+        modified = defaults[:-1]
+        for selection in (modified, []):
+            app.multiselect(key="lap_r").set_value(selection).run()
+            source_event = app.selectbox(key="sb_gp").value
+            source_session = app.selectbox(key="sb_sess").value
+            app.button(key="race_open_circuit").click().run()
+            self.assertFalse(app.exception)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="lap_r").value, selection)
+            self.assertEqual(app.selectbox(key="sb_gp").value, source_event)
+            self.assertEqual(app.selectbox(key="sb_sess").value, source_session)
+            figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+            lap_figures = [fig for fig in figures if fig["layout"].get("title", {}).get("text") ==
+                           get_translator("en")("lap_time_per_lap")]
+            if selection:
+                self.assertEqual(len(lap_figures), 1)
+                lap_chart = lap_figures[0]
+                self.assertEqual({trace["name"] for trace in lap_chart["data"]}, set(selection))
+                self.assertNotIn(defaults[-1], {trace["name"] for trace in lap_chart["data"]})
+            else:
+                self.assertFalse(lap_figures)
+
+    def test_distribution_and_rhythm_controls_survive_circuit_return_and_language_change(self):
+        def circuit_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            return rows
+        self.read_sql.side_effect = circuit_query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_distribution").run()
+        selection = app.multiselect(key="dist_r").value[:1]
+        app.multiselect(key="dist_r").set_value(selection)
+        app.radio(key="dist_chart_type").set_value("box_strip").run()
+        app.selectbox(key="language").set_value("🇪🇸 Español").run()
+        self.assertEqual(app.radio(key="dist_chart_type").value, "box_strip")
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.multiselect(key="dist_r").value, selection)
+        self.assertEqual(app.radio(key="dist_chart_type").value, "box_strip")
+        app.radio(key="view_nav_race").set_value("viz_rhythm").run()
+        app.slider(key="rhythm_n").set_value(2).run()
+        app.button(key="race_open_circuit").click().run()
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.slider(key="rhythm_n").value, 2)
+
     def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
