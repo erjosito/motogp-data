@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resultSourceRecords, savedSourceEvidence, sourceIdentity } from './sourceRecords'
+import { resultSourceRecords, savedChartPoints, savedSourceEvidence, sourceIdentity } from './sourceRecords'
+import { reportLanguage } from './reportNavigation'
 import { seasonSourceDetails } from './seasonSources'
 import { leadingPairChart, seasonCharts } from './seasonCharts'
 import type { Analysis, Championship, Standing } from './types'
@@ -17,6 +18,16 @@ const base: Championship = {
 }
 
 describe('faithful chart source actions', () => {
+  it('preserves bounded chart-point disclosure identities across language and source-return history', () => {
+    const source = 'category=intermediate&season=2026&view=championship'
+    const chartPoints = { source, points: { 'contender-points': { series: 7, point: 20 },
+      'leading-pair-margin': { series: 0, point: 20 } } }
+    expect(savedChartPoints(chartPoints)).toEqual(chartPoints)
+    expect(reportLanguage({ search: `?${source}`, scroll: 10512, chartPoints }, 'es')?.chartPoints).toEqual(chartPoints)
+    expect(savedChartPoints({ source, points: { gap: { series: 0, point: -1 } } })).toBeUndefined()
+    expect(savedChartPoints({ source, points: { gap: { series: '0', point: 1 } } })).toBeUndefined()
+    expect(savedChartPoints({ source, points: [] })).toBeUndefined()
+  })
   it('maps stacked and rest-of-field points to stable counted identities, not trace names', () => {
     const data = { ...base, story: { ...base.story, kind: 'consistency' as const } }
     const charts = seasonCharts(data).charts
