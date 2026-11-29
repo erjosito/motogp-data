@@ -75,6 +75,11 @@ TRANSLATIONS = {
         "it": "Foto: {creator} / Wikimedia Commons · [Fonte]({source}) · [CC BY-SA 4.0]({license}). Orientamento EXIF corretto, ritaglio, ridimensionamento e conversione WebP; anche l'immagine adattata è CC BY-SA 4.0. Nessuna approvazione implicita.",
     },
     "career_timeline_title": {"en": "Career by season and class", "es": "Trayectoria por temporada y categoría", "it": "Carriera per stagione e categoria"},
+    "classic_profile_season_evidence_method": {
+        "en": "Race-start inputs are imported RAC classifications; points inputs are all imported RAC/SPR classifications in this exact rider, season and class, including unavailable scores. Stored standings are separate rank evidence, never derived from these rows. Archive coverage is not guaranteed complete.",
+        "es": "Las entradas de participaciones son clasificaciones RAC importadas; las entradas de puntos son todas las clasificaciones RAC/SPR importadas de este piloto, temporada y categoría exactos, incluidos los puntos no disponibles. Las clasificaciones almacenadas son pruebas de posición independientes, nunca deducidas de estas filas. No se garantiza que el archivo esté completo.",
+        "it": "Gli input delle partecipazioni sono classifiche RAC importate; gli input dei punti sono tutte le classifiche RAC/SPR importate per questo pilota, stagione e categoria esatti, inclusi i punteggi non disponibili. Le classifiche memorizzate sono prove separate delle posizioni, mai ricavate da queste righe. La completezza dell'archivio non è garantita.",
+    },
     "career_view_classes": {"en": "Class timeline", "es": "Trayectoria por categoría", "it": "Carriera per categoria"},
     "career_view_positions": {"en": "Stored championship position", "es": "Posición del campeonato almacenada", "it": "Posizione in campionato memorizzata"},
     "career_position_method": {

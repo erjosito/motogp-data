@@ -640,6 +640,11 @@ The expanded-history views are available in Classic:
   final at import (`is_final`); neither chart establishes reviewed final-import
   confirmation for its stored snapshot. Race-result detail selects one
   season rather than overlaying every career season.
+  Career markers/title stars and per-season points bars select an exact
+  year/class, with the same keyboard selector for standings-only seasons.
+  The source panel separates imported RAC participation inputs, RAC/SPR points
+  inputs and stored rank evidence, pages classification rows in groups of 50,
+  and opens the exact championship or classified session with return context.
 - **History → Cross-Year → Champions by year and class** shows official final
   rank-one records only, with an adjustable era, actual classes, joint winners,
   source links and a years-as-rows option for narrow screens.

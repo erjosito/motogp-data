@@ -165,6 +165,8 @@ DEPENDENT_WIDGETS = (
     "grid_source_destination_page", "rel_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
+    "profile_season_source_destination_page", "profile_season_source_destination",
+    "profile_season_source_metric",
     "tc_tab", "constructor_source_group", "constructor_source_rider",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
@@ -252,6 +254,8 @@ VIEW_FILTER_KEYS = (
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
     "profile_season_destination", "_championship_class",
+    "_profile_season_chart", "_profile_season_source_scope", "_profile_season_actions_expanded",
+    "_profile_season_source_destination_page_scope",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -346,6 +350,8 @@ def open_circuit_report(name, place, family, year=None, actual_class=None):
 def open_season_report(year, category):
     actual = canonical_category(category)
     family = next(family for family, labels in CATEGORY_FAMILIES.items() if actual in labels)
+    if st.session_state.get("_filter_view") == "viz_profile":
+        st.session_state["_profile_season_actions_expanded"] = True
     navigate_report(st.session_state, "nav_season", "viz_championship", {
         "sel_year": int(year), "selected_category": family, "_category_scope": family,
         "_championship_class": actual,
@@ -380,13 +386,31 @@ def selected_race_record(points, records):
     return matches.iloc[0]
 
 
-def selected_chart_group(points, groups):
+def selected_chart_group(points, groups, *, identity_index=0):
     if len(points) != 1:
         return None
     values = points[0].get("customdata", [])
-    if not values or values[0] not in groups:
+    if not values or len(values) <= identity_index or values[identity_index] not in groups:
         raise ValueError("Chart selection does not identify one scoped source group")
-    return values[0]
+    return values[identity_index]
+
+
+def apply_profile_season_selection(selection, choices, channel, *, identity_index=0):
+    try:
+        selected = selected_chart_group(
+            selection["selection"]["points"], choices, identity_index=identity_index,
+        )
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    chart_state = st.session_state.setdefault("_profile_season_chart", {})
+    if selected is None:
+        chart_state.pop(channel, None)
+    elif chart_state.get(channel) != selected:
+        st.session_state["profile_season_destination"] = choices[selected]
+        st.session_state["profile_season_source_metric"] = "points" if channel == "points" else "races"
+        st.session_state["_profile_season_actions_expanded"] = True
+        chart_state[channel] = selected
 
 
 def page_source_records(records, key, chart_record=None, *, scope):
@@ -3794,6 +3818,22 @@ elif viz == "👤 Pilot Profile":
     position_view = career_view == "positions"
     st.caption(t("career_position_method" if position_view else "career_timeline_method"))
     timeline = career_seasons(races, career_finals)
+    season_choices = sorted(
+        {(int(row.season_year), row.category) for row in timeline.itertuples()}
+        | {(int(row.season_year), row.category) for row in race_sprint.itertuples()}
+    )
+    season_groups = {
+        json.dumps([year, category]): (year, category) for year, category in season_choices
+    }
+    season_source_scope = (pilot_id, filter_year, tuple(profile_categories), tuple(season_choices))
+    if st.session_state.get("_profile_season_source_scope") != season_source_scope:
+        for key in ("profile_season_destination", "_profile_season_chart",
+                    "_profile_season_actions_expanded", "profile_season_source_metric"):
+            st.session_state.pop(key, None)
+        st.session_state["_profile_season_source_scope"] = season_source_scope
+    timeline["_season_group"] = [
+        json.dumps([int(row.season_year), row.category]) for row in timeline.itertuples()
+    ]
     if not timeline.empty:
         fig = go.Figure()
         groups = timeline.groupby("category", sort=False) if position_view else [
@@ -3811,6 +3851,7 @@ elif viz == "👤 Pilot Profile":
                 name=label,
                 customdata=np.column_stack([
                     rows["races"], rows["wins"], rows["podiums"], rank_text, rows["category"],
+                    rows["_season_group"],
                 ]),
                 hovertemplate=(
                     "%{customdata[4]} · %{x}<br>" + t("race_starts") + ": %{customdata[0]}<br>"
@@ -3823,10 +3864,14 @@ elif viz == "👤 Pilot Profile":
             fig.add_trace(go.Scatter(
                 x=titles["season_year"].tolist(),
                 y=titles["position"].tolist() if position_view else titles["category"].tolist(),
-                mode="markers", customdata=titles["category"].tolist(),
+                mode="markers", customdata=np.column_stack([
+                    titles["races"], titles["wins"], titles["podiums"],
+                    titles["position"].map(lambda value: f"P{int(value)}"), titles["category"],
+                    titles["_season_group"],
+                ]),
                 marker=dict(size=14, symbol="star", color="#bf8e19", line=dict(color="#72520b", width=1)),
                 name=t("career_official_title"),
-                hovertemplate="%{customdata} · %{x}<extra>" + t("career_official_title") + "</extra>",
+                hovertemplate="%{customdata[4]} · %{x}<extra>" + t("career_official_title") + "</extra>",
             ))
         observed_years = sorted(int(year) for year in timeline["season_year"].unique())
         yaxis = dict(
@@ -3855,7 +3900,12 @@ elif viz == "👤 Pilot Profile":
             yaxis=yaxis,
             margin=dict(t=65), legend=dict(orientation="h", y=1.05, yanchor="bottom"),
         )
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", on_select="rerun", selection_mode="points",
+            key=f"profile_career_seasons_{season_source_scope}_{career_view}",
+        )
+        timeline_choices = {key: season_groups[key] for key in timeline["_season_group"]}
+        apply_profile_season_selection(selection, timeline_choices, "career", identity_index=5)
         if not career_finals.empty:
             with st.expander(t("career_official_rank")):
                 st.dataframe(career_finals[["season_year", "category", "position", "source_url"]].rename(columns={
@@ -3920,13 +3970,22 @@ elif viz == "👤 Pilot Profile":
     pts_yr = race_sprint.groupby(["season_year", "category"])["points"].agg(complete_points).reset_index()
     pts_yr.columns = ["Year", "Category", "Points"]
     pts_yr["Year"] = pts_yr["Year"].astype(str)
+    pts_yr["_season_group"] = [
+        json.dumps([int(row.Year), row.Category]) for row in pts_yr.itertuples()
+    ]
     if pts_yr["Points"].notna().any():
-        fig = px.bar(pts_yr.dropna(subset=["Points"]), x="Year", y="Points", title=t("season_points_title", pilot=pilot),
+        plotted_points = pts_yr.dropna(subset=["Points"])
+        fig = px.bar(plotted_points, x="Year", y="Points", title=t("season_points_title", pilot=pilot),
                      text="Points", color="Category", barmode="group",
-                     labels={"Category": t("category")})
+                     labels={"Category": t("category")}, custom_data=["_season_group"])
         fig.update_layout(height=350, xaxis_type="category")
         fig.update_traces(textposition="outside")
-        render_rider_chart(fig, pilot_id)
+        selection = render_rider_chart(
+            fig, pilot_id, key=f"profile_season_points_{season_source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
+        point_choices = {key: season_groups[key] for key in plotted_points["_season_group"]}
+        apply_profile_season_selection(selection, point_choices, "points")
     else:
         st.info(t("no_recorded_points"))
 
@@ -3972,14 +4031,46 @@ elif viz == "👤 Pilot Profile":
         season_stats.append(row)
     if season_stats:
         st.dataframe(pd.DataFrame(season_stats), width="stretch", hide_index=True)
-        with st.expander(t("explore_season_report")):
-            season_choices = [(row["Year"], row[t("category")]) for row in season_stats]
+    if season_choices:
+        with st.expander(t("explore_season_report"),
+                         expanded=bool(st.session_state.get("_profile_season_actions_expanded"))
+                         or st.session_state.get("profile_season_source_destination") is not None):
+            if st.session_state.get("profile_season_destination") not in season_choices:
+                st.session_state["profile_season_destination"] = season_choices[0]
             selected_season = st.selectbox(
                 t("season"), season_choices, key="profile_season_destination",
                 format_func=lambda choice: f"{choice[0]} · {choice[1]}",
             )
             st.button(t("home_explore_championship"), key="profile_open_championship",
                       on_click=open_season_report, args=selected_season)
+            source_year, source_class = selected_season
+            metrics = {"races": t("race_starts"), "points": t("points")}
+            source_metric = st.selectbox(
+                t("metric"), list(metrics), key="profile_season_source_metric",
+                format_func=metrics.get,
+            )
+            records = race_sprint[
+                race_sprint["season_year"].eq(source_year) & race_sprint["category"].eq(source_class)
+            ].copy()
+            if source_metric == "races":
+                records = records[records["session_type"].eq("RAC")]
+            st.caption(t("classic_profile_season_evidence_method"))
+            st.caption(t("contributing_record_count", count=len(records)))
+            standings = career_finals[
+                career_finals["season_year"].eq(source_year) & career_finals["category"].eq(source_class)
+            ]
+            if not standings.empty:
+                st.dataframe(standings[["season_year", "category", "position", "source_url"]],
+                             hide_index=True, width="stretch", column_config={
+                                 "source_url": st.column_config.LinkColumn(t("standings_source")),
+                             })
+            records = page_source_records(
+                records, "profile_season_source_destination",
+                scope=(season_source_scope, selected_season, source_metric),
+            )
+            st.dataframe(records[evidence_columns], hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "profile_season_source_destination")
 
     st.divider()
 
