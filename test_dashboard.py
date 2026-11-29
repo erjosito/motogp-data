@@ -8,6 +8,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 import numpy as np
@@ -617,7 +618,7 @@ class DashboardTests(unittest.TestCase):
             details = [table.value for table in app.dataframe if "median_input" in table.value]
             self.assertEqual(details[-1]["lap_time"].tolist(), ["invalid"])
             self.assertFalse(details[-1]["median_input"].any())
-            app.button(key="tyre_score_record_destination_open").click().run()
+            app.button(key="tyre_score_lap_source_destination_record_open").click().run()
             self.assertFalse(app.exception)
             self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["rider-1"])
             app.button(key="return_to_report").click().run()
@@ -652,7 +653,7 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(inputs["eligible_rider_gp"].any())
         record = ("por-race", "short-7", 5)
         app.selectbox(key="tyre_score_lap_source_destination").set_value(record).run()
-        app.button(key="tyre_score_record_destination_circuit").click().run()
+        app.button(key="tyre_score_lap_source_destination_record_circuit").click().run()
         self.assertFalse(app.exception)
         app.button(key="return_to_report").click().run()
         self.assertFalse(app.exception)
@@ -1747,11 +1748,14 @@ class DashboardTests(unittest.TestCase):
     def test_exact_lap_samples_preserve_cleaning_pages_raw_details_and_circuit_return(self):
         def lap_query(sql, conn=None, params=None):
             rows = sample_query(sql, conn, params)
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = rows["position"].map(lambda position: f"rider-{position}")
             if "SELECT event_id, short_name" in sql:
                 rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
                 rows["circuit_place"] = "Jerez"
             if "l.lap_number, l.lap_time" in sql:
                 template = rows.iloc[0].to_dict()
+                template.update(circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez")
                 rows = pd.DataFrame([
                     dict(template, lap_number=lap, lap_time="1:40.000",
                          t1=None if lap == 51 else "23.000")
@@ -1788,7 +1792,19 @@ class DashboardTests(unittest.TestCase):
                      if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
                      == get_translator("en")("lap_time_per_lap"))
         self.assertEqual(chart["data"][0]["customdata"][50], list(identity))
-        app.button(key="race_open_circuit").click().run()
+        link = next(item for item in app.get("link_button")
+                    if item.proto.label == get_translator("en")("open_race_paddock"))
+        query = parse_qs(urlsplit(link.proto.url).query)
+        self.assertEqual(query["session"], ["por-race"])
+        self.assertEqual(query["highlight"], ["rider-1"])
+        app.button(key="lap_source_destination_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["rider-1"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="lap_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
+        app.button(key="lap_source_destination_record_circuit").click().run()
         app.button(key="return_to_report").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.number_input(key="lap_source_destination_page").value, 2)
@@ -1817,6 +1833,68 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(app.number_input(key="lap_source_destination_page").value, 2)
             self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
+
+    def test_multi_session_lap_actions_use_the_exact_row_and_disable_unfinished_classification(self):
+        finished = True
+
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT c.position" in sql:
+                rows["rider_id"] = rows["position"].map(lambda position: f"rider-{position}")
+            if "SELECT session_id, session_type" in sql:
+                sprint = rows.iloc[0].to_dict()
+                sprint.update(session_id="por-sprint", session_label="Sprint", session_type="SPR")
+                rows = pd.concat([rows, pd.DataFrame([sprint])], ignore_index=True)
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, session_id=f"por-{part}", session_type=session_type,
+                         session=label, lap_number=lap, speed_kmh=350,
+                         session_status="FINISHED" if finished or part == "race" else "CANCELLED",
+                         lap_time="invalid" if part == "sprint" and lap == 24 else "1:40.000",
+                         is_pit=part == "sprint" and lap == 24)
+                    for part, session_type, label in [("race", "RAC", "Race"), ("sprint", "SPR", "Sprint")]
+                    for lap in range(1, 33)
+                ])
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_speed").run()
+        app.selectbox(key="sb_sess").set_value("All").run()
+        app.selectbox(key="speed_max_source_rider").set_value("Sample Rider 1").run()
+        app.number_input(key="speed_max_source_destination_page").set_value(2).run()
+        identity = ("por-sprint", "rider-1", 24)
+        app.selectbox(key="speed_max_source_destination").set_value(identity).run()
+        self.assertFalse(app.exception)
+        details = next(table.value for table in app.dataframe
+                       if "maximum_input" in table.value and len(table.value) == 1)
+        self.assertEqual(details["session_id"].tolist(), ["por-sprint"])
+        self.assertEqual(details["lap_time"].tolist(), ["invalid"])
+        self.assertTrue(details["is_pit"].all())
+        link = next(item for item in app.get("link_button")
+                    if item.proto.label == get_translator("en")("open_race_paddock"))
+        self.assertEqual(parse_qs(urlsplit(link.proto.url).query)["session"], ["por-sprint"])
+        app.button(key="speed_max_source_destination_record_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_sess").value, "Sprint")
+        self.assertEqual(app.session_state["_linked_session_scope"], "por-sprint")
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["rider-1"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_sess").value, "All")
+        self.assertEqual(app.number_input(key="speed_max_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="speed_max_source_destination").value, identity)
+        self.assertEqual(app.selectbox(key="speed_max_source_rider").value, "Sample Rider 1")
+        finished = False
+        st.cache_data.clear()
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.button(key="speed_max_source_destination_record_open").disabled)
+        link = next(item for item in app.get("link_button")
+                    if item.proto.label == get_translator("en")("open_race_paddock"))
+        self.assertTrue(link.proto.disabled)
+        self.assertEqual(app.selectbox(key="speed_max_source_destination").value, identity)
 
     def test_lap_selection_and_pager_require_exact_triples_across_name_collisions(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))

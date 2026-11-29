@@ -476,6 +476,13 @@ preserved, not interpreted as tyre age or proof of tyre replacements.
 Recorded tyre labels, raw lap identities, bounded pages and exact selection
 remain available through circuit-report return.
 
+Selecting an exact timing-source lap also exposes that row's session
+classification, physical circuit and Paddock counterpart. These actions use
+the selected session/rider identity, including in multi-session reports,
+without changing the parent calculation or the raw lap details. Returning
+restores the source metric, page and selected lap. Unfinished sessions retain
+their lap evidence but do not expose enabled classification actions.
+
 Lap Times cumulative-gap and Position Battle points select derived timing
 comparisons, not fabricated raw lap identities. Gap sources include every
 selected rider-name timing prefix; rank sources include all loaded timing

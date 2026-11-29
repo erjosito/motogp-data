@@ -199,7 +199,6 @@ DEPENDENT_WIDGETS = (
     "speed_sample_source_destination", "speed_sample_source_destination_page",
     "tyre_score_source_rider", "tyre_score_source_gp", "tyre_score_group_source_page",
     "tyre_score_lap_source_destination", "tyre_score_lap_source_destination_page",
-    "tyre_score_record_destination",
     "pilot_ranking", "pilot_source_group", "pilot_source_records",
     "pilot_source_destination", "pilot_source_destination_page",
     "pilot_title_source_destination_page", "pilot_title_source_destination",
@@ -334,7 +333,6 @@ VIEW_FILTER_KEYS = (
     "_tyre_score_source_chart", "_tyre_score_group_source_page_scope",
     "_tyre_score_group_source_page_chart", "_tyre_score_lap_source_destination_page_scope",
     "_tyre_score_lap_source_destination_page_chart", "_tyre_score_lap_source_destination_chart",
-    "_tyre_score_record_destination_chart",
     "_pilot_source_scope", "_pilot_source_chart", "_pilot_source_destination_page_scope",
     "_pilot_source_destination_page_chart", "_pilot_source_destination_chart",
     "_pilot_title_source_destination_page_scope", "_pilot_title_source_destination_page_chart",
@@ -612,11 +610,17 @@ def render_lap_details(records, key, chart_record=None):
         format_func=lambda value: f"{choices[value].rider} · {t('lap')} {value[2]} · {value[0]} · {value[1]}",
     )
     if identity is not None:
-        st.dataframe(records[
+        selected = records[
             records["session_id"].astype(str).eq(identity[0])
             & records["rider_id"].astype(str).eq(identity[1])
             & records["lap_number"].eq(identity[2])
-        ], hide_index=True, width="stretch")
+        ]
+        st.dataframe(selected, hide_index=True, width="stretch")
+        record = selected.iloc[0]
+        aliases = {"gp": "short_name", "session": "session_label"}
+        record = record.rename({source: target for source, target in aliases.items()
+                                if target not in record.index})
+        render_session_record(record, f"{key}_record")
 
 
 def render_lap_sources(records, key, *, scope, caption, chart_record=None, expanded=False):
@@ -660,6 +664,10 @@ def render_session_actions(records, key, chart_record=None):
         return
     record = choices[identity]
     st.dataframe(record.to_frame().T, hide_index=True, width="stretch")
+    render_session_record(record, key)
+
+
+def render_session_record(record, key):
     navigable = record.get("session_status") == "FINISHED"
     st.button(t("open_race_report"), key=f"{key}_open",
               on_click=open_session_report, args=(record.to_dict(),), disabled=not navigable)
@@ -2857,11 +2865,6 @@ elif viz == "🧙 Tyre Whisperers":
         render_lap_sources(
             inputs, "tyre_score_lap_source_destination", scope=scope,
             caption=t("classic_tyre_score_lap_evidence_method"))
-        identity = st.session_state.get("tyre_score_lap_source_destination")
-        if identity is not None:
-            record = inputs[inputs["session_id"].eq(identity[0]) & inputs["rider_id"].eq(identity[1])
-                            & inputs["lap_number"].eq(identity[2])]
-            render_session_actions(record, "tyre_score_record_destination", record.iloc[0])
 
 
 # =====================================================================
