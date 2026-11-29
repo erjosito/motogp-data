@@ -1044,6 +1044,10 @@ Season completion is recorded separately through 2026 (`season_activity` is
 operator confirmation does not certify standings finality or data completeness;
 2026 imports remain incomplete and are being updated.
 
+The 2026 Valencia event is separately marked complete by operator declaration.
+Its event completion status does not alter the official source status or verify
+standings finality or archive completeness.
+
 The official feed does not assert that a championship is final. `is_final` is
 legacy inferred metadata, not proof. A reviewer can explicitly confirm one
 actual source category after verifying an authoritative final classification and

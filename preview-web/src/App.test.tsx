@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import App, { ChampionshipContent, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
+import App, { ChampionshipContent, EventCompletionNotice, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
 import * as api from './api'
 import type { Championship, Lap, RiderProfile, SeasonLifecycle } from './types'
 
@@ -21,6 +21,15 @@ function render(search: string) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('distinguishes an operator-completed event from verified finality', () => {
+  const event = { event_id: 'val', short_name: 'VAL', event_name: 'Valencia',
+    circuit_name: null, country_name: null, date_end: null, completion_status: 'operator_declared_complete' as const }
+  const markup = renderToStaticMarkup(<EventCompletionNotice event={event} />)
+  expect(markup).toContain('Event completion confirmed by the operator')
+  expect(markup).toContain('Standings and archive coverage are recorded separately')
+  expect(renderToStaticMarkup(<EventCompletionNotice event={{ ...event, completion_status: 'unknown' }} />)).toBe('')
 })
 
 it('keeps timing takeaways scoped to selected samples and separates theoretical sums from all-rider benchmarks', () => {

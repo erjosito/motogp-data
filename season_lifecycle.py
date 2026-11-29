@@ -14,9 +14,16 @@ UNKNOWN = {"status": "unknown", "evidence": None}
 # any class's standings or archive coverage.
 ENDED_SEASONS = range(1949, 2027)
 
+# Operator declaration, not a claim about the official event status or standings.
+COMPLETED_EVENTS = {(2026, "723031d1-27bd-4467-b59c-4cb8f7e081ab")}
+
 
 def season_activity_status(year):
     return "ended" if year in ENDED_SEASONS else "unknown"
+
+
+def event_completion_status(year, event_id):
+    return "operator_declared_complete" if (year, str(event_id)) in COMPLETED_EVENTS else "unknown"
 
 
 def _digest(value):
