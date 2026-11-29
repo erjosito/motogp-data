@@ -504,14 +504,16 @@ throughout **Race Centre**, including a single GP's all-session view, and in
 expandable circuit panels in **History > Cross-Year > Circuit Pace Evolution**.
 All-GP aggregates do not display a misleading single-track outline. Each
 diagram retains its geometry source and license attribution; unmatched circuits
-show an explicit unavailable message rather than a guessed layout.
+omit the outline, its captions and any otherwise empty outline panel.
 
 Attendance means an explicitly reported MotoGP record, with year, weekend or
 race-day scope and source. The initial verified record is Le Mans:
 [311,797 over the 2025 GP weekend](https://www.motorsport.com/motogp/news/french-gp-breaks-moto-gp-attendance-record-in-2025/10721868/).
 Capacity, ordinary attendance and unverified or disputed historical estimates
-are not substituted. Missing facts, records and reusable geometry are shown
-explicitly; this is a curated snapshot, not a live all-time ranking.
+are not substituted. Missing circuit facts, attendance records and reusable
+geometry are omitted without placeholder messages; this is a curated snapshot,
+not a live all-time ranking. Race-result and timing coverage messages remain
+independent.
 
 Diagrams are original Plotly renderings of mapped raceway coordinates, with
 local longitude/latitude projection and equal axis scales. Geometry is
