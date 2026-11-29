@@ -614,6 +614,13 @@ dropping missing gaps or other positions. Year/metric markers and keyboard
 controls provide bounded exact classification/circuit actions and retained
 source state; existing zero/missing-gap calculations remain unchanged.
 
+Qualifying-to-Race gain sources retain the original validated qualifying-order
+proxy RAC population, not actual grids. Rider and annual sources explain means;
+all-input mode exposes complete eligibility, ranking and density cohorts.
+Missing finishes remain visible, with flags identifying mean and density inputs.
+Density bins are not assigned fabricated race identities. Exact classification
+actions and bounded source state preserve the selected group, page and row.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

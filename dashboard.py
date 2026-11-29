@@ -187,6 +187,7 @@ DEPENDENT_WIDGETS = (
     "champion_source_destination", "champion_source_destination_page",
     "competitiveness_source_year", "competitiveness_source_metric",
     "competitiveness_source_destination", "competitiveness_source_destination_page",
+    "gain_source_group", "gain_source_destination", "gain_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -322,6 +323,8 @@ VIEW_FILTER_KEYS = (
     "_competitiveness_source_scope", "_competitiveness_source_chart",
     "_competitiveness_source_destination_page_scope", "_competitiveness_source_destination_page_chart",
     "_competitiveness_source_destination_chart",
+    "_gain_source_scope", "_gain_source_chart", "_gain_source_destination_page_scope",
+    "_gain_source_destination_page_chart", "_gain_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -6679,7 +6682,9 @@ elif viz == "📈 Cross-Year":
 
         # Best gainers
         gainers = avg_gain.sort_values("avg_gained", ascending=False).head(15)
+        gainers["_source_group"] = [json.dumps(["rider", rider]) for rider in gainers["rider"]]
         fig = px.bar(gainers, x="rider", y="avg_gained", text="avg_gained",
+                     custom_data=["_source_group"],
                      title=t("best_race_starters_title"),
                      color="avg_gained", color_continuous_scale="RdYlGn",
                      labels={"avg_gained": t("avg_positions_gained"), "rider": ""})
@@ -6687,17 +6692,28 @@ elif viz == "📈 Cross-Year":
                           yaxis=dict(range=[min(0, gainers["avg_gained"].min() - 0.5),
                                             gainers["avg_gained"].max() * 1.2]))
         fig.update_traces(textposition="outside")
-        st.plotly_chart(fig, width="stretch")
+        source_scope = (selected_category, tuple(avg_gain["rider"]), tuple(qvr["Year"].unique()))
+        if st.session_state.get("_gain_source_scope") != source_scope:
+            st.session_state.update(gain_source_group=None, _gain_source_scope=source_scope, _gain_source_chart={})
+        gain_selection = st.plotly_chart(
+            fig, width="stretch", key=f"cross_gain_riders_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Trend: avg positions gained per year (top riders)
         st.subheader(t("positions_gained_trend"))
         top_riders = avg_gain.nlargest(8, "avg_gained")["rider"].tolist()
         yr_gain = qvr[qvr["rider"].isin(top_riders)].groupby(["Year", "rider"])["positions_gained"].mean().round(2).reset_index()
+        yr_gain["_source_group"] = [json.dumps(["year", row.Year, row.rider]) for row in yr_gain.itertuples()]
         fig2 = px.line(yr_gain, x="Year", y="positions_gained", color="rider", markers=True,
+                       custom_data=["_source_group"],
                        title=t("avg_gained_per_season_title"),
                        labels={"positions_gained": t("avg_gained_label")})
         fig2.update_layout(height=420, hovermode="x unified")
-        st.plotly_chart(fig2, width="stretch")
+        year_selection = st.plotly_chart(
+            fig2, width="stretch", key=f"cross_gain_years_{source_scope}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Scatter: grid pos vs finish pos for all data
         st.subheader(t("grid_vs_finish"))
@@ -6709,6 +6725,52 @@ elif viz == "📈 Cross-Year":
                            yaxis=dict(autorange="reversed"),
                            xaxis=dict(dtick=1), yaxis_dtick=1)
         st.plotly_chart(fig3, width="stretch")
+        groups = {"all": ("all", None, None)}
+        labels = {"all": t("gain_source_all")}
+        for row in avg_gain.itertuples():
+            group = json.dumps(["rider", row.rider])
+            groups[group] = ("rider", None, row.rider)
+            labels[group] = row.rider
+        for row in yr_gain.itertuples():
+            group = json.dumps(["year", row.Year, row.rider])
+            groups[group] = ("year", row.Year, row.rider)
+            labels[group] = f"{row.Year} · {row.rider}"
+        chart_state = st.session_state.setdefault("_gain_source_chart", {})
+        for channel, selection in (("riders", gain_selection), ("years", year_selection)):
+            try:
+                chosen = selected_chart_group(selection["selection"]["points"], groups)
+            except ValueError as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            if chosen is None:
+                chart_state.pop(channel, None)
+            elif chart_state.get(channel) != chosen:
+                st.session_state["gain_source_group"] = chosen
+                chart_state[channel] = chosen
+        if st.session_state.get("gain_source_group") not in groups:
+            st.session_state["gain_source_group"] = None
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("gain_source_method"))
+            chosen = st.selectbox(
+                t("metric"), list(groups), index=None, key="gain_source_group", format_func=labels.get,
+            )
+            if chosen is not None:
+                mode, year, rider = groups[chosen]
+                records = qvr.copy()
+                if mode != "all":
+                    records = records[records["rider"].eq(rider)].copy()
+                if mode == "year":
+                    records = records[records["Year"].eq(year)].copy()
+                records["gain_input"] = records["positions_gained"].notna()
+                records["density_input"] = records["grid_pos"].notna() & records["finish_pos"].notna()
+                records["eligible_rider_input"] = records["rider"].isin(avg_gain["rider"])
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "gain_source_destination", scope=(source_scope, chosen),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_session_actions(records, "gain_source_destination")
 
     # --- DNF & Safety Trends ---
     elif cross == t("cross_dnf_safety"):

@@ -288,6 +288,17 @@ def sample_grid_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_gain_query(sql, conn=None, params=None):
+    rows = sample_grid_query(sql, conn, params)
+    if "c.position AS finish_pos, c.status" in sql:
+        race = rows[rows["session_type"].eq("RAC")]
+        rows = pd.concat([
+            race.assign(session_id="por-race" if index == 19 else f"aaa-{index:03d}")
+            for index in range(20)
+        ], ignore_index=True)
+    return rows
+
+
 def sample_reliability_query(sql, conn=None, params=None):
     if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
         rows = pd.DataFrame([
@@ -1540,6 +1551,69 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.number_input(key="competitiveness_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="competitiveness_source_destination").value, record)
+
+    def test_gain_sources_keep_full_eligibility_missing_finishes_and_annual_mean_inputs(self):
+        self.read_sql.side_effect = sample_gain_query
+        native_plotly = st.plotly_chart
+
+        def select_rider(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_gain_riders_"):
+                return {"selection": {"points": [{"customdata": [json.dumps(["rider", "Shared Name"])]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_rider):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_qualifying_race")},
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            records = app.dataframe[0].value
+            self.assertEqual(len(records), 40)
+            self.assertEqual(set(records["rider_id"]), {"a", "b"})
+            self.assertEqual(records["gain_input"].sum(), 20)
+            self.assertEqual(records["density_input"].sum(), 20)
+            self.assertEqual(records["finish_pos"].isna().sum(), 20)
+            self.assertTrue(records["eligible_rider_input"].all())
+            app.selectbox(key="gain_source_group").set_value(
+                json.dumps(["year", "2026", "Shared Name"]),
+            ).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.dataframe[0].value), 40)
+            app.selectbox(key="gain_source_group").set_value("all").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="gain_source_group").value, "all")
+            self.assertEqual(len(app.dataframe[0].value), 50)
+            self.assertTrue(any("60" in item.value for item in app.caption))
+
+    def test_gain_all_inputs_keep_page_two_and_exact_missing_finish_record_return(self):
+        self.read_sql.side_effect = sample_gain_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_qualifying_race")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="gain_source_group").set_value("all").run()
+        app.number_input(key="gain_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(len(app.dataframe[0].value), 10)
+        record = ("por-race", "b")
+        app.selectbox(key="gain_source_destination").set_value(record).run()
+        app.button(key="gain_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["b"])
+        self.assertTrue(app.dataframe[0].value["points"].isna().all())
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="gain_source_group").value, "all")
+        self.assertEqual(app.number_input(key="gain_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="gain_source_destination").value, record)
 
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
