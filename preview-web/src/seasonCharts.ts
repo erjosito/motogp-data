@@ -208,7 +208,7 @@ export function seasonCharts(data: Championship, i18n: Localizer = localizer('en
   const flagged = official && (data.official_points_inconsistent || Boolean(data.points_warning))
   const gapsAvailable = data.standings.every((rider) => rider.gap != null && Number.isFinite(rider.gap) && rider.gap >= 0)
   if (flagged || !gapsAvailable) {
-    return { layout: flagged ? 'source-verification' : t("standings"), charts: suppliedScores(data, i18n) }
+    return { layout: flagged ? 'source-verification' : 'standings', charts: suppliedScores(data, i18n) }
   }
   const kind = data.story.kind
   const featured = kind === 'comeback' && data.comeback?.rider_id === MARC_ID && data.comeback.verified_102

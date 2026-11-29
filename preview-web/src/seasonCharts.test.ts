@@ -25,6 +25,18 @@ function championship(standings: Standing[], extra: Partial<Championship> = {}):
 }
 
 describe('evidence-led season chart pairs', () => {
+  it.each(['en', 'es', 'it'] as const)('preserves the missing-gap layout code in %s while localizing display metadata', (language) => {
+    const standings = [standing('source-first', 46.5, 1, { gap: null }),
+      standing('source-second', 41.25, 2, { gap: null })]
+    const data = championship(standings, { standings })
+    const before = structuredClone(data)
+    const chart = seasonCharts(data, localizer(language))
+    expect(chart.layout).toBe('standings')
+    expect(chart.charts.map(item => item.id)).toEqual(['supplied-scores', 'rank-versus-supplied-score'])
+    if (language !== 'en') expect(chart.charts[0].title).not.toBe(seasonCharts(data).charts[0].title)
+    expect(data).toEqual(before)
+  })
+
   it('replaces the field-gap lollipop with all-GP cumulative curves for the eight displayed contenders', () => {
     const standings = Array.from({ length: 10 }, (_, index) => standing(`stable-${index}`, 100 - index, index + 1))
     const history = ['THA', 'NED', 'VAL'].map((event, index) => {
