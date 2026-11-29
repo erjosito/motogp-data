@@ -85,17 +85,18 @@ than silently selecting an alternative identity.
    evidence, disclosure/scroll state, canonical IDs, empty rider selections,
    pit/slow filters and theme. Nested source-return links adopt the newly selected
    language; Back/Forward restores the language of the visited history entry.
-2. **Remaining static report UI:** migrate rider directory/search/profile,
-   championship and circuit headings/controls, session filters/weather labels,
-   results/timing/sector tables and comparison controls, chart titles/axes/units/
-   legends/tooltips/keyboard alternatives, evidence drawers/pagination,
-   loading/error/empty states, visual-context captions/alt text, and
-   `DetailSection`, `ResultStory`, `PageNotes` methodology/source copy.
-   These remain English, including locally constructed analytical narratives
-   in `data.ts`, `seasonCharts.ts` and `drillDown.ts`. Report bodies and page notes
-   are explicitly marked English for assistive technology during the staged
-   migration. Formatting helpers do not yet replace report-wide numeric,
-   lap-duration, birthday or championship-date formatting.
+2. **Static report UI (implemented):** `reportMessages.ts` supplies typed
+   English, Spanish and Italian report messages. Rider directory/profile,
+   championship and circuit controls, results/timing/sector tables, comparison
+   controls, chart metadata/units, keyboard alternatives, evidence drawers,
+   pagination, visual-context captions and methodology now use the catalog.
+   Locally constructed lap/sector takeaways and chart-point descriptions are
+   localized without changing scoring, selection or null semantics. Dates use
+   UTC; numbers and lap-duration decimals use the selected locale. Plotly
+   substitution tokens stay intact and its numeric separators match the
+   language. Evidence focus uses stable `data-evidence` identities rather than
+   translated accessible names. Report language follows the selected locale.
+   Canonical source labels, names, statuses and quoted evidence remain unchanged.
 3. **Dynamic API narratives:** localize backend-produced profile/season/result
    stories, explanatory notes and API errors through a deliberate language
    contract or stable message codes plus typed values. Never translate rider/

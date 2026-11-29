@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { profilePath, reportQueryError, selectedCategory } from './selection'
 import type { Category } from './selection'
 import type { Round } from './types'
+import { localizer, selectedLanguage } from './i18n'
 
 export type EvidenceMetric = 'gp_wins' | 'gp_podiums' | 'gp_other_podiums' | 'gp_appearances' | 'sprint_wins' | 'sprint_appearances'
 
@@ -127,7 +128,7 @@ export function createEvidenceFocus(label: string) {
         ? document.activeElement : null
       frame = window.requestAnimationFrame(() => {
         frame = undefined
-        const panel = document.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
+        const panel = document.querySelector<HTMLElement>(`section[data-evidence="${label}"]`)
         panel?.scrollIntoView({ block: 'start' })
         panel?.focus({ preventScroll: true })
       })
@@ -228,14 +229,15 @@ export function writeEvidence(riderId: string, scope: EvidenceScope | undefined,
 export function sessionPoint(round: Round, riderId: string, season: number, category: Category,
   current: URLSearchParams, value: number, measure: 'margin' | 'session' = 'margin'): PointDetail | null {
   if (!round.event_id || !round.session_id) return null
+  const { t, number } = localizer(selectedLanguage(current))
   return {
     title: `${round.label} · ${round.type}`,
-    description: measure === 'session' ? `${value} imported session points. Counts may be incomplete; source adjustments are not inferred.`
-      : `${value} points relative to the strongest imported rival after this exact session; a margin is not points earned in this race.`,
-    links: [{ label: 'Open exact session classification', href: profilePath(current, {
+    description: measure === 'session' ? t('{value} imported session points. Counts may be incomplete; source adjustments are not inferred.', { value: number(value) })
+      : t('{value} points relative to the strongest imported rival after this exact session; a margin is not points earned in this race.', { value: number(value) }),
+    links: [{ label: t('Open exact session classification'), href: profilePath(current, {
       view: 'results', season: String(season), category, event: round.event_id, session: round.session_id,
       highlight: riderId,
-    }) }, { label: 'Rider profile', href: profilePath(current, { view: 'riders', rider: riderId }) }],
+    }) }, { label: t('Rider profile'), href: profilePath(current, { view: 'riders', rider: riderId }) }],
   }
 }
 

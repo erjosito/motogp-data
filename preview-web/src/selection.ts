@@ -1,4 +1,4 @@
-import { isLanguage } from './i18n'
+import { isLanguage, localizer, selectedLanguage } from './i18n'
 
 export const categories = {
   premier: 'MotoGP / 500cc',
@@ -61,21 +61,22 @@ export function classicPath(base: string, params: URLSearchParams) {
 }
 
 export function reportQueryError(params: URLSearchParams) {
+  const { t } = localizer(selectedLanguage(params))
   for (const key of reportKeys) {
-    if (params.getAll(key).length > 1) return `Repeated ${key} parameters are ambiguous. Open a link with one exact value.`
+    if (params.getAll(key).length > 1) return t('Repeated {key} parameters are ambiguous. Open a link with one exact value.', { key })
   }
   const actualClasses: Record<string, Category> = { MotoGP: 'premier', '500cc': 'premier', Moto2: 'intermediate',
     '250cc': 'intermediate', Moto3: 'lightweight', '125cc': 'lightweight', '350cc': '350cc', '50cc': '50cc', '80cc': '80cc' }
   const actual = params.get('class')
   if (actual != null && (!Object.hasOwn(actualClasses, actual) ||
       (params.has('category') && selectedCategory(params.get('category')) !== actualClasses[actual]))) {
-    return 'The requested actual class is unsupported or inconsistent with the category family.'
+    return t('The requested actual class is unsupported or inconsistent with the category family.')
   }
-  if (params.has('circuit') && !params.get('circuit')?.trim()) return 'An exact, nonempty circuit identity is required.'
-  if (params.has('lang') && !isLanguage(params.get('lang'))) return 'The requested language key is unsupported.'
+  if (params.has('circuit') && !params.get('circuit')?.trim()) return t('An exact, nonempty circuit identity is required.')
+  if (params.has('lang') && !isLanguage(params.get('lang'))) return t('The requested language key is unsupported.')
   if (selectedView(params) === 'circuits' && params.has('season')) {
     const year = Number(params.get('season'))
-    if (!Number.isInteger(year) || year < 1949 || year > 3000) return 'The requested circuit-history season is invalid.'
+    if (!Number.isInteger(year) || year < 1949 || year > 3000) return t('The requested circuit-history season is invalid.')
   }
   return null
 }

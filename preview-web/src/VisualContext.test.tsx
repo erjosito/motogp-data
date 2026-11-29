@@ -72,7 +72,7 @@ describe('rider visual context', () => {
       key: 'biography', loading: false, error: null, retry: () => {}, data: enrichment,
     })
     const html = renderToStaticMarkup(<RiderVisualContext rider={rider} />)
-    expect(html).toContain('Feb 17, 1993')
+    expect(html).toContain('17 Feb 1993')
     expect(html).toContain('Cervera, Spain')
     expect(html).toContain('not a historical measurement')
     expect(html).toContain('Biography source')

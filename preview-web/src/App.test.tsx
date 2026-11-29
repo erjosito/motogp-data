@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import App, { ChampionshipContent, LapComparison, RiderProfileContent, SectorAnalysis } from './App'
 import * as api from './api'
 import type { Championship, Lap, RiderProfile, SeasonLifecycle } from './types'
+import LanguageProvider from './LanguageProvider'
 
 const reviewedFinal: SeasonLifecycle = {
   status: 'official_final',
@@ -21,6 +22,32 @@ function render(search: string) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it.each(['es', 'it'] as const)('localizes %s timing reports without changing riders, millisecond comparisons or missing sectors', (language) => {
+  const riders = [{ rider_id: 'canonical-one', rider: 'First Rider', number: 1 },
+    { rider_id: 'canonical-two', rider: 'Second Rider', number: 2 }]
+  const laps: Lap[] = riders.flatMap((rider, index) => [1, 2].map(lap_number => ({
+    ...rider, lap_number, lap_seconds: 100 + index * 4 + lap_number, sectors: [20 + index, 25, 30, 25],
+    speed_kmh: null, is_pit: false, run_number: 1, front_tyre: null, rear_tyre: null,
+  })))
+  const scope = 'Canonical event / RAC'
+  const pace = renderToStaticMarkup(<LanguageProvider language={language}>
+    <LapComparison laps={laps} riders={riders} theme="dark" scope={scope} />
+  </LanguageProvider>)
+  expect(pace).toContain('4,000s')
+  expect(pace).toContain('1:41,500')
+  expect(pace).toContain('First Rider')
+  expect(pace).toContain('Second Rider')
+  expect(pace).toContain(scope)
+  expect(pace).toContain(language === 'es' ? 'más rápida' : 'più veloce')
+  expect(pace).not.toContain('quicker than')
+  const sector = renderToStaticMarkup(<LanguageProvider language={language}>
+    <SectorAnalysis laps={laps.map(lap => ({ ...lap, sectors: [20, 25, 30, null] }))}
+      allLaps={laps} riders={riders} scope={scope} />
+  </LanguageProvider>)
+  expect(sector).toContain(language === 'es' ? 'sectores ausentes no son cero' : 'settori mancanti non valgono zero')
+  expect(sector).not.toContain('missing sectors are not zero')
 })
 
 it('keeps timing takeaways scoped to selected samples and separates theoretical sums from all-rider benchmarks', () => {

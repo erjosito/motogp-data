@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { reportMessages } from './reportMessages'
 
 export const languages = { en: 'English', es: 'Español', it: 'Italiano' } as const
 export type Language = keyof typeof languages
@@ -13,7 +14,7 @@ export function selectedLanguage(params: URLSearchParams): Language {
   return isLanguage(value) ? value : 'en'
 }
 
-export const english = {
+const shellEnglish = {
   'nav.riders': 'The riders',
   'nav.championship': 'The title fight',
   'nav.results': 'Session results',
@@ -54,7 +55,7 @@ export const english = {
   'session.inside': 'INSIDE THE WEEKEND',
 } as const
 
-export type MessageKey = keyof typeof english
+type ShellKey = keyof typeof shellEnglish
 const spanish = {
   'nav.riders': 'Los pilotos',
   'nav.championship': 'La lucha por el título',
@@ -94,7 +95,7 @@ const spanish = {
   'shell.footer': 'Vista previa del motor · {language}',
   'shell.sources': 'API oficial, PDF de tiempos y archivos etiquetados',
   'session.inside': 'DENTRO DEL FIN DE SEMANA',
-} satisfies Record<MessageKey, string>
+} satisfies Record<ShellKey, string>
 
 const italian = {
   'nav.riders': 'I piloti',
@@ -135,10 +136,19 @@ const italian = {
   'shell.footer': 'Anteprima del motore · {language}',
   'shell.sources': 'API ufficiale, PDF dei tempi e archivi etichettati',
   'session.inside': 'DENTRO IL WEEKEND',
-} satisfies Record<MessageKey, string>
+} satisfies Record<ShellKey, string>
 
-export const messages = { en: english, es: spanish, it: italian }
-type Placeholders<S extends string> = S extends `${string}{${infer P}}${infer Rest}` ? P | Placeholders<Rest> : never
+type ReportKey = keyof typeof reportMessages
+const reportEnglish = Object.fromEntries(Object.keys(reportMessages).map(key => [key, key])) as { [K in ReportKey]: K }
+const reportSpanish = Object.fromEntries(Object.entries(reportMessages).map(([key, value]) => [key, value.es])) as Record<ReportKey, string>
+const reportItalian = Object.fromEntries(Object.entries(reportMessages).map(([key, value]) => [key, value.it])) as Record<ReportKey, string>
+export const english = { ...shellEnglish, ...reportEnglish }
+export type MessageKey = keyof typeof english
+export const messages = {
+  en: english, es: { ...spanish, ...reportSpanish }, it: { ...italian, ...reportItalian },
+}
+type Placeholders<S extends string> = S extends `${infer Prefix}{${infer P}}${infer Rest}`
+  ? (Prefix extends `${string}%` ? never : P) | Placeholders<Rest> : never
 type Values<K extends MessageKey> = Record<Placeholders<typeof english[K]>, string | number>
 
 export function localizer(language: Language) {
@@ -148,7 +158,7 @@ export function localizer(language: Language) {
     t<K extends MessageKey>(key: K, ...args: Placeholders<typeof english[K]> extends never ? [] : [Values<K>]): string {
       const template = messages[language][key]
       const values: Record<string, string | number> = args[0] ?? {}
-      return template.replace(/\{([^}]+)\}/g, (_, name: string) => {
+      return template.replace(/(?<!%)\{([^}]+)\}/g, (_, name: string) => {
         if (!Object.hasOwn(values, name)) throw new Error(`Missing translation value: ${key}.${name}`)
         return String(values[name])
       })
@@ -162,6 +172,7 @@ export function localizer(language: Language) {
   }
 }
 
+export type Localizer = ReturnType<typeof localizer>
 export const I18nContext = createContext(localizer('en'))
 export function useI18n() {
   return useContext(I18nContext)
