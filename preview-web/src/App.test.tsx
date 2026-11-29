@@ -47,6 +47,23 @@ it('keeps timing takeaways scoped to selected samples and separates theoretical 
 })
 
 describe('category selector and navigation', () => {
+  it.each([
+    ['en', 'Data analysis'],
+    ['es', 'Análisis de datos'],
+    ['it', 'Analisi dei dati'],
+  ])('uses the same %s Data analysis label and context for both Classic shortcuts', (language, label) => {
+    const html = render(`?view=results&season=2026&category=premier&event=exact-event&session=exact-session&riders=&lang=${language}`)
+    const sidebar = html.match(/<a class="classic-link"([^>]+)>([^<]+)/)
+    const header = html.match(/<a class="streamlit-link"([^>]+)>([^<]+)/)
+    expect(sidebar?.[2]).toBe(label)
+    expect(header?.[2]).toBe(label)
+    expect(sidebar?.[1].match(/href="([^"]+)"/)?.[1]).toBe(header?.[1].match(/href="([^"]+)"/)?.[1])
+    expect(sidebar?.[1]).toContain('target="_blank" rel="noreferrer"')
+    expect(sidebar?.[1]).toContain('session=exact-session')
+    expect(sidebar?.[1]).toContain(`lang=${language}`)
+    expect(html).not.toContain('Classic (Streamlit)')
+  })
+
   it('exposes Data analysis in the always-visible top bar', () => {
     const markup = render('?clawpilotTheme=dark')
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'))

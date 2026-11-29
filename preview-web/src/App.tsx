@@ -753,7 +753,7 @@ export default function App() {
           <Icon size={19} /><span>{t(`nav.${id}`)}</span>{view === id && <ChevronRight size={15} className="nav-chevron" />}
         </a>)}</nav>
         <div className="sidebar-bottom"><span className="preview-tag">{t('shell.preview')}</span><h3>{t('shell.people')}</h3><p>{t('shell.description')}</p>
-          {!queryError && <a className="classic-link" href={classicContext} target="_blank" rel="noreferrer">Classic (Streamlit)<ArrowUpRight size={16} aria-hidden="true" /></a>}
+          {!queryError && <a className="classic-link" href={classicContext} target="_blank" rel="noreferrer">{t('shell.analysis')}<ArrowUpRight size={16} aria-hidden="true" /></a>}
           <div className="sidebar-foot"><Gauge size={14} /><span>{t('shell.readOnly')}</span></div>
         </div>
       </div>
