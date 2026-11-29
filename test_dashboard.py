@@ -440,7 +440,123 @@ def sample_career_comparison_query(sql, conn=None, params=None):
     return sample_efficiency_query(sql, conn, params)
 
 
+def sample_tyre_score_query(sql, conn=None, params=None):
+    if "SELECT e.short_name AS gp" in sql and "l.is_pit = 0" in sql:
+        groups = [
+            ("POR", "rider-1", 1, [100, 100, 102, 102, 106, 106, 150, None]),
+            ("POR", "rider-2", 2, [100] * 6),
+            ("POR", "rider-3", 3, [101] * 5),
+            ("USA", "rider-1", 1, [100, 100, 101, 101, 102, 102]),
+            ("QAT", "rider-1", 1, [100] * 6),
+        ]
+        return pd.DataFrame([
+            dict(gp=gp, short_name=gp, date_end=f"2026-0{5 + ['POR', 'USA', 'QAT'].index(gp)}-01",
+                 session_id=f"{gp.lower()}-race", rider=f"Sample Rider {number}", rider_id=identity,
+                 event_id=gp.lower(), season_year=2026, season=2026, category="MotoGP",
+                 session="Race", session_label="Race", session_type="RAC", session_status="FINISHED",
+                 circuit_name="Circuito de Jerez - Ángel Nieto", circuit_place="Jerez",
+                 lap_number=lap, lap_time="invalid" if seconds is None else f"0:{seconds:.3f}",
+                 speed_kmh=320, is_pit=False, t1="23.000", t2="30.000", t3="16.000", t4="34.000",
+                 run_number=1, front_tyre=None, rear_tyre=None)
+            for gp, identity, number, times in groups for lap, seconds in enumerate(times, 1)
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["rider-1", "rider-2", "rider-3"]
+    return rows
+
+
 class DashboardTests(unittest.TestCase):
+    def test_tyre_score_sources_keep_unplotted_field_comparators_cutoff_and_thirds(self):
+        self.read_sql.side_effect = sample_tyre_score_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        native_plotly = st.plotly_chart
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("tyre_whisperer_scores_"):
+                self.assertEqual(figure.data[0].x.tolist(), ["Sample Rider 1"])
+                self.assertEqual(figure.data[0].y.tolist(), [-1])
+                self.assertEqual(figure.data[0].customdata.tolist(), [["Sample Rider 1"]])
+                return {"selection": {"points": [{"customdata": ["Sample Rider 1"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.radio(key="view_nav_riders").set_value("viz_tyrewhisp").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="tyre_score_source_rider").value, "Sample Rider 1")
+            groups = next(table.value for table in app.dataframe if "field_avg_deg" in table.value)
+            self.assertEqual(len(groups), 4)
+            self.assertIn("Sample Rider 2", groups["rider"].tolist())
+            inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+            self.assertEqual(len(inputs), 31)
+            self.assertEqual(inputs["median_input"].sum(), 30)
+            self.assertEqual(inputs["score_input"].sum(), 24)
+            self.assertEqual(inputs["first_third_input"].sum(), 8)
+            self.assertEqual(inputs["last_third_input"].sum(), 8)
+            app.selectbox(key="tyre_score_source_gp").set_value("POR").run()
+            groups = next(table.value for table in app.dataframe if "field_avg_deg" in table.value)
+            self.assertEqual(groups["field_avg_deg"].tolist(), [3, 3])
+            self.assertEqual(groups["degradation"].tolist(), [6, 0])
+            inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+            self.assertEqual(len(inputs), 19)
+            slow = inputs[inputs["rider_id"].eq("rider-1") & inputs["lap_number"].eq(7)].iloc[0]
+            self.assertTrue(slow["median_input"])
+            self.assertFalse(slow["score_input"])
+            self.assertAlmostEqual(slow["cutoff_sec"], 112.2)
+            short = inputs[inputs["rider_id"].eq("rider-3")]
+            self.assertFalse(short["eligible_rider_gp"].any())
+            self.assertFalse(short["score_input"].any())
+            record = ("por-race", "rider-1", 8)
+            app.selectbox(key="tyre_score_lap_source_destination").set_value(record).run()
+            details = [table.value for table in app.dataframe if "median_input" in table.value]
+            self.assertEqual(details[-1]["lap_time"].tolist(), ["invalid"])
+            self.assertFalse(details[-1]["median_input"].any())
+            app.button(key="tyre_score_record_destination_open").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["rider-1"])
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, "POR")
+            self.assertEqual(app.selectbox(key="tyre_score_lap_source_destination").value, record)
+            self.assertEqual(app.selectbox(key="tyre_score_source_rider").value, "Sample Rider 1")
+
+    def test_tyre_score_full_eligibility_inputs_keep_bounded_page_two_circuit_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_tyre_score_query(sql, conn, params)
+            if "SELECT e.short_name AS gp" in sql and "l.is_pit = 0" in sql:
+                original = rows[rows["rider_id"].eq("rider-3")].iloc[0].to_dict()
+                rows = pd.concat([rows, pd.DataFrame([
+                    dict(original, rider_id=f"short-{identity}", rider=f"Short {identity}", lap_number=lap)
+                    for identity in range(1, 8) for lap in range(1, 6)
+                ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_riders").run()
+        app.radio(key="view_nav_riders").set_value("viz_tyrewhisp").run()
+        app.selectbox(key="tyre_score_source_rider").set_value("Sample Rider 1").run()
+        app.selectbox(key="tyre_score_source_gp").set_value("POR").run()
+        self.assertFalse(app.exception)
+        inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+        self.assertEqual(len(inputs), 50)
+        app.number_input(key="tyre_score_lap_source_destination_page").set_value(2).run()
+        inputs = next(table.value for table in app.dataframe if "median_input" in table.value)
+        self.assertEqual(len(inputs), 4)
+        self.assertFalse(inputs["eligible_rider_gp"].any())
+        record = ("por-race", "short-7", 5)
+        app.selectbox(key="tyre_score_lap_source_destination").set_value(record).run()
+        app.button(key="tyre_score_record_destination_circuit").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="tyre_score_lap_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="tyre_score_lap_source_destination").value, record)
+        self.assertEqual(app.selectbox(key="tyre_score_source_gp").value, "POR")
+
     def test_career_comparison_annual_inputs_preserve_qualifying_denominators_and_return(self):
         self.read_sql.side_effect = sample_career_comparison_query
         app = self.start_app()

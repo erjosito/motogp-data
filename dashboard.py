@@ -191,6 +191,9 @@ DEPENDENT_WIDGETS = (
     "sector_min_source_destination", "sector_min_source_destination_page",
     "speed_max_source_rider", "speed_max_source_destination", "speed_max_source_destination_page",
     "speed_sample_source_destination", "speed_sample_source_destination_page",
+    "tyre_score_source_rider", "tyre_score_source_gp", "tyre_score_group_source_page",
+    "tyre_score_lap_source_destination", "tyre_score_lap_source_destination_page",
+    "tyre_score_record_destination",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -313,6 +316,10 @@ VIEW_FILTER_KEYS = (
     "_speed_max_source_destination_page_chart", "_speed_max_source_destination_chart",
     "_speed_sample_source_destination_page_scope", "_speed_sample_source_destination_page_chart",
     "_speed_sample_source_destination_chart",
+    "_tyre_score_source_chart", "_tyre_score_group_source_page_scope",
+    "_tyre_score_group_source_page_chart", "_tyre_score_lap_source_destination_page_scope",
+    "_tyre_score_lap_source_destination_page_chart", "_tyre_score_lap_source_destination_chart",
+    "_tyre_score_record_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -2593,7 +2600,12 @@ elif viz == "🧙 Tyre Whisperers":
     # Load all race laps for the season
     race_laps = premier_q("""
         SELECT e.short_name AS gp, e.date_end, s.session_id,
-            r.full_name AS rider, l.lap_number, l.lap_time, l.speed_kmh
+            r.full_name AS rider, l.rider_id, l.lap_number, l.lap_time, l.speed_kmh,
+            e.event_id, e.season_year, e.season_year AS season, e.short_name,
+            s.category, s.session_label, s.session_label AS session,
+            s.session_type, s.status AS session_status,
+            e.circuit_name, e.circuit_place, l.is_pit,
+            l.t1, l.t2, l.t3, l.t4, l.run_number, l.front_tyre, l.rear_tyre
         FROM laps l
         JOIN riders r ON l.rider_id = r.rider_id
         JOIN sessions s ON l.session_id = s.session_id
@@ -2607,9 +2619,14 @@ elif viz == "🧙 Tyre Whisperers":
         st.info(t("no_race_lap_data")); st.stop()
 
     race_laps["lap_sec"] = race_laps["lap_time"].apply(lap_to_sec)
+    source_laps = race_laps.copy()
+    source_laps["median_input"] = source_laps["lap_sec"].notna()
+    for column in ("eligible_rider_gp", "score_input", "first_third_input", "last_third_input"):
+        source_laps[column] = False
     race_laps = race_laps.dropna(subset=["lap_sec"])
     # Remove outliers (slow laps from incidents)
     med = race_laps.groupby(["gp", "rider"])["lap_sec"].transform("median")
+    source_laps.loc[med.index, "cutoff_sec"] = med * 1.10
     race_laps = race_laps[race_laps["lap_sec"] < med * 1.10]
 
     all_scores = []
@@ -2628,6 +2645,11 @@ elif viz == "🧙 Tyre Whisperers":
             first_avg = rlaps.head(third)["lap_sec"].mean()
             last_avg = rlaps.tail(third)["lap_sec"].mean()
             degradation = last_avg - first_avg  # positive = got slower
+            source_laps.loc[source_laps["gp"].eq(gp) & source_laps["rider"].eq(rider),
+                            "eligible_rider_gp"] = True
+            source_laps.loc[rlaps.index, "score_input"] = True
+            source_laps.loc[rlaps.head(third).index, "first_third_input"] = True
+            source_laps.loc[rlaps.tail(third).index, "last_third_input"] = True
 
             all_scores.append({
                 "gp": gp,
@@ -2668,11 +2690,15 @@ elif viz == "🧙 Tyre Whisperers":
         color_continuous_scale=["#e74c3c", "#f39c12", "#2ecc71"],
         title=t("tyre_whisperer_score_title", year=selected_year),
         labels={"rider": "", "avg_advantage": t("advantage_s_lap")},
+        custom_data=["rider"],
         text=season_score["avg_advantage"].apply(lambda x: f"+{x:.3f}" if x > 0 else f"{x:.3f}"),
     )
     fig.update_layout(height=500, xaxis_tickangle=-45, coloraxis_showscale=False)
     fig.update_traces(textposition="outside", textfont_size=10)
-    st.plotly_chart(fig, width="stretch")
+    score_selection = st.plotly_chart(
+        fig, width="stretch", key=f"tyre_whisperer_scores_{selected_category}_{selected_year}",
+        on_select="rerun", selection_mode="points",
+    )
 
     # Heatmap: per-GP advantage
     st.subheader(t("per_race_tyre_advantage"))
@@ -2708,6 +2734,49 @@ elif viz == "🧙 Tyre Whisperers":
 
     with st.expander(t("how_calculated")):
         st.markdown(t("tyre_calculation_explanation"))
+    try:
+        selected = selected_chart_group(score_selection["selection"]["points"], season_score["rider"].tolist())
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    marker = (selected_year, selected)
+    if selected is None:
+        st.session_state.pop("_tyre_score_source_chart", None)
+    elif st.session_state.get("_tyre_score_source_chart") != marker:
+        st.session_state["tyre_score_source_rider"] = selected
+        st.session_state["tyre_score_source_gp"] = None
+        st.session_state["_tyre_score_source_chart"] = marker
+    if st.session_state.get("tyre_score_source_rider") not in season_score["rider"].tolist():
+        st.session_state["tyre_score_source_rider"] = None
+    source_rider = st.selectbox(
+        t("source_display_group"), season_score["rider"].tolist(), index=None, key="tyre_score_source_rider")
+    if source_rider is not None:
+        gp_options = [None, *scores_df.loc[scores_df["rider"].eq(source_rider), "gp"].tolist()]
+        if st.session_state.get("tyre_score_source_gp") not in gp_options:
+            st.session_state["tyre_score_source_gp"] = None
+        source_gp = st.selectbox(
+            t("grand_prix_label"), gp_options, key="tyre_score_source_gp",
+            format_func=lambda value: t("tyre_score_all_gps") if value is None else value)
+        gps = gp_options[1:] if source_gp is None else [source_gp]
+        scope = (selected_category, selected_year, source_rider, tuple(gps))
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("classic_tyre_score_evidence_method"))
+            groups = scores_df[scores_df["gp"].isin(gps)].copy()
+            groups["season_year"] = selected_year
+            groups["selected_rider_input"] = groups["rider"].eq(source_rider)
+            groups = page_source_records(
+                groups, "tyre_score_group_source", scope=scope, identity_columns=("gp", "rider"))
+            st.dataframe(groups, hide_index=True, width="stretch")
+        inputs = source_laps[source_laps["gp"].isin(gps)].copy()
+        inputs["selected_rider_input"] = inputs["rider"].eq(source_rider)
+        render_lap_sources(
+            inputs, "tyre_score_lap_source_destination", scope=scope,
+            caption=t("classic_tyre_score_lap_evidence_method"))
+        identity = st.session_state.get("tyre_score_lap_source_destination")
+        if identity is not None:
+            record = inputs[inputs["session_id"].eq(identity[0]) & inputs["rider_id"].eq(identity[1])
+                            & inputs["lap_number"].eq(identity[2])]
+            render_session_actions(record, "tyre_score_record_destination", record.iloc[0])
 
 
 # =====================================================================

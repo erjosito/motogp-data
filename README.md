@@ -521,6 +521,14 @@ without assigning raw identities to derived box statistics. Pit laps and
 invalid/missing lap times remain eligible when speed is positive: no pace
 cleaning is added. Empty rider selection still means all names for maxima.
 
+Tyre Whisperers season-score bars and a keyboard GP selector expose all
+per-GP field comparators, including riders absent from the season ranking.
+Bounded raw non-pit RAC inputs retain median-cutoff and short-group eligibility
+evidence, with separate flags for retained scoring laps and exact first/last
+thirds. Existing GP/name grouping, strict 1.10 median cutoff, ordering, rounding
+and averages are unchanged. Derived advantage/heatmap values are not raw lap
+identities; recorded pace trends do not prove actual tyre age or condition.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

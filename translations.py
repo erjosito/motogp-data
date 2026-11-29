@@ -80,6 +80,17 @@ TRANSLATIONS = {
         "es": "Todas las muestras de velocidad positiva usadas por la distribución y tendencia. Puntos observados identifican sesión/piloto/vuelta; estadísticas de caja no. No se añaden filtros de boxes, ritmo o validez del tiempo; exclusiones de velocidad ausente/cero/negativa no cambian.",
         "it": "Tutti i campioni di velocità positiva usati da distribuzione e andamento. Punti osservati identificano sessione/pilota/giro; statistiche box no. Nessun filtro box, ritmo o validità tempo aggiunto; esclusioni di velocità mancante/zero/negativa restano invariate.",
     },
+    "classic_tyre_score_evidence_method": {
+        "en": "Complete rider/GP score groups for the selected season score or GP advantage, including field comparators that are absent from the season ranking. Original GP/name grouping, first/last-third order, per-GP rounding and field averages remain unchanged. Heatmap cells use the keyboard GP selector; derived advantages are not raw lap identities.",
+        "es": "Grupos completos piloto/GP del puntaje seleccionado, incluidos comparadores ausentes del ranking anual. Agrupación GP/nombre, orden de tercios, redondeo y medias no cambian. Celdas del mapa usan selector GP por teclado; ventajas derivadas no son vueltas.",
+        "it": "Gruppi completi pilota/GP del punteggio selezionato, inclusi comparatori assenti dalla classifica annuale. Gruppi GP/nome, ordine terzi, arrotondamento e medie non cambiano. Celle della mappa usano selettore GP da tastiera; vantaggi derivati non sono giri.",
+    },
+    "tyre_score_all_gps": {"en": "All contributing Grands Prix", "es": "Todos los Grandes Premios contribuyentes", "it": "Tutti i Gran Premi contribuenti"},
+    "classic_tyre_score_lap_evidence_method": {
+        "en": "Complete SQL non-pit RAC records for the selected GPs, including median-cutoff inputs and short groups excluded from scoring. Flags distinguish parsed median inputs, six-lap eligibility, retained scoring rows and exact first/last-third members. The original strict 1.10× GP/name median cutoff is retained, not the pace cleaner. Recorded pace trends do not prove tyre age, replacement or condition.",
+        "es": "Registros SQL RAC sin boxes completos para los GP seleccionados, incluidos medianas y grupos cortos excluidos. Marcas distinguen medianas, elegibilidad de seis vueltas, filas de puntaje y tercios exactos. Se conserva corte estricto 1,10× mediana GP/nombre, no limpieza de ritmo. Ritmo no prueba edad, cambio o estado del neumático.",
+        "it": "Record SQL RAC non-box completi per i GP selezionati, inclusi mediane e gruppi corti esclusi. Indicatori distinguono mediane, ammissibilità sei giri, righe punteggio e terzi esatti. Taglio stretto 1,10× mediana GP/nome conservato, non pulizia ritmo. Passo non prova età, cambio o stato pneumatico.",
+    },
     "classic_sector_ideal_evidence_method": {
         "en": "Complete cleaned inputs for this rider-name Best/Ideal comparison. Best and each sector's minimum flag preserve ties and their exact recorded laps; an ideal lap may combine different laps and is never assigned one fabricated lap identity. All four sector minima are still required for Ideal, and raw missing/invalid sector text is retained.",
         "es": "Entradas limpias completas del nombre para Mejor/Ideal. Marcas de mejor vuelta y mínimos conservan empates y vueltas exactas; una ideal puede combinar vueltas distintas y no recibe identidad inventada. Se requieren cuatro mínimos; se conserva texto ausente/inválido.",
