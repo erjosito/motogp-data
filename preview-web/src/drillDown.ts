@@ -1,4 +1,4 @@
-import { profilePath, selectedCategory } from './selection'
+import { profilePath, reportQueryError, selectedCategory } from './selection'
 import type { Category } from './selection'
 import type { Round } from './types'
 
@@ -23,6 +23,35 @@ export interface SavedEvidence {
   riderId: string
   scope: EvidenceScope
   offset: number
+}
+
+export interface SavedCircuitHistory {
+  circuit: string
+  category: Category
+  season?: number
+  class?: string
+  offset: number
+}
+
+export function savedCircuitHistory(value: unknown): SavedCircuitHistory | undefined {
+  if (!value || typeof value !== 'object' || !('circuit' in value) || typeof value.circuit !== 'string' ||
+      !value.circuit.trim() || !('category' in value) || typeof value.category !== 'string' ||
+      !('offset' in value) || typeof value.offset !== 'number' || !Number.isSafeInteger(value.offset) || value.offset < 0) return
+  const category = selectedCategory(value.category)
+  if (!category) return
+  const result: SavedCircuitHistory = { circuit: value.circuit, category, offset: value.offset }
+  const query = new URLSearchParams({ view: 'circuits', category })
+  if ('season' in value) {
+    if (typeof value.season !== 'number') return
+    result.season = value.season
+    query.set('season', String(value.season))
+  }
+  if ('class' in value) {
+    if (typeof value.class !== 'string') return
+    result.class = value.class
+    query.set('class', value.class)
+  }
+  return reportQueryError(query) ? undefined : result
 }
 
 export function savedEvidence(value: unknown): SavedEvidence | undefined {

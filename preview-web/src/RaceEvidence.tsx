@@ -66,7 +66,7 @@ export default function RaceEvidence({ riderId, riderName, scope, params, close 
         <tbody>{data.records.map((record) => <tr key={`${record.session_id}:${record.rider_id}`}>
           <td>{record.season} / {record.class}</td>
           <td><a href={profilePath(params, { view: 'results', season: String(record.season), category: record.category,
-            event: record.event_id, session: record.session_id, highlight: record.rider_id })}>
+            class: record.class, event: record.event_id, session: record.session_id, highlight: record.rider_id })}>
             {record.short_name || record.event_name} · {record.session_label} · {record.session_number ?? record.session_type}</a></td>
           <td className="numeric">{record.position == null ? '—' : `P${record.position}`}</td>
           <td className="numeric">{record.points ?? '—'}</td>

@@ -1,6 +1,8 @@
 import type { Category } from './selection'
 
 export interface GrandPrix {
+  circuit_key?: string | null
+  circuit_place?: string | null
   event_id: string
   short_name: string
   event_name: string
@@ -10,6 +12,9 @@ export interface GrandPrix {
 }
 
 export interface Session {
+  class?: string
+  session_number?: number | null
+  event_id?: string
   session_id: string
   session_type: string
   session_label: string
@@ -67,7 +72,8 @@ export interface RiderProfile {
   seasons: RiderSeason[]
   titles: RiderSeason[]
   best_season: RiderSeason | null
-  venues: { venue: string; appearances: number; wins: number; podiums: number }[]
+  venues: { venue: string; appearances: number; wins: number; podiums: number;
+    circuits?: { circuit_key: string | null; appearances: number; wins: number; podiums: number }[] }[]
   first_season: number
   latest_season: number
 }

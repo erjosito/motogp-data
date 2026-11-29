@@ -111,8 +111,9 @@ export function CircuitGraphic({ data, season }: { data: CircuitContextData; sea
   </section>
 }
 
-export function CircuitContext({ name, season }: { name: string; season: number }) {
-  const resource = useResource<CircuitContextData>(`/api/circuit-context?name=${encodeURIComponent(name)}`)
+export function CircuitContext({ name, season, circuitKey }: { name: string; season: number; circuitKey?: string | null }) {
+  const resource = useResource<CircuitContextData>(circuitKey ? `/api/circuits/${encodeURIComponent(circuitKey)}/context`
+    : `/api/circuit-context?name=${encodeURIComponent(name)}`)
   if (resource.error) return <p className="panel-note" role="alert">Circuit context could not be loaded. <button className="text-button" onClick={resource.retry}>Try again</button></p>
   return resource.data ? <CircuitGraphic data={resource.data} season={season} /> : null
 }
