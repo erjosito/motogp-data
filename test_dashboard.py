@@ -196,6 +196,31 @@ def sample_grid_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_reliability_query(sql, conn=None, params=None):
+    if "SELECT e.season_year, r.full_name AS rider, cl.status" in sql:
+        rows = pd.DataFrame([
+            dict(season_year=2025 if index == 0 else 2026, rider=group, status=status,
+                 event_id="por", session_id="por-race" if index == 1 else f"rel-{index}",
+                 session_type="RAC", category=" MotoGP™ ", rider_id=f"identity-{'a' if index % 2 == 0 else 'b'}",
+                 session_label="Race", session_status="CANCELLED" if index == 0 else "FINISHED",
+                 points=None, source_kind="external", short_name="POR",
+                 circuit_name="Sample Circuit", circuit_place="Sample City")
+            for index, (group, status) in enumerate([
+                ("Shared Name", status) for status in
+                ["INSTND", "OUTSTND", "NOTFINISHFIRST", "NOTSTARTED", "FINISHEDTHRUPITS", "DISQUALIFIED", None]
+            ] + [("Other Only", status) for status in ["FINISHEDTHRUPITS", "DISQUALIFIED", None]])
+        ])
+        rows = rows[rows["season_year"].isin(params)]
+        if "COUNT(*) AS cnt" in sql:
+            return rows.groupby(["season_year", "rider", "status"], dropna=False).size().reset_index(name="cnt")
+        return rows
+    rows = sample_query(sql, conn, params)
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["identity-a", "identity-b", "third"]
+        rows.loc[:1, "rider"] = "Shared Name"
+    return rows
+
+
 class DashboardTests(unittest.TestCase):
     def test_circuit_contributors_preserve_name_groups_ids_nulls_and_exact_race_actions(self):
         def grouped_query(sql, conn=None, params=None):
@@ -1417,6 +1442,79 @@ class DashboardTests(unittest.TestCase):
             app.run()
             self.assertTrue(app.error)
             self.assertFalse(app.exception)
+
+    def test_reliability_contributors_keep_cancelled_nulls_name_groups_and_return(self):
+        self.read_sql.side_effect = sample_reliability_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_season"] = "viz_reliability"
+        app.selectbox(key="nav_group").set_value("nav_season").run()
+        app.selectbox(key="rel_source_group").set_value("Shared Name").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.dataframe[0].value), 7)
+        self.assertEqual(app.dataframe[0].value["category"].unique().tolist(), ["MotoGP"])
+        self.assertTrue(app.dataframe[0].value["points"].isna().all())
+        self.assertTrue(any("contains 2 recorded rider identities" in caption.value for caption in app.caption))
+        self.assertTrue(any("1/7 (14.3%)" in caption.value and "4" in caption.value for caption in app.caption))
+        app.selectbox(key="rel_source_destination").set_value(("rel-0", "identity-a")).run()
+        self.assertTrue(app.button(key="rel_source_destination_open").disabled)
+        app.selectbox(key="rel_source_outcome").set_value("DNF").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["session_id"].tolist(), ["por-race"])
+        app.selectbox(key="rel_source_destination").set_value(("por-race", "identity-b")).run()
+        app.button(key="rel_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["rider_id"].tolist(), ["identity-b"])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="view_nav_season").value, "viz_reliability")
+        self.assertEqual(app.selectbox(key="rel_source_group").value, "Shared Name")
+        self.assertEqual(app.selectbox(key="rel_source_outcome").value, "DNF")
+        self.assertEqual(app.selectbox(key="rel_source_destination").value, ("por-race", "identity-b"))
+
+    def test_reliability_bar_and_keyboard_select_exact_outcomes_and_reject_drift(self):
+        mismatch = False
+
+        def source_query(sql, conn=None, params=None):
+            rows = sample_reliability_query(sql, conn, params)
+            if mismatch and "cl.source_kind" in sql:
+                rows.loc[rows["status"].eq("OUTSTND"), "status"] = "NOTSTARTED"
+            return rows
+
+        self.read_sql.side_effect = source_query
+        native_plotly = st.plotly_chart
+        rendered_groups = []
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("reliability_outcomes_"):
+                rendered_groups.extend(row[0] for trace in figure.data for row in trace.customdata)
+                return {"selection": {"points": [{"customdata": ["DNF:Shared Name"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.session_state["selected_view_nav_season"] = "viz_reliability"
+            app.selectbox(key="nav_group").set_value("nav_season").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="rel_source_group").value, "Shared Name")
+            self.assertEqual(app.selectbox(key="rel_source_outcome").value, "DNF")
+            self.assertEqual(app.dataframe[0].value["session_id"].tolist(), ["por-race"])
+            self.assertIn("DNF:Shared Name", rendered_groups)
+            self.assertFalse(any("Other Only" in group for group in rendered_groups))
+            app.selectbox(key="rel_source_group").set_value("Other Only").run()
+            app.selectbox(key="rel_source_outcome").set_value("Other").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.dataframe[0].value), 3)
+            self.assertTrue(any("0/3 (0.0%)" in caption.value for caption in app.caption))
+            app.selectbox(key="rel_source_group").set_value("Shared Name").run()
+            self.assertEqual(len(app.dataframe[0].value), 3)
+            mismatch = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("do not match" in error.value for error in app.error))
+            self.assertTrue(app.get("plotly_chart"))
+            self.assertFalse(any(button.key == "rel_source_destination_open" for button in app.button))
 
     def test_views_restore_their_own_filters_without_inheriting_category(self):
         app = self.start_race_analysis()

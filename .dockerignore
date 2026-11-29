@@ -11,6 +11,7 @@
 !circuit_catalog.py
 !classic_navigation.py
 !classic_grid_evidence.py
+!classic_reliability_evidence.py
 !circuit_catalog.json
 !rider_profiles.py
 !rider_profiles.reviewed.json

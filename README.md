@@ -681,6 +681,12 @@ the panel's source kind describes race classifications, not qualifying inputs.
 Grid comparison controls and the selected source row survive native return navigation.
 Frequency/conversion heatmaps and the cross-season trend retain their existing
 calculations; they do not yet have chart-selection contributor actions.
+Reliability's stacked outcome bars and keyboard group/outcome selectors expose
+their exact RAC classification rows, including DNS, cancelled sessions, unknown
+statuses and nullable points under the unchanged report rules. Name-group IDs
+are disclosed before exact-row navigation. The finish-rate denominator includes
+Other; the stacked chart excludes it. Contributor outcome counts must match the
+displayed aggregate or source actions are blocked, without changing the charts.
 Tables reachable from these multi-category views identify the actual racing
 class, including the circuit winners table and season/coverage summaries.
 Season-based labels use **500cc** through 2001 and **MotoGP** from 2002,
