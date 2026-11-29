@@ -1136,6 +1136,73 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.slider(key="rhythm_n").value, 2)
 
+    def test_rhythm_sources_keep_tie_membership_partial_means_delta_cohort_and_return(self):
+        def rhythm_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=f"Sample Rider {rider}", rider_id=identity,
+                         lap_number=lap, lap_time=f"1:{seconds - 60:02d}.000",
+                         t2=None if identity == "c" and lap == 2 else "30.000")
+                    for rider, identity, lap, seconds in [
+                        (1, "a", 1, 100), (1, "a", 2, 101), (1, "a", 3, 101),
+                        (1, "a", 4, 110), (1, "b", 1, 101), (1, "b", 2, 104),
+                        (2, "c", 1, 102), (2, "c", 2, 103),
+                    ]
+                ])
+            return rows
+
+        self.read_sql.side_effect = rhythm_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_race"] = "viz_rhythm"
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        app.slider(key="rhythm_n").set_value(3).run()
+        native_plotly = st.plotly_chart
+
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key") == "rhythm_best_laps":
+                self.assertEqual(figure.data[0].customdata.tolist(),
+                                 [["Sample Rider 1"], ["Sample Rider 2"]])
+                self.assertAlmostEqual(figure.data[0].y[1], 102.5 - (100 + 101 + 101) / 3)
+                return {"selection": {"points": [{"customdata": ["Sample Rider 2"]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="rhythm_source_group").value, "Sample Rider 2")
+            self.assertEqual(app.selectbox(key="rhythm_source_metric").value, "rhythm_source_delta")
+            rows = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+            self.assertEqual(list(zip(rows["rider_id"], rows["lap_number"])),
+                             [("a", 1), ("a", 2), ("a", 3), ("c", 1), ("c", 2)])
+            self.assertEqual(rows["lap_sec"].tolist(), [100, 101, 101, 102, 103])
+            self.assertNotIn("b", rows["rider_id"].tolist())
+            app.selectbox(key="rhythm_source_metric").set_value("rhythm_source_mean").run()
+            rows = next(table.value for table in app.dataframe if "lap_number" in table.value.columns)
+            self.assertEqual(rows["lap_sec"].tolist(), [102, 103])
+            self.assertEqual(len(app.selectbox(key="rhythm_source_destination").options), 2)
+            identity = ("por-race", "c", 2)
+            app.selectbox(key="rhythm_source_destination").set_value(identity).run()
+            details = [table.value for table in app.dataframe if "lap_number" in table.value.columns][-1]
+            self.assertTrue(pd.isna(details.iloc[0]["t2"]))
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.slider(key="rhythm_n").value, 3)
+            self.assertEqual(app.selectbox(key="rhythm_source_group").value, "Sample Rider 2")
+            self.assertEqual(app.selectbox(key="rhythm_source_metric").value, "rhythm_source_mean")
+            self.assertEqual(app.selectbox(key="rhythm_source_destination").value, identity)
+        app.selectbox(key="language").set_value("🇮🇹 Italiano").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="rhythm_source_metric").value, "rhythm_source_mean")
+
     def test_profile_contributors_match_classic_counts_without_source_or_score_gate(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)

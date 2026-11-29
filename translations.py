@@ -56,6 +56,18 @@ TRANSLATIONS = {
     "source_session_not_navigable": {"en": "This source session is not marked finished; its evidence remains visible but race navigation is unavailable.", "es": "Esta sesión de origen no figura como finalizada; sus registros siguen visibles, pero no se puede abrir la carrera.", "it": "Questa sessione sorgente non risulta conclusa; i record restano visibili, ma la navigazione alla gara non è disponibile."},
     "source_event_id": {"en": "Event ID", "es": "ID del evento", "it": "ID evento"},
     "select_source_lap": {"en": "Select an exact recorded lap", "es": "Selecciona una vuelta registrada exacta", "it": "Seleziona un giro registrato esatto"},
+    "rhythm_source_mean": {"en": "Selected rider-name mean inputs", "es": "Entradas de la media del nombre seleccionado", "it": "Input della media del nome selezionato"},
+    "rhythm_source_delta": {"en": "All mean inputs used for the delta baseline", "es": "Todas las medias usadas para la referencia del delta", "it": "Tutti gli input delle medie usati per la base del delta"},
+    "classic_rhythm_source_value": {
+        "en": "{rider}: {count} recorded best laps; mean {mean}; lowest group mean {baseline}; delta {delta} s.",
+        "es": "{rider}: {count} mejores vueltas registradas; media {mean}; menor media de grupo {baseline}; delta {delta} s.",
+        "it": "{rider}: {count} migliori giri registrati; media {mean}; media minima di gruppo {baseline}; delta {delta} s.",
+    },
+    "classic_rhythm_evidence_method": {
+        "en": "Exact best-N cleaned laps used by the existing rider-name mean. Equal-time ties retain input order; groups with fewer than N samples average only their recorded samples, not padded zeroes. Delta evidence includes every group's best-N inputs because the lowest mean is chosen across all groups. Session/rider/lap identities and raw fields remain visible; no UUID regrouping or tyre-condition inference.",
+        "es": "Mejores N vueltas filtradas exactas usadas por la media existente por nombre. Los empates conservan el orden de entrada; los grupos con menos de N muestras promedian solo las registradas, sin ceros añadidos. El delta incluye las entradas de todos los grupos porque la menor media se elige entre todos. Se conservan identidades y campos originales, sin reagrupar por UUID ni inferir el estado de neumáticos.",
+        "it": "Esatti migliori N giri filtrati usati dalla media esistente per nome. I tempi uguali mantengono l'ordine di input; gruppi con meno di N campioni usano solo quelli registrati, senza zeri aggiunti. Il delta include gli input di tutti i gruppi perché la media minima è scelta fra tutti. Identità e campi originali restano visibili, senza raggruppare per UUID o inferire lo stato delle gomme.",
+    },
     "classic_lap_evidence_method": {
         "en": "Exact cleaned lap samples for the selected rider-name groups. Cleaning uses the complete session's finite positive non-pit times and a strict session-median × 115% cutoff before rider selection. Session, rider UUID and lap number identify each recorded row; raw timing, sectors and tyre labels are shown without a tyre-condition claim.",
         "es": "Muestras exactas de vueltas filtradas de los grupos de nombres seleccionados. El filtro usa los tiempos positivos finitos sin parada de toda la sesión y un límite estricto de mediana de sesión × 115%, antes de seleccionar pilotos. Sesión, UUID y vuelta identifican cada registro; se muestran tiempos, sectores y etiquetas de neumáticos sin afirmar su estado.",

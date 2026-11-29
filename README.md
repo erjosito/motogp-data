@@ -448,6 +448,14 @@ values, missing fields and recorded tyre labels are preserved; these labels
 do not establish tyre condition. Cumulative gaps use their separate elapsed
 timing cohort and are not covered by this cleaned-sample source viewer.
 
+Pilot Rhythm bars and their keyboard selector expose the exact best-N cleaned
+laps underlying each existing rider-name mean. Equal-time boundary ties retain
+input order, and fewer than N samples remain a partial mean, not padded zeroes.
+Delta evidence includes all groups' best-N samples used to establish the lowest
+mean; a separate mean scope shows just the selected group. Rider UUIDs remain
+visible without changing name grouping. Raw details and 50-row source pages
+retain their N, group, metric and selected lap through circuit-report return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.

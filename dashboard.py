@@ -175,6 +175,8 @@ DEPENDENT_WIDGETS = (
     "championship_top_n", "championship_source_rider", "championship_source_gp",
     "championship_source_metric", "championship_source_destination", "championship_source_destination_page",
     "lap_source_destination", "lap_source_destination_page",
+    "rhythm_source_group", "rhythm_source_metric",
+    "rhythm_source_destination", "rhythm_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -268,6 +270,9 @@ VIEW_FILTER_KEYS = (
     "_championship_source_destination_page_scope",
     "_lap_source_destination_page_scope", "_lap_source_destination_page_chart",
     "_lap_source_destination_chart",
+    "_rhythm_source_scope", "_rhythm_source_chart",
+    "_rhythm_source_destination_page_scope", "_rhythm_source_destination_page_chart",
+    "_rhythm_source_destination_chart",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -506,6 +511,21 @@ def render_lap_details(records, key, chart_record=None):
             & records["rider_id"].astype(str).eq(identity[1])
             & records["lap_number"].eq(identity[2])
         ], hide_index=True, width="stretch")
+
+
+def render_lap_sources(records, key, *, scope, caption, chart_record=None, expanded=False):
+    with st.expander(
+        t("contributing_records"), expanded=expanded or chart_record is not None
+        or st.session_state.get(key) is not None,
+    ):
+        st.caption(caption)
+        st.caption(t("contributing_record_count", count=len(records)))
+        page = page_source_records(
+            records, key, chart_record, scope=scope,
+            identity_columns=("session_id", "rider_id", "lap_number"),
+        )
+        st.dataframe(page, hide_index=True, width="stretch")
+        render_lap_details(page, key, chart_record)
 
 
 def render_session_actions(records, key, chart_record=None):
@@ -2059,8 +2079,10 @@ elif viz == "🎯 Pilot Rhythm":
     n = st.slider(t("best_n_laps"), 1, 20, key="rhythm_n")
     riders_sorted = clean.groupby("rider")["lap_sec"].min().sort_values().index.tolist()
     data = {}
+    rhythm_inputs = {}
     for rider in riders_sorted:
-        data[rider] = list(clean[clean["rider"] == rider]["lap_sec"].nsmallest(n).values)
+        rhythm_inputs[rider] = clean[clean["rider"] == rider].nsmallest(n, "lap_sec")
+        data[rider] = list(rhythm_inputs[rider]["lap_sec"].values)
     maxlen = max(len(v) for v in data.values())
     for r in data:
         data[r] += [np.nan] * (maxlen - len(data[r]))
@@ -2086,10 +2108,44 @@ elif viz == "🎯 Pilot Rhythm":
     ac["Label"] = ac["Avg"].apply(fmt)
     fig = px.bar(ac, x="Rider", y="Delta", text="Label",
                  title=t("avg_best_laps", n=n),
-                 color="Delta", color_continuous_scale="RdYlGn_r")
+                 color="Delta", color_continuous_scale="RdYlGn_r", custom_data=["Rider"])
     fig.update_layout(height=420, xaxis_tickangle=-45, coloraxis_showscale=False)
     fig.update_traces(textposition="outside", textfont_size=10)
-    st.plotly_chart(fig, width="stretch")
+    selection = st.plotly_chart(fig, width="stretch", key="rhythm_best_laps",
+                                on_select="rerun", selection_mode="points")
+    group_scope = (tuple(clean["session_id"].unique()), tuple(sorted(rhythm_inputs)))
+    if st.session_state.get("_rhythm_source_scope") != group_scope:
+        st.session_state["rhythm_source_group"] = None
+        st.session_state["_rhythm_source_scope"] = group_scope
+        st.session_state.pop("_rhythm_source_chart", None)
+    try:
+        selected_group = selected_chart_group(selection["selection"]["points"], ac["Rider"].tolist())
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    if selected_group is None:
+        st.session_state.pop("_rhythm_source_chart", None)
+    elif st.session_state.get("_rhythm_source_chart") != selected_group:
+        st.session_state["rhythm_source_group"] = selected_group
+        st.session_state["_rhythm_source_chart"] = selected_group
+    source_group = st.selectbox(t("rider"), ac["Rider"].tolist(), index=None, key="rhythm_source_group")
+    if source_group is not None:
+        metric = st.selectbox(
+            t("metric_label"), ["rhythm_source_delta", "rhythm_source_mean"],
+            format_func=t, key="rhythm_source_metric",
+        )
+        records = (rhythm_inputs[source_group] if metric == "rhythm_source_mean"
+                   else pd.concat(list(rhythm_inputs.values())))
+        st.caption(t(
+            "classic_rhythm_source_value", rider=source_group, count=len(rhythm_inputs[source_group]),
+            mean=fmt(avg[source_group]), baseline=fmt(avg.min()),
+            delta=f"{avg[source_group] - avg.min():.3f}",
+        ))
+        render_lap_sources(
+            records, "rhythm_source_destination",
+            scope=(group_scope, n, source_group, metric), caption=t("classic_rhythm_evidence_method"),
+            expanded=True,
+        )
 
 
 # =====================================================================
@@ -2119,19 +2175,11 @@ elif viz == "🏎 Lap Times":
         except ValueError as error:
             st.error(t("navigation_error", reason=str(error)))
             st.stop()
-        with st.expander(
-            t("contributing_records"), expanded=selected_record is not None
-            or st.session_state.get("lap_source_destination") is not None,
-        ):
-            st.caption(t("classic_lap_evidence_method"))
-            st.caption(t("contributing_record_count", count=len(f)))
-            page = page_source_records(
-                f, "lap_source_destination", selected_record,
-                scope=(tuple(f["session_id"].unique()), tuple(sel)),
-                identity_columns=("session_id", "rider_id", "lap_number"),
-            )
-            st.dataframe(page, hide_index=True, width="stretch")
-            render_lap_details(page, "lap_source_destination", selected_record)
+        render_lap_sources(
+            f, "lap_source_destination", chart_record=selected_record,
+            scope=(tuple(f["session_id"].unique()), tuple(sel)),
+            caption=t("classic_lap_evidence_method"),
+        )
         if len(sel) > 1 and sel_session.session_type in ("RAC", "SPR"):
             timing = race_elapsed(laps_df[laps_df["rider"].isin(sel)])
             cum = timing.pivot(index="lap_number", columns="rider", values="elapsed")
