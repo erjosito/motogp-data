@@ -307,6 +307,22 @@ function DrillPlot({ details, onEvidence, pointKey, ...props }: PlotChartProps &
     const point = pointKey && saved?.source === source ? saved.points[pointKey] : undefined
     return point && details[point.series]?.[point.point] ? point : undefined
   })
+  useEffect(() => {
+    if (!pointKey) return
+    const restore = () => {
+      const saved = savedChartPoints(window.history.state?.paddock?.chartPoints)
+      const point = saved?.source === source ? saved.points[pointKey] : undefined
+      const next = point && details[point.series]?.[point.point] ? point : undefined
+      setSelected(current => current?.series === next?.series && current?.point === next?.point ? current : next)
+    }
+    restore()
+    window.addEventListener('popstate', restore)
+    window.addEventListener('paddock-report-navigation', restore)
+    return () => {
+      window.removeEventListener('popstate', restore)
+      window.removeEventListener('paddock-report-navigation', restore)
+    }
+  }, [pointKey, source, details])
   const selectPoint = (point: { series: number; point: number } | undefined) => {
     setSelected(point)
     if (!pointKey) return
