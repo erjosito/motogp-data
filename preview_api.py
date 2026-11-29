@@ -138,18 +138,26 @@ def classic_lap_seconds(value):
         return None
 
 
-def build_championship(rows: list[dict], season: int, category: str = "premier") -> dict:
+def championship_sessions(rows: list[dict]) -> dict:
+    """Preserve chronological query order and exact race-part identities."""
     sessions = {}
-    riders = {}
-    finishes = defaultdict(Counter)
     for row in rows:
-        sid, rid = row["session_id"], row["rider_id"]
+        sid = row["session_id"]
         sessions.setdefault(sid, {
             "session_id": sid, "event_id": row["event_id"],
             "event": row["short_name"], "type": row["session_type"],
             "label": f'{row["short_name"]} / {row["session_label"]}',
             "date": row["session_date"] or row["date_end"], "rows": [],
         })["rows"].append(row)
+    return sessions
+
+
+def build_championship(rows: list[dict], season: int, category: str = "premier") -> dict:
+    sessions = championship_sessions(rows)
+    riders = {}
+    finishes = defaultdict(Counter)
+    for row in rows:
+        rid = row["rider_id"]
         riders[rid] = {
             "rider_id": rid, "rider": row["rider"], "number": row["number"],
             "team": row["team"], "constructor": row["constructor"],
@@ -215,6 +223,39 @@ def build_championship(rows: list[dict], season: int, category: str = "premier")
         "gp_results": len(gp_events),
         "scoring_sessions": scoring_sessions,
     }
+
+
+def leading_pair_history(rows: list[dict], standings: list[dict]) -> dict | None:
+    """Use explicit session scores, independently of the displayed standings."""
+    if len(standings) < 2:
+        return None
+    pair = [rider["rider_id"] for rider in standings[:2]]
+    sessions = championship_sessions(rows)
+    last_races = {session["event_id"]: session["session_id"]
+                  for session in sessions.values() if session["type"] == "RAC"}
+    totals = dict.fromkeys(pair, 0.0)
+    history, missing, contributors = [], [], []
+    for session in sessions.values():
+        round_info = {key: value for key, value in session.items() if key != "rows"}
+        contributors.append(round_info)
+        scores = {row["rider_id"]: row["points"] for row in session["rows"]}
+        for rid in pair:
+            score = scores.get(rid)
+            if score is None or not math.isfinite(float(score)):
+                missing.append({"session_id": session["session_id"], "rider_id": rid})
+                totals[rid] = None
+            elif totals[rid] is not None:
+                totals[rid] += float(score)
+        if session["type"] == "RAC" and last_races[session["event_id"]] == session["session_id"]:
+            first, second = (totals[rid] for rid in pair)
+            history.append({
+                **round_info, "leader_points": first, "runner_up_points": second,
+                "margin": first - second if first is not None and second is not None else None,
+                "sessions": contributors,
+            })
+            contributors = []
+    return {"rider_ids": pair, "history": history, "missing_scores": missing,
+            "session_count": len(sessions)}
 
 
 def season_story(data: dict) -> dict:
@@ -1351,9 +1392,10 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
                e.event_id, e.short_name, e.date_end, r.rider_id,
                r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number, c.position, c.points, c.source_kind,
                t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
-        FROM dbo.vw_effective_classifications c JOIN riders r ON r.rider_id = c.rider_id
-        JOIN sessions s ON s.session_id = c.session_id
+        FROM sessions s
         JOIN events e ON e.event_id = s.event_id
+        LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = s.session_id
+        LEFT JOIN riders r ON r.rider_id = c.rider_id
         LEFT JOIN teams t ON t.team_id = c.team_id AND t.season_year = e.season_year
         WHERE e.season_year = ? AND {scope}
               AND s.session_type IN ('RAC', 'SPR') AND s.status = 'FINISHED'
@@ -1361,7 +1403,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
                  CASE WHEN s.session_type = 'SPR' THEN 0 ELSE 1 END,
                  s.session_id, c.position
     """, (season,))
-    data = build_championship(rows, season, category)
+    data = build_championship([row for row in rows if row["rider_id"] is not None], season, category)
     data["standings_source"] = "computed"
     data["is_final"] = False
     data["season_activity"] = season_activity_status(season)
@@ -1384,6 +1426,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
         data["points_warning"] = points_warning
         if inconsistent:
             data["comeback"] = None
+    data["leading_pair"] = leading_pair_history(rows, data["standings"])
     data["story"] = season_story(data)
     if not data["standings"]:
         data["coverage"] = championship_coverage(season, category)

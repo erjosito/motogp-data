@@ -4,9 +4,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { MARC_ID } from './data'
-import { seasonCharts } from './seasonCharts'
+import { leadingPairChart, seasonCharts } from './seasonCharts'
 import type { Championship, Standing } from './types'
 import { ChampionshipContent } from './App'
+import { leadingPairPoint } from './drillDown'
 
 function standing(rider_id: string, points: number, position: number, extra: Partial<Omit<Standing, 'constructor'>> = {}): Standing {
   return { rider_id, rider: rider_id, points, position, number: null, gap: 100 - points,
@@ -23,6 +24,65 @@ function championship(standings: Standing[], extra: Partial<Championship> = {}):
 }
 
 describe('evidence-led season chart pairs', () => {
+  it('adds a chronological leading-pair margin without replacing the endpoint scatter or hardcoding riders', () => {
+    const rounds = ['THA', 'BRA', 'VAL'].map((event, index) => ({
+      session_id: `session-${index}`, event_id: `event-${index}`, event, label: `${event} / Race`,
+      type: 'RAC', date: null,
+    }))
+    const data = championship([standing('actual-first', 302.5, 1), standing('actual-second', 302, 2)], {
+      season: 2026, category: 'intermediate', rounds,
+      leading_pair: { rider_ids: ['actual-first', 'actual-second'], session_count: 3, missing_scores: [],
+        history: rounds.map((round, index) => ({ ...round, leader_points: [10, 35, 302.5][index],
+          runner_up_points: [12.5, 35, 302][index], margin: [-2.5, 0, 0.5][index], sessions: [round] })) },
+    })
+    const before = structuredClone(data)
+    expect(seasonCharts(data).charts[0].id).toBe('leading-pair')
+    const chart = leadingPairChart(data)!
+    expect(chart.series[0].id).toBe('actual-first')
+    expect(chart.series[0].x).toEqual(['1 / THA', '2 / BRA', '3 / VAL'])
+    expect(chart.series[0].y).toEqual([-2.5, 0, 0.5])
+    expect(chart.baseline).toBe(true)
+    expect(chart.note).toContain('Both cumulative totals match')
+    const html = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: 'intermediate', theme: 'light' }))
+    expect(html).toContain('data-season-chart="leading-pair"')
+    expect(html).toContain('data-season-chart="leading-pair-margin"')
+    expect(html).toContain('Signed margin')
+    expect(html).toContain('actual-first minus actual-second')
+    expect(html).toContain('keyboard and table alternative')
+    expect(html).toContain('event=event-2&amp;session=session-2')
+    expect(html).toContain('+0.5 pts')
+    expect(data).toEqual(before)
+    expect(leadingPairChart({ ...data, leading_pair: undefined })).toBeNull()
+    expect(leadingPairChart({ ...data, leading_pair: { ...data.leading_pair!, rider_ids: ['other', 'actual-second'] } })).toBeNull()
+  })
+
+  it('keeps missing margins null and reports individual endpoint differences even if the margin matches', () => {
+    const round = { session_id: 'exact-restart', event_id: 'exact-event', event: 'VAL',
+      type: 'RAC', label: 'VAL / Race 2', date: null }
+    const original = { ...round, session_id: 'exact-original', label: 'VAL / Race' }
+    const point = { ...round, leader_points: 25, runner_up_points: 20, margin: 5, sessions: [original, round] }
+    const data = championship([standing('first', 30, 1), standing('second', 25, 2)], {
+      season: 2026, leading_pair: { rider_ids: ['first', 'second'], history: [point], session_count: 2, missing_scores: [] },
+    })
+    expect(leadingPairChart(data)!.note).toContain('Race scores and standings differ')
+    const detail = leadingPairPoint(point, data.standings, 2026, 'intermediate', new URLSearchParams('lang=es'))
+    expect(detail.description).toContain('first 25 minus second 20 = 5 points')
+    expect(detail.description).not.toContain('strongest')
+    expect(detail.links[0].href).toContain('session=exact-original')
+    expect(detail.links[1].href).toContain('session=exact-restart')
+    expect(detail.links[0].href).toContain('lang=es')
+    expect(detail.links.at(-1)?.href).toContain('rider=second')
+    const missing = { ...point, leader_points: null, margin: null }
+    const incomplete = { ...data, leading_pair: { ...data.leading_pair!, history: [missing],
+      missing_scores: [{ rider_id: 'first', session_id: 'exact-original' }] } }
+    expect(leadingPairChart(incomplete)!.series[0].y).toEqual([null])
+    expect(leadingPairChart(incomplete)!.note).toContain('1 missing pair scores')
+    expect(leadingPairPoint(missing, data.standings, 2026, 'intermediate', new URLSearchParams()).description).toContain('No cumulative margin')
+    const html = renderToStaticMarkup(createElement(ChampionshipContent, { data: incomplete, category: 'intermediate', theme: 'dark' }))
+    expect(html).toContain('Not available')
+    expect(html).not.toMatch(/pending|inconclusive/i)
+  })
+
   it('keeps supplied 9/28/46 scores paired with official ranks without warnings or derived margins', () => {
     const standings = [standing('Agostini', 9, 1, { gap: null }), standing('Carruthers', 28, 2, { gap: null }),
       standing('Pasolini', 46, 3, { gap: null })]
@@ -217,7 +277,7 @@ if (evidencePath) {
         expect(charts.some((chart) => chart.kind === 'line')).toBe(false)
       }
       const markup = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: data.category, theme: 'light' }))
-      expect(markup.match(/data-season-chart=/g)).toHaveLength(2)
+      expect(markup.match(/data-season-chart=/g)).toHaveLength(leadingPairChart(data) ? 3 : 2)
     })
   })
 }

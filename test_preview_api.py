@@ -180,6 +180,41 @@ def result(session, rider, points, position, kind="RAC"):
 
 
 class ChampionshipTests(unittest.TestCase):
+    def test_leading_pair_uses_displayed_ids_and_gp_endpoints_with_sprint_and_restart_scores(self):
+        rows = [
+            result("first-original", "second", 0, 1), result("first-original", "first", 0, 2),
+            result("first-restart", "second", 12.5, 1), result("first-restart", "first", 10, 2),
+            result("middle-sprint", "first", 5, 1, "SPR"), result("middle-sprint", "second", 0, 2, "SPR"),
+            result("middle-race", "first", 10, 2), result("middle-race", "second", 12.5, 1),
+            result("last-race", "first", 25, 1), result("last-race", "second", 20, 2),
+        ]
+        standings = [{"rider_id": "first", "points": 50}, {"rider_id": "second", "points": 45}]
+        evidence = preview_api.leading_pair_history(rows, standings)
+        self.assertEqual(evidence["rider_ids"], ["first", "second"])
+        self.assertEqual([point["margin"] for point in evidence["history"]], [-2.5, 0, 5])
+        self.assertEqual([point["session_id"] for point in evidence["history"]],
+                         ["first-restart", "middle-race", "last-race"])
+        self.assertEqual([point["leader_points"] for point in evidence["history"]], [10, 25, 50])
+        self.assertEqual([len(point["sessions"]) for point in evidence["history"]], [2, 2, 1])
+        self.assertEqual(evidence["missing_scores"], [])
+
+    def test_leading_pair_does_not_carry_missing_scores_forward_as_zero(self):
+        rows = [
+            result("first-race", "first", 0, None), result("first-race", "second", 10, 2),
+            result("middle-race", "first", None, 2), result("middle-race", "second", 25, 1),
+            result("last-race", "first", 25, 1), result("last-race", "second", 0, None),
+            result("empty-race", None, None, None),
+        ]
+        evidence = preview_api.leading_pair_history(rows, [{"rider_id": "first"}, {"rider_id": "second"}])
+        self.assertEqual([point["margin"] for point in evidence["history"]], [-10, None, None, None])
+        self.assertEqual([point["runner_up_points"] for point in evidence["history"]], [10, 35, 35, None])
+        self.assertEqual(evidence["missing_scores"], [
+            {"session_id": "middle-race", "rider_id": "first"},
+            {"session_id": "empty-race", "rider_id": "first"},
+            {"session_id": "empty-race", "rider_id": "second"},
+        ])
+        self.assertIsNone(preview_api.leading_pair_history(rows, [{"rider_id": "first"}]))
+
     def test_comeback_tracks_102_point_low_and_recovery_after_sprint_and_race(self):
         marc, rival = preview_api.MARC_ID, "rival"
         rows = [
@@ -270,6 +305,20 @@ class PreviewApiTests(unittest.TestCase):
         lifecycle = patch.object(preview_api, "lifecycle_for_standings", return_value={})
         lifecycle.start()
         self.addCleanup(lifecycle.stop)
+
+    def test_official_pair_history_preserves_scores_without_replacing_standings_or_legacy_series(self):
+        official = [raw_standing(year=2026, rider="first", points=302.5),
+                    raw_standing(year=2026, rider="second", position=2, points=302)]
+        rows = [result("first-race", "first", 10, 2), result("first-race", "second", 12.5, 1),
+                result("last-race", None, None, None)]
+        with patch.object(preview_api, "query", side_effect=[official, rows]) as query:
+            data = self.client.get("/api/championship?season=2026&category=intermediate").json()
+        self.assertEqual([rider["points"] for rider in data["standings"]], [302.5, 302])
+        self.assertEqual([rider["series"] for rider in data["standings"]], [[], []])
+        self.assertEqual([point["margin"] for point in data["leading_pair"]["history"]], [-2.5, None])
+        self.assertIn("FROM sessions s", query.call_args_list[1].args[0])
+        self.assertIn("LEFT JOIN dbo.vw_effective_classifications", query.call_args_list[1].args[0])
+        self.assertIn("s.status = 'FINISHED'", query.call_args_list[1].args[0])
 
     def test_finish_comparison_uses_elapsed_durations_without_reordering_source_ranks(self):
         rows = [
@@ -543,6 +592,29 @@ class CategoryApiTests(unittest.TestCase):
         sql = sql.replace("cs.constructor_id AS constructor_id", "NULL AS constructor_id")
         sql = sql.replace("cs.source_json AS source_json", "'{}' AS source_json")
         return [dict(row) for row in self.db.execute(sql, params)]
+
+    def test_pair_inventory_keeps_finished_empty_gp_but_excludes_unfinished_and_other_classes(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
+        self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")
+        self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES ('session-1','second',2,10)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('last',2026,'LAST','2026-11-29')")
+        self.db.execute("INSERT INTO sessions VALUES ('empty','last','Moto2','RAC','Race',NULL,1,'FINISHED',NULL,NULL,NULL)")
+        self.db.execute("INSERT INTO sessions VALUES ('future','last','Moto2','RAC','Race 2',NULL,2,'NOTSTARTED',NULL,NULL,NULL)")
+        for prefix in ("", "/paddock"):
+            data = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+            evidence = data["leading_pair"]
+            self.assertEqual(evidence["rider_ids"], ["rider", "second"])
+            self.assertEqual(evidence["session_count"], 2)
+            self.assertEqual([point["session_id"] for point in evidence["history"]], ["session-1", "empty"])
+            self.assertEqual([point["margin"] for point in evidence["history"]], [1, None])
+            self.assertEqual(evidence["history"][-1]["leader_points"], None)
+            self.assertEqual(evidence["missing_scores"], [
+                {"session_id": "empty", "rider_id": "rider"},
+                {"session_id": "empty", "rider_id": "second"},
+            ])
+            self.assertEqual(data["standings"][0]["points"], 123)
+            self.assertEqual(data["gp_results"], 1)
+            self.assertEqual([round["session_id"] for round in data["rounds"]], ["session-1"])
 
     def test_every_family_isolates_sessions_and_both_mounts(self):
         for prefix in ["", "/paddock"]:
