@@ -29,6 +29,13 @@ The Classic domain root is unchanged.
 Classic's sidebar includes an **Open Paddock App** link with an external-link
 icon; it opens the new app in a separate tab without replacing the current analysis.
 Paddock's always-visible **Data analysis** shortcut opens Classic in a new tab.
+
+Paddock rider and season links retain the source report's comparison scope.
+Selected rider IDs and pit/slow-lap filters are represented in the URL; browser
+Back/Forward and **Back to source report** restore local scroll and disclosures.
+Historical leading-pair names and timing summary/sector names link to stable
+rider identities. Unknown event/session IDs do not silently open another race.
+Return locations are local allowlisted report queries, not external return URLs.
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are
 not matched-lap or causal pace comparisons. Best-sector sums are theoretical
