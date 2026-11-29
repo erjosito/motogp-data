@@ -57,6 +57,11 @@ uses the same explicit-score history as the leading-pair margin, with
 rider-specific missing-score gaps and ending-total comparisons. The additive
 `contender_points` API field carries the selected IDs and GP totals keyed by
 rider ID; the existing `leading_pair` response is derived from that same history.
+For a GP whose race parts all have distinct positive `session_number` values,
+these declared numbers order the new curves' part provenance and GP endpoint,
+even with missing or mixed timestamps. This does not reorder legacy standings
+series or session lists. Without complete declared numbering, query order remains
+unchanged; UUIDs are not interpreted as declared race-part numbers.
 Every GP is a desktop axis tick; narrow charts reduce visible ticks while
 retaining all GP points, exact-session actions and the cumulative-points table. Rider colors,
 line styles and legend toggles remain consistent with other Paddock charts.

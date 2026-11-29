@@ -608,6 +608,57 @@ class CategoryApiTests(unittest.TestCase):
         sql = sql.replace("cs.source_json AS source_json", "'{}' AS source_json")
         return [dict(row) for row in self.db.execute(sql, params)]
 
+    def test_declared_race_parts_order_gp_provenance_despite_missing_dates_and_reversed_ids(self):
+        self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
+        self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")
+        self.db.execute("INSERT INTO events(event_id,season_year,short_name,date_end) VALUES ('parts',2026,'PARTS','2026-11-29')")
+        for sid, number, label in [("z-original", 1, "Race"), ("a-restart", 2, "Race 2")]:
+            self.db.execute("INSERT INTO sessions VALUES (?, 'parts','Moto2','RAC',?,NULL,?,'FINISHED',NULL,NULL,NULL)",
+                            (sid, label, number))
+            for rid, position, score in [("rider", 1, 0 if number == 1 else 12.5),
+                                         ("second", 2, 0 if number == 1 else 10)]:
+                self.db.execute("INSERT INTO dbo.vw_effective_classifications(session_id,rider_id,position,points) VALUES (?,?,?,?)",
+                                (sid, rid, position, score))
+        for original_date, restart_date in [(None, None), ("2026-11-29T12:00:00", None),
+                                            (None, "2026-11-29T12:30:00")]:
+            self.db.execute("UPDATE sessions SET session_date=? WHERE session_id='z-original'", (original_date,))
+            self.db.execute("UPDATE sessions SET session_date=? WHERE session_id='a-restart'", (restart_date,))
+            for prefix in ("", "/paddock"):
+                with self.subTest(original_date=original_date, restart_date=restart_date, prefix=prefix):
+                    baseline_rows = self.query("""
+                        SELECT s.session_id, s.session_type, s.session_label, s.session_date,
+                               e.event_id, e.short_name, e.date_end, c.rider_id,
+                               r.full_name AS rider, COALESCE(c.rider_number,r.number) AS number,
+                               c.position,c.points,c.source_kind,t.team_name AS team,
+                               COALESCE(c.constructor_name,t.constructor) AS constructor
+                        FROM sessions s JOIN events e ON e.event_id=s.event_id
+                        JOIN dbo.vw_effective_classifications c ON c.session_id=s.session_id
+                        JOIN riders r ON r.rider_id=c.rider_id
+                        LEFT JOIN teams t ON t.team_id=c.team_id AND t.season_year=e.season_year
+                        WHERE e.season_year=2026 AND s.category IN ('Moto2',' Moto2™ ')
+                        ORDER BY e.date_end,s.session_date,
+                                 CASE WHEN s.session_type='SPR' THEN 0 ELSE 1 END,s.session_id,c.position
+                    """)
+                    legacy = preview_api.build_championship(baseline_rows, 2026, "intermediate")
+                    data = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+                    self.assertEqual(data["rounds"], legacy["rounds"])
+                    for key in ("gp_results", "weekends", "scoring_sessions", "comeback"):
+                        self.assertEqual(data[key], legacy[key])
+                    self.assertEqual([rider["points"] for rider in data["standings"]], [123, 120])
+                    self.assertEqual([rider["series"] for rider in data["standings"]], [[], []])
+                    for evidence_key in ("contender_points", "leading_pair"):
+                        endpoint = data[evidence_key]["history"][-1]
+                        self.assertEqual(endpoint["session_id"], "a-restart")
+                        self.assertEqual(endpoint["label"], "PARTS / Race 2")
+                        self.assertEqual(endpoint["event_id"], "parts")
+                        self.assertEqual([part["session_id"] for part in endpoint["sessions"]], ["z-original", "a-restart"])
+                    self.assertEqual(data["contender_points"]["history"][-1]["points"]["rider"], 23.5)
+                    with patch.object(preview_api, "query", side_effect=lambda sql, params=():
+                                      [] if "FROM championship_standings" in sql else self.query(sql, params)):
+                        computed = self.client.get(f"{prefix}/api/championship?season=2026&category=intermediate").json()
+                    self.assertEqual(computed["standings"], legacy["standings"])
+                    self.assertEqual(computed["rounds"], legacy["rounds"])
+
     def test_pair_inventory_keeps_finished_empty_gp_but_excludes_unfinished_and_other_classes(self):
         self.db.execute("INSERT INTO riders VALUES ('second','Second rider',28)")
         self.db.execute("INSERT INTO championship_standings VALUES (2026,'Moto2',2,'second',120,'Bike','https://example.com',0)")

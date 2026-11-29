@@ -243,17 +243,34 @@ def build_championship(rows: list[dict], season: int, category: str = "premier")
     }
 
 
+def declared_race_part_sessions(rows: list[dict]) -> list[dict]:
+    sessions = list(championship_sessions(rows).values())
+    races = defaultdict(list)
+    for index, session in enumerate(sessions):
+        if session["type"] == "RAC":
+            races[session["event_id"]].append(index)
+    for indices in races.values():
+        parts = [sessions[index] for index in indices]
+        numbers = [part["rows"][0].get("session_number") for part in parts]
+        if len(parts) < 2 or any(number is None or number <= 0 for number in numbers) or len(set(numbers)) != len(numbers):
+            continue
+        # Declared part numbers outrank missing/mixed timestamps, only for new GP curves.
+        for index, part in zip(indices, sorted(parts, key=lambda part: part["rows"][0]["session_number"])):
+            sessions[index] = part
+    return sessions
+
+
 def contender_points_history(rows: list[dict], standings: list[dict]) -> dict | None:
     """Use explicit session scores, independently of the displayed standings."""
     if not standings:
         return None
     contenders = [rider["rider_id"] for rider in standings[:8]]
-    sessions = championship_sessions(rows)
+    sessions = declared_race_part_sessions(rows)
     last_races = {session["event_id"]: session["session_id"]
-                  for session in sessions.values() if session["type"] == "RAC"}
+                  for session in sessions if session["type"] == "RAC"}
     totals = dict.fromkeys(contenders, 0.0)
     history, missing, contributors = [], [], []
-    for session in sessions.values():
+    for session in sessions:
         round_info = {key: value for key, value in session.items() if key != "rows"}
         contributors.append(round_info)
         scores = {row["rider_id"]: row["points"] for row in session["rows"]}
@@ -1416,7 +1433,7 @@ def championship(season: int = Query(ge=1949, le=3000), category: str = "premier
             data["coverage"] = championship_coverage(season, category)
         return data
     rows = query(f"""
-        SELECT s.session_id, s.session_type, s.session_label, s.session_date,
+        SELECT s.session_id, s.session_type, s.session_label, s.session_date, s.session_number,
                e.event_id, e.short_name, e.date_end, r.rider_id,
                r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number, c.position, c.points, c.source_kind,
                t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
