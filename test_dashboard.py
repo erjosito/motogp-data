@@ -719,6 +719,131 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(app.error)
         self.assertFalse(app.exception)
 
+    def test_linked_timing_selectors_keep_all_21_ids_and_manual_subset_empty_return(self):
+        session_id = "30000000-0000-0000-0000-000000000001"
+        event_id = "20000000-0000-0000-0000-000000000001"
+        identities = [f"10000000-0000-0000-0000-{index:012d}" for index in range(1, 23)]
+        requested = identities[:21]
+        names = [f"Requested Rider {index}" for index in range(1, 22)]
+
+        def linked_query(sql, conn=None, params=None):
+            if "SELECT s.session_id, s.event_id, s.category, e.season_year" in sql:
+                return pd.DataFrame([dict(session_id=session_id, event_id=event_id,
+                                         category="MotoGP", season_year=2026)])
+            if "SELECT rider_id FROM riders WHERE" in sql:
+                return pd.DataFrame({"rider_id": [params[0]]})
+            if "UNION SELECT l.rider_id" in sql:
+                return pd.DataFrame({"rider_id": [params[1]]})
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows = rows.iloc[:1].copy()
+                rows["event_id"] = event_id
+                rows["circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows["circuit_place"] = "Jerez"
+            if "SELECT session_id, session_type" in sql:
+                rows["session_id"] = session_id
+            if "SELECT c.position" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=name, rider_id=identity, position=index,
+                         points=26 - index, total_laps=3)
+                    for index, (name, identity) in enumerate(zip(names, requested), 1)
+                ])
+            if "l.lap_number, l.lap_time" in sql:
+                template = rows.iloc[0].to_dict()
+                rows = pd.DataFrame([
+                    dict(template, rider=f"Requested Rider {index}", rider_id=identity,
+                         session_id=session_id, event_id=event_id, lap_number=lap,
+                         lap_time=f"1:{40 + index % 10:02d}.{lap:03d}",
+                         speed_kmh=320 + index)
+                    for index, identity in enumerate(identities, 1) for lap in range(1, 4)
+                ])
+            return rows
+
+        self.read_sql.side_effect = linked_query
+        app = AppTest.from_file(str(DASHBOARD), default_timeout=60)
+        app.query_params.update(view="laps", session=session_id, event=event_id, season="2026",
+                                category="premier", riders=",".join(requested), **{"class": "MotoGP"})
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(set(app.multiselect(key="lap_r").value), set(names))
+        self.assertEqual(set(app.multiselect(key="lap_r").options), set(names))
+
+        def lap_trace_names():
+            figure = next(json.loads(item.proto.spec) for item in app.get("plotly_chart")
+                          if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                          == get_translator("en")("lap_time_per_lap"))
+            return {trace["name"] for trace in figure["data"]}
+
+        self.assertEqual(lap_trace_names(), set(names))
+        subset = [names[0], names[6], names[-1]]
+        for selection in (subset, []):
+            app.multiselect(key="lap_r").set_value(selection).run()
+            self.assertFalse(app.exception)
+            if selection:
+                self.assertEqual(lap_trace_names(), set(selection))
+            app.button(key="race_open_circuit").click().run()
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.multiselect(key="lap_r").value, selection)
+            self.assertEqual(app.session_state["_requested_rider_ids"], requested)
+            if selection:
+                self.assertEqual(lap_trace_names(), set(selection))
+            else:
+                self.assertFalse(any(json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                                     == get_translator("en")("lap_time_per_lap")
+                                     for item in app.get("plotly_chart")))
+
+        filters = dict(selected_category="premier", sel_year=2026, sel_event_id=event_id,
+                       _category_scope="premier", _requested_session_id=session_id,
+                       _requested_event_id=event_id, _linked_session_scope=session_id,
+                       _requested_rider_ids=requested)
+        for view, key in [
+            ("viz_position", "pos_r"), ("viz_distribution", "dist_r"),
+            ("viz_tyredeg", "tyre_r"), ("viz_speed", "spd_r"),
+        ]:
+            saved = dict(app.session_state["_view_filters"])
+            saved[view] = filters.copy()
+            app.session_state["_view_filters"] = saved
+            app.radio(key="view_nav_race").set_value(view).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(set(app.multiselect(key=key).value), set(names))
+        app.multiselect(key="spd_r").set_value([]).run()
+        self.assertFalse(app.exception)
+        speed_chart = next(json.loads(item.proto.spec) for item in app.get("plotly_chart")
+                           if json.loads(item.proto.spec)["layout"].get("title", {}).get("text")
+                           == get_translator("en")("max_speed_per_rider"))
+        self.assertEqual(set(speed_chart["data"][0]["x"]), set(names))
+        app.query_params.update(view="laps", riders="")
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertIn(get_translator("en")("no_lap_data"), [info.value for info in app.info])
+
+    def test_timing_rider_initialization_preserves_native_defaults_and_existing_empty_state(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "initialize_timing_riders")
+        state = {}
+        namespace = {"st": Mock(session_state=state)}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        initialize = namespace["initialize_timing_riders"]
+        names = [f"Rider {index}" for index in range(21)]
+        initialize("lap_r", names, names[:5])
+        self.assertEqual(state["lap_r"], names[:5])
+        state["_requested_rider_ids"] = [f"id-{index}" for index in range(21)]
+        state.pop("lap_r")
+        initialize("lap_r", names, names[:5])
+        self.assertEqual(state["lap_r"], names)
+        for manual in (names[3:6], []):
+            state["lap_r"] = manual
+            initialize("lap_r", names, names[:5])
+            self.assertEqual(state["lap_r"], manual)
+        state["_requested_rider_ids"] = []
+        initialize("dist_r", [], names[:8])
+        self.assertEqual(state["dist_r"], [])
+
     def test_report_navigation_restores_scope_and_supports_same_report_entities(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         names = {"navigate_report", "return_to_report", "activate_view_scope"}
