@@ -328,6 +328,12 @@ TRANSLATIONS = {
         "it": "Quota dei vincitori di gara importati per decennio, separata per categoria effettiva. I costruttori sconosciuti restano nel denominatore; gli altri sono raggruppati senza perdere vittorie. Sono vittorie registrate, non titoli ufficiali costruttori né totali garantiti dell'intero calendario.",
     },
     "constructor_eras_top": {"en": "Leading constructors per class", "es": "Constructores principales por categoría", "it": "Costruttori principali per categoria"},
+    "constructor_era_source_all": {"en": "All leader-selection and mapping inputs", "es": "Todas las entradas de selección y agrupación", "it": "Tutti gli input di selezione e raggruppamento"},
+    "constructor_era_source_method": {
+        "en": "Each segment retains every finished RAC winner in its class/decade denominator; flags identify its numerator, including unknown and Other mappings. All-input mode exposes the complete class-wide cohort used to choose leaders. Original SQL year/raw-class/constructor groups remain distinct; these are recorded wins, not titles or full-calendar proof.",
+        "es": "Cada segmento conserva todos los ganadores RAC finalizados del denominador de categoría/década; las marcas identifican su numerador, incluidos desconocidos y Otros. El modo completo muestra la población por categoría usada para elegir líderes. Se conservan los grupos SQL originales de año/categoría/constructor; son victorias registradas, no títulos ni prueba de calendario completo.",
+        "it": "Ogni segmento conserva tutti i vincitori RAC conclusi nel denominatore categoria/decennio; i flag identificano il numeratore, inclusi sconosciuti e Altri. La modalità completa mostra la popolazione per categoria usata per scegliere i leader. Restano distinti i gruppi SQL originali anno/categoria/costruttore; sono vittorie registrate, non titoli o prova del calendario completo.",
+    },
     "constructor_unknown": {"en": "Constructor not recorded", "es": "Constructor no registrado", "it": "Costruttore non registrato"},
     "constructor_other": {"en": "Other constructors", "es": "Otros constructores", "it": "Altri costruttori"},
     "constructor_win_share": {"en": "Imported victory share (%)", "es": "Proporción de victorias importadas (%)", "it": "Quota delle vittorie importate (%)"},

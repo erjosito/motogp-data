@@ -607,6 +607,13 @@ is unchanged; it is not a new finality review. Bounded standing sources provide
 exact season/rider actions and retain era, orientation, class, year, page and row.
 Heatmap cell-click navigation is not claimed.
 
+Constructor Eras segment sources retain the complete class/decade winner
+denominator and mark the selected mapped constructor's numerator. Unknown and
+Other mappings use the unchanged class-wide leader selection; all-input mode
+exposes that broader selection cohort. Original SQL year/raw-class/constructor
+groups are validated against winner counts before bounded exact actions.
+Top-N, segment, page and row are retained on return.
+
 Race Competitiveness sources expose the complete original RAC position-at-most-5
 query rows for each year. Winner and parsed-gap flags identify inputs to the
 existing race counts, distinct display-name counts and P2/P3/P5 means without

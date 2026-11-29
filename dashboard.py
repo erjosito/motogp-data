@@ -194,6 +194,7 @@ DEPENDENT_WIDGETS = (
     "team_evolution_source_group", "team_evolution_source_destination", "team_evolution_source_destination_page",
     "constructor_evolution_source_group", "constructor_evolution_source_destination", "constructor_evolution_source_destination_page",
     "nationality_source_group", "nationality_source_destination", "nationality_source_destination_page",
+    "constructor_era_source_group", "constructor_era_source_destination", "constructor_era_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -343,6 +344,9 @@ VIEW_FILTER_KEYS = (
     "_constructor_evolution_source_destination_page_chart", "_constructor_evolution_source_destination_chart",
     "_nationality_source_scope", "_nationality_source_chart", "_nationality_source_destination_page_scope",
     "_nationality_source_destination_page_chart", "_nationality_source_destination_chart",
+    "_constructor_era_source_scope", "_constructor_era_source_chart",
+    "_constructor_era_source_destination_page_scope", "_constructor_era_source_destination_page_chart",
+    "_constructor_era_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1932,6 +1936,96 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def load_constructor_era_source_rows(groups, family):
+    batches = []
+    for offset in range(0, len(groups), 400):
+        batch = groups.iloc[offset:offset + 400]
+        bindings = []
+        for row in batch.itertuples():
+            bindings.extend([row.source_group_id, int(row.season_year), row.stored_category,
+                             None if pd.isna(row.raw_constructor) else row.raw_constructor])
+        values = ", ".join([
+            "(CAST(? AS nvarchar(max)), CAST(? AS int), CAST(? AS nvarchar(max)), CAST(? AS nvarchar(max)))"
+        ] * len(batch))
+        batches.append(premier_q(f"""
+            SELECT g.source_group_id, e.season_year, e.event_id, s.category,
+                COALESCE(c.constructor_name,t.constructor) AS raw_constructor,
+                s.session_id, c.rider_id, r.full_name AS rider, c.position, c.points,
+                c.status, c.source_kind, s.session_type, s.session_label,
+                s.status AS session_status, e.short_name, e.circuit_name, e.circuit_place
+            FROM classifications c JOIN sessions s ON s.session_id=c.session_id
+            JOIN events e ON e.event_id=s.event_id
+            LEFT JOIN teams t ON t.team_id=c.team_id AND t.season_year=e.season_year
+            LEFT JOIN riders r ON r.rider_id=c.rider_id
+            JOIN (VALUES {values}) g(source_group_id,season_year,category,constructor)
+                ON e.season_year=g.season_year AND s.category=g.category
+                AND (COALESCE(c.constructor_name,t.constructor)=g.constructor OR
+                     (COALESCE(c.constructor_name,t.constructor) IS NULL AND g.constructor IS NULL))
+            WHERE s.session_type='RAC' AND s.status='FINISHED' AND c.position=1
+        """, bindings, family=family))
+    return pd.concat(batches, ignore_index=True)
+
+
+def render_constructor_era_sources(victories, eras, top_n, family, selection):
+    from archive_analytics import constructor_era_inputs
+
+    parents = victories.assign(stored_category=victories["category"],
+                               raw_constructor=victories["constructor"])
+    parents["source_group_id"] = [
+        json.dumps([int(row.season_year), row.category,
+                    None if pd.isna(row.constructor) else row.constructor])
+        for row in parents.itertuples()
+    ]
+    mapped = constructor_era_inputs(parents, top_n, t("constructor_unknown"), t("constructor_other"))
+    choices = {"all": mapped}
+    labels = {"all": t("constructor_era_source_all")}
+    segments = {}
+    for row in eras.itertuples():
+        group = json.dumps([row.category, int(row.decade), row.constructor])
+        segments[group] = row.constructor
+        choices[group] = mapped[
+            mapped["category"].eq(row.category) & mapped["decade"].eq(int(row.decade))
+        ]
+        labels[group] = f"{row.category} · {row.decade} · {row.constructor}"
+    scope = (family, top_n, tuple(parents["source_group_id"]))
+    if st.session_state.get("_constructor_era_source_scope") != scope:
+        st.session_state["constructor_era_source_group"] = None
+        st.session_state["_constructor_era_source_scope"] = scope
+        st.session_state.pop("_constructor_era_source_chart", None)
+    try:
+        chosen = selected_chart_group(selection["selection"]["points"], choices, identity_index=1)
+    except ValueError as error:
+        st.error(t("navigation_error", reason=str(error)))
+        st.stop()
+    if chosen is None:
+        st.session_state.pop("_constructor_era_source_chart", None)
+    elif st.session_state.get("_constructor_era_source_chart") != chosen:
+        st.session_state["constructor_era_source_group"] = chosen
+        st.session_state["_constructor_era_source_chart"] = chosen
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("constructor_era_source_method"))
+        if st.session_state.get("constructor_era_source_group") not in choices:
+            st.session_state["constructor_era_source_group"] = None
+        chosen = st.selectbox(t("metric"), list(choices), index=None,
+                              key="constructor_era_source_group", format_func=labels.get)
+        if chosen is not None:
+            selected = choices[chosen]
+            records = load_constructor_era_source_rows(selected, family)
+            counts = records.groupby("source_group_id").size()
+            expected = selected.set_index("source_group_id")["wins"]
+            if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
+                st.error(t("navigation_error", reason="Source rows do not match the original SQL winner counts"))
+                st.stop()
+            records = records.merge(selected[["source_group_id", "constructor", "decade"]],
+                                    on="source_group_id", validate="many_to_one")
+            records["segment_input"] = True if chosen == "all" else records["constructor"].eq(segments[chosen])
+            st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(records, "constructor_era_source_destination", scope=(scope, chosen))
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "constructor_era_source_destination")
 
 
 def year_group_source_ids(groups, kind, label):
@@ -5907,12 +6001,17 @@ elif viz == "📈 Cross-Year":
         """, family=tuple(comparison_categories or [selected_category]))
         if victories.empty:
             st.info(t("no_data")); st.stop()
-        top_n = st.slider(t("constructor_eras_top"), 3, 15, 8, key="constructor_era_top")
+        top_n = st.slider(t("constructor_eras_top"), 3, 15,
+                          value=None if "constructor_era_top" in st.session_state else 8,
+                          key="constructor_era_top")
         eras = constructor_eras(victories, top_n, t("constructor_unknown"), t("constructor_other"))
         eras["decade"] = eras["decade"].astype(str)
+        eras["_source_group"] = [
+            json.dumps([row.category, int(row.decade), row.constructor]) for row in eras.itertuples()
+        ]
         fig = px.bar(
             eras, x="decade", y="share", color="constructor", facet_row="category",
-            custom_data=["wins"], category_orders={
+            custom_data=["wins", "_source_group"], category_orders={
                 "category": [category for category in CATEGORY_ORDER if category in eras["category"].unique()],
                 "decade": sorted(eras["decade"].unique()),
             },
@@ -5930,11 +6029,17 @@ elif viz == "📈 Cross-Year":
             legend=dict(orientation="h", y=1.02, yanchor="bottom", title_text=""),
             margin=dict(l=60, r=45, t=90, b=60),
         )
-        st.plotly_chart(fig, width="stretch")
-        st.dataframe(eras.rename(columns={
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"constructor_eras_{comparison_categories}_{top_n}",
+            on_select="rerun", selection_mode="points",
+        )
+        st.dataframe(eras.drop(columns="_source_group").rename(columns={
             "category": t("category"), "decade": t("decade"), "constructor": t("constructor"),
             "wins": t("wins"), "share": t("constructor_win_share"),
         }), width="stretch", hide_index=True)
+        render_constructor_era_sources(
+            victories, eras, top_n, tuple(comparison_categories or [selected_category]), selection,
+        )
 
     # --- Animated Bar Chart Race ---
     elif cross == t("cross_bar_chart_race"):

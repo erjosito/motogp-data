@@ -4783,6 +4783,123 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
+    def test_constructor_era_sources_retain_full_denominator_mapping_and_exact_return(self):
+        parents = pd.DataFrame([
+            dict(season_year=year, category="MotoGP", constructor=constructor, wins=wins)
+            for year, constructor, wins in [
+                (2026, "Ducati", 51), (2026, "A", 1), (2026, "B", 1),
+                (2026, "C", 1), (2026, "D", 1), (2026, None, 1), (2026, " ", 1),
+                (2010, "C", 100),
+            ]
+        ])
+        incomplete = False
+
+        def query(sql, conn=None, params=None):
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                return pd.DataFrame([dict(
+                    event_id="por", circuit_name="Sample Circuit", circuit_place="Sample City",
+                    country_name="Portugal", season_year=2026,
+                )])
+            if "SELECT e.season_year, s.category, COALESCE" in sql and "COUNT(*) AS wins" in sql:
+                return parents.copy()
+            if "SELECT g.source_group_id" in sql:
+                self.assertIn("s.status='FINISHED' AND c.position=1", sql)
+                self.assertIn("LEFT JOIN riders", sql)
+                rows = []
+                for group, year, category, constructor in zip(*[params[index::4] for index in range(4)]):
+                    count = int(parents[
+                        parents["season_year"].eq(year) & (
+                            parents["constructor"].isna() if constructor is None
+                            else parents["constructor"].eq(constructor)
+                        )
+                    ]["wins"].iloc[0])
+                    for index in range(count):
+                        session = "por-race" if constructor == "Ducati" and index == 50 else (
+                            f"aaa-{index:03d}" if constructor == "Ducati" else f"zz-{group}-{index}"
+                        )
+                        rows.append(dict(
+                            source_group_id=group, season_year=year, category=category,
+                            raw_constructor=constructor, session_id=session, event_id="por",
+                            rider_id="a", rider="Sample Rider 1", position=1, points=None,
+                            status="INSTND", source_kind="official-api", session_type="RAC",
+                            session_label="Race", session_status="FINISHED", short_name="POR",
+                            circuit_name="Sample Circuit", circuit_place="Sample City",
+                        ))
+                result = pd.DataFrame(rows)
+                return result[result["session_id"].ne("por-race")] if incomplete else result
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_constructor_eras"),
+                             "constructor_era_top": 3},
+        }
+        native_plotly = st.plotly_chart
+        group = json.dumps(["MotoGP", 2020, get_translator("en")("constructor_other")])
+
+        def select_other(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("constructor_eras_"):
+                return {"selection": {"points": [{"customdata": [3, group]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_other):
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            app.number_input(key="constructor_era_source_destination_page").set_value(2).run()
+            records = next(item.value for item in app.dataframe if "segment_input" in item.value)
+            self.assertEqual(len(records), 7)
+            self.assertEqual(records["segment_input"].sum(), 3)
+            self.assertEqual(set(records.loc[records["segment_input"], "raw_constructor"]), {"A", "B", "D"})
+            record = ("por-race", "a")
+            app.selectbox(key="constructor_era_source_destination").set_value(record).run()
+            app.button(key="constructor_era_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.slider(key="constructor_era_top").value, 3)
+            self.assertEqual(app.selectbox(key="constructor_era_source_group").value, group)
+            self.assertEqual(app.number_input(key="constructor_era_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="constructor_era_source_destination").value, record)
+            app.button(key="constructor_era_source_destination_circuit").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="circuit_selection").value,
+                             circuit_key("Sample Circuit", "Sample City"))
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="constructor_era_source_destination").value, record)
+            app.selectbox(key="constructor_era_source_group").set_value("all").run()
+            self.assertEqual(app.selectbox(key="constructor_era_source_group").value, "all")
+            self.assertEqual(app.number_input(key="constructor_era_source_destination_page").max, 4)
+        incomplete = True
+        app.selectbox(key="constructor_era_source_group").set_value(group).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("SQL winner counts" in item.value for item in app.error))
+
+    def test_constructor_era_loader_preserves_null_raw_class_and_binding_budget(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "load_constructor_era_source_rows")
+        query = Mock(return_value=pd.DataFrame())
+        namespace = {"pd": pd, "premier_q": query}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), "era-loader", "exec"), namespace)
+        groups = pd.DataFrame([
+            dict(source_group_id=str(index), season_year=1970, stored_category=" 500cc ",
+                 raw_constructor=None) for index in range(801)
+        ])
+        namespace["load_constructor_era_source_rows"](groups, ("premier", "350cc"))
+        self.assertEqual([len(call.args[1]) for call in query.call_args_list], [1600, 1600, 4])
+        for call in query.call_args_list:
+            self.assertEqual(call.args[1][2:4], [" 500cc ", None])
+            self.assertIn("g.constructor IS NULL", call.args[0])
+            self.assertNotIn("team_aliases", call.args[0])
+            self.assertNotIn("c.points IS NOT NULL", call.args[0])
+            self.assertEqual(call.kwargs["family"], ("premier", "350cc"))
+
     def test_constructor_eras_show_unknown_victories_and_separate_actual_classes(self):
         def constructor_query(sql, conn=None, params=None):
             if "COUNT(*) AS wins" in sql and "GROUP BY e.season_year, s.category" in sql:
@@ -4796,16 +4913,24 @@ class DashboardTests(unittest.TestCase):
             return sample_query(sql, conn, params)
 
         self.read_sql.side_effect = constructor_query
+        native_selectbox = st.selectbox
+        translator = get_translator("en")
+
+        def select_eras(*args, **kwargs):
+            result = native_selectbox(*args, **kwargs)
+            return translator("cross_constructor_eras") \
+                if kwargs.get("key") == "cross_analysis" else result
+
         app = self.start_app()
         app.session_state["selected_view_nav_history"] = "viz_crossyear"
         app.selectbox(key="nav_group").set_value("nav_history")
-        with patch("streamlit.selectbox", return_value=get_translator("en")("cross_constructor_eras")):
+        with patch("streamlit.selectbox", side_effect=select_eras):
             app.run()
         app.multiselect(key="scope_categories").set_value(["premier", "350cc"])
         for label, language in [("🇬🇧 English", "en"), ("🇪🇸 Español", "es"), ("🇮🇹 Italiano", "it")]:
             translator = get_translator(language)
             app.selectbox(key="language").select(label)
-            with patch("streamlit.selectbox", return_value=translator("cross_constructor_eras")):
+            with patch("streamlit.selectbox", side_effect=select_eras):
                 app.run()
             self.assertFalse(app.exception)
             self.assertFalse(app.warning)
