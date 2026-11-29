@@ -486,6 +486,10 @@ for a labeled comparison of imported race/session coverage. The detailed
 analytics underneath are for the selected **Detailed analysis category**;
 they never silently pool championships or point totals. Empty selections show
 an explicit prompt. Navigation and language changes retain each task's filters.
+Race comparison controls have tracked widget keys, including the Lap Times
+rider selection (also an explicitly empty list), rhythm depth and distribution
+chart style. Return navigation restores them after the analysis-scope reset;
+chart styles use language-independent values.
 Classic provides internal drill-down actions from Home rider cards to the
 stable-ID rider profile, from a Race Centre event to its physical circuit, and
 from profile season records to the matching championship class/year.
