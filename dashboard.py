@@ -183,6 +183,8 @@ DEPENDENT_WIDGETS = (
     "dnf_source_session", "dnf_source_session_page",
     "bump_source_rider", "bump_source_gp", "bump_source_metric",
     "bump_source_destination", "bump_source_destination_page",
+    "champion_source_class", "champion_source_year",
+    "champion_source_destination", "champion_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -314,6 +316,7 @@ VIEW_FILTER_KEYS = (
     "_dnf_source_session_page_scope", "_dnf_source_session_page_chart",
     "_bump_source_scope", "_bump_source_chart", "_bump_source_destination_page_scope",
     "_bump_source_destination_page_chart", "_bump_source_destination_chart",
+    "_champion_source_destination_page_scope", "_champion_source_destination_page_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -718,6 +721,29 @@ def render_session_record(record, key):
         params["highlight"] = str(record["rider_id"])
     query = urlencode(params)
     st.link_button(t("open_race_paddock"), f"https://motogp-data.com/paddock/?{query}", disabled=not navigable)
+
+
+def render_standing_actions(records, key):
+    choices = {
+        (int(row.season_year), row.category, row.rider_id): row
+        for row in records.itertuples()
+    }
+    picker = f"{key}_destination"
+    if st.session_state.get(picker) not in choices:
+        st.session_state[picker] = None
+    chosen = st.selectbox(
+        t("archive_select_standing"), list(choices), index=None, key=picker,
+        format_func=lambda value: f"{choices[value].rider} · {value[0]} · {value[1]} · {value[2]}",
+    )
+    if chosen is not None:
+        row = choices[chosen]
+        st.button(t("explore_season_report"), key=f"{key}_open_season",
+                  on_click=open_season_report, args=chosen[:2])
+        st.button(t("open_rider_report"), key=f"{key}_open_rider",
+                  on_click=open_rider_report,
+                  args=(row.rider_id, row.season_year, canonical_category(row.category)))
+        if pd.notna(row.source_url) and str(row.source_url).strip():
+            st.link_button(t("standings_source"), str(row.source_url))
 
 
 def championship_parent_groups(champ):
@@ -1587,6 +1613,7 @@ def load_archive_finals(families, rider_id=None):
     """, [rider_id] if rider_id is not None else None)
     if not rows.empty:
         rows = rows[rows["is_final"].eq(True)].copy()
+        rows["stored_category"] = rows["category"]
         rows["category"] = rows["category"].map(canonical_category)
     return rows
 
@@ -2442,24 +2469,7 @@ if viz == "🏠 Home":
                     if not records.empty and availability_metric == "classifications":
                         render_session_actions(records, "archive_source_destination")
                     elif not records.empty:
-                        choices = {
-                            (int(row.season_year), row.category, row.rider_id): row
-                            for row in records.itertuples()
-                        }
-                        if st.session_state.get("archive_source_destination") not in choices:
-                            st.session_state["archive_source_destination"] = None
-                        chosen = st.selectbox(
-                            t("archive_select_standing"), list(choices), index=None, key="archive_source_destination",
-                            format_func=lambda value: f"{choices[value].rider} · {value[0]} · {value[1]} · {value[2]}",
-                        )
-                        if chosen is not None:
-                            row = choices[chosen]
-                            st.button(t("explore_season_report"), key="archive_source_open_season",
-                                      on_click=open_season_report, args=chosen[:2])
-                            st.button(t("open_rider_report"), key="archive_source_open_rider",
-                                      on_click=open_rider_report, args=(row.rider_id, row.season_year, canonical_category(row.category)))
-                            if pd.notna(row.source_url) and str(row.source_url).strip():
-                                st.link_button(t("standings_source"), str(row.source_url))
+                        render_standing_actions(records, "archive_source")
 
     excluded_categories = q(
         "SELECT DISTINCT category FROM sessions WHERE category IS NULL OR NOT ("
@@ -5620,7 +5630,11 @@ elif viz == "📈 Cross-Year":
             saved_era = st.session_state.get("champion_era")
             if saved_era is not None and not first <= saved_era[0] <= saved_era[1] <= last:
                 st.session_state.pop("champion_era", None)
-            first, last = st.slider(t("seasons"), first, last, (max(first, last - 14), last), key="champion_era")
+            first, last = st.slider(
+                t("seasons"), first, last,
+                value=None if "champion_era" in st.session_state else (max(first, last - 14), last),
+                key="champion_era",
+            )
         champions = champions[champions["season_year"].between(first, last)]
         if champions.empty:
             st.info(t("no_data")); st.stop()
@@ -5668,6 +5682,33 @@ elif viz == "📈 Cross-Year":
             }), hide_index=True, width="stretch", column_config={
                 t("standings_source"): st.column_config.LinkColumn(t("standings_source")),
             })
+        with st.expander(t("contributing_records"), expanded=True):
+            st.caption(t("champions_matrix_source_method"))
+            source_classes = [category for category in CATEGORY_ORDER if category in winners["category"].unique()]
+            if st.session_state.get("champion_source_class") not in source_classes:
+                st.session_state["champion_source_class"] = None
+            source_class = st.selectbox(
+                t("category"), source_classes, index=None, key="champion_source_class",
+            )
+            source_years = list(range(first, last + 1))
+            if st.session_state.get("champion_source_year") not in source_years:
+                st.session_state["champion_source_year"] = None
+            source_year = st.selectbox(t("season"), source_years, index=None, key="champion_source_year")
+            if source_class is not None and source_year is not None:
+                records = champions[
+                    champions["category"].eq(source_class) & champions["season_year"].eq(source_year)
+                ].copy()
+                records = records.rename(columns={"category": "display_category"})
+                records["category"] = records["stored_category"]
+                st.caption(t("contributing_record_count", count=len(records)))
+                records = page_source_records(
+                    records, "champion_source_destination",
+                    scope=(tuple(comparison_categories or [selected_category]), first, last, source_class, source_year),
+                    identity_columns=("season_year", "category", "rider_id"),
+                )
+                st.dataframe(records, hide_index=True, width="stretch")
+                if not records.empty:
+                    render_standing_actions(records, "champion_source")
 
     elif cross == t("cross_constructor_eras"):
         st.subheader(t("cross_constructor_eras"))

@@ -600,6 +600,13 @@ shared Championship renderer. Original SQL groups, shared-name rider identities,
 zero/negative points and restarted races are retained, with bounded exact
 classification/circuit actions and source state on return.
 
+Champions Matrix cells have keyboard sources for every stored rank-one row
+contributing to the existing cell, including joint winners and original raw
+class labels. Blank cells have no source rows. The original stored-final filter
+is unchanged; it is not a new finality review. Bounded standing sources provide
+exact season/rider actions and retain era, orientation, class, year, page and row.
+Heatmap cell-click navigation is not claimed.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual

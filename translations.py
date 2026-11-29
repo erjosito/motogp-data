@@ -289,6 +289,11 @@ TRANSLATIONS = {
         "it": "Sono mostrati solo primi posti finali ufficiali, separando le categorie effettive. Seleziona un'epoca e passa il puntatore per i nomi completi; le fonti sono sotto. Una cella vuota indica l'assenza di un campione ufficiale memorizzato, non l'assenza del campionato.",
     },
     "cross_constructor_eras": {"en": "Constructor eras", "es": "Épocas de constructores", "it": "Epoche dei costruttori"},
+    "champions_matrix_source_method": {
+        "en": "Choose a class and year to inspect every stored standing behind that cell, including joint winners and original class labels. Blank cells have no source rows. Use the exact-record controls below; heatmap tap navigation is not available.",
+        "es": "Elige categoría y año para consultar todos los registros de la celda, incluidos campeones compartidos y etiquetas originales. Las celdas vacías no tienen registros. Usa los controles de registro; no hay navegación por toque en el mapa.",
+        "it": "Scegli categoria e anno per esaminare tutti i record della cella, inclusi vincitori condivisi ed etichette originali. Le celle vuote non hanno record. Usa i controlli dei record; la navigazione toccando la mappa non è disponibile.",
+    },
     "constructor_eras_method": {
         "en": "Share of imported race-winner records by decade, separately for each actual class. Unknown constructors remain in the denominator; other constructors are grouped without losing wins. These are recorded victories, not official constructor titles or guaranteed full-calendar totals.",
         "es": "Proporción de registros importados de ganadores por década, separada por categoría real. Los constructores desconocidos permanecen en el denominador; los demás se agrupan sin perder victorias. Son victorias registradas, no títulos oficiales de constructores ni totales garantizados del calendario.",

@@ -4077,10 +4077,14 @@ class DashboardTests(unittest.TestCase):
         app = self.start_app()
         app.session_state["selected_view_nav_history"] = "viz_crossyear"
         app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
         for label, language in [("🇬🇧 English", "en"), ("🇪🇸 Español", "es"), ("🇮🇹 Italiano", "it")]:
             translator = get_translator(language)
             app.selectbox(key="language").select(label)
-            with patch("streamlit.selectbox", return_value=translator("cross_champions_matrix")):
+            def selected_analysis(*args, **kwargs):
+                result = native_selectbox(*args, **kwargs)
+                return translator("cross_champions_matrix") if kwargs.get("key") == "cross_analysis" else result
+            with patch("streamlit.selectbox", side_effect=selected_analysis):
                 app.run()
             self.assertFalse(app.exception)
             self.assertFalse(app.warning)
@@ -4090,13 +4094,92 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(figure["data"][0]["text"][0][0], "Alpha & Beta")
             self.assertEqual(len(app.dataframe[0].value), 3)
         app.toggle(key="champion_year_rows").set_value(True)
-        with patch("streamlit.selectbox", return_value=get_translator("it")("cross_champions_matrix")):
+        with patch("streamlit.selectbox", side_effect=selected_analysis):
             app.run()
         self.assertFalse(app.exception)
         figure = json.loads(app.get("plotly_chart")[0].proto.spec)
         self.assertEqual(figure["data"][0]["x"], ["500cc"])
         self.assertEqual(figure["data"][0]["y"], [1970, 1971, 1972])
         self.assertEqual(figure["data"][0]["customdata"], [["Alpha & Beta"], [""], ["Gamma"]])
+
+    def test_champions_matrix_sources_keep_joint_winners_raw_class_and_empty_cell(self):
+        def query(sql, conn=None, params=None):
+            if "SELECT cs.season_year, cs.category, cs.rider_id" in sql:
+                return pd.DataFrame([
+                    dict(season_year=year, category=category, rider_id=identity, rider=name,
+                         position=rank, points=90, constructor=None, is_final=True,
+                         source_url=f"https://example.test/{identity}")
+                    for year, category, identity, name, rank in [
+                        (2024, "MotoGP™", "winner-a", "Shared Winner", 1),
+                        (2024, "MotoGP", "winner-b", "Shared Winner", 1),
+                        (2024, "MotoGP", "second", "Runner-up", 2),
+                        (2026, "MotoGP", "winner-c", "Later Winner", 1),
+                    ]
+                ])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_champions_matrix")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.selectbox(key="champion_source_class").set_value("MotoGP").run()
+        app.selectbox(key="champion_source_year").set_value(2024).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "stored_category" in table.value)
+        self.assertEqual(set(records["rider_id"]), {"winner-a", "winner-b"})
+        self.assertEqual(set(records["category"]), {"MotoGP", "MotoGP™"})
+        self.assertEqual(set(records["display_category"]), {"MotoGP"})
+        app.selectbox(key="champion_source_year").set_value(2025).run()
+        self.assertFalse(app.exception)
+        records = next(table.value for table in app.dataframe if "stored_category" in table.value)
+        self.assertTrue(records.empty)
+        self.assertFalse(any(widget.key == "champion_source_open_season" for widget in app.button))
+
+    def test_champions_matrix_page_two_standing_retains_era_orientation_and_season_return(self):
+        def query(sql, conn=None, params=None):
+            if "SELECT cs.season_year, cs.category, cs.rider_id" in sql:
+                return pd.DataFrame([
+                    dict(season_year=year, category="MotoGP", rider_id=identity, rider=identity,
+                         position=1, points=90, constructor=None, is_final=True,
+                         source_url=f"https://example.test/{identity}")
+                    for year, identity in [
+                        (2024, "early"), *[(2026, f"winner-{index:03d}") for index in range(52)],
+                    ]
+                ])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_champions_matrix")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.slider(key="champion_era").set_value((2025, 2026)).run()
+        app.toggle(key="champion_year_rows").set_value(True).run()
+        app.selectbox(key="champion_source_class").set_value("MotoGP").run()
+        app.selectbox(key="champion_source_year").set_value(2026).run()
+        app.number_input(key="champion_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "stored_category" in table.value)
+        self.assertEqual(len(records), 2)
+        record = (2026, "MotoGP", "winner-051")
+        app.selectbox(key="champion_source_destination").set_value(record).run()
+        app.button(key="champion_source_open_season").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_year").value, 2026)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.slider(key="champion_era").value, (2025, 2026))
+        self.assertTrue(app.toggle(key="champion_year_rows").value)
+        self.assertEqual(app.selectbox(key="champion_source_year").value, 2026)
+        self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
     def test_constructor_eras_show_unknown_victories_and_separate_actual_classes(self):
         def constructor_query(sql, conn=None, params=None):
