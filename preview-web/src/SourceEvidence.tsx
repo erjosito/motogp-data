@@ -65,7 +65,7 @@ function SourceEvidence({ saved, params, page, close }: {
           <td>{record.rider ?? '—'}</td><td>{record.class ?? '—'}</td>
           <td>{number(record.points)}{record.derived && <small>{t('Raw points')}: {number(record.raw_points)}</small>}</td>
           <td>{record.lap_time ?? record.best_lap_time ?? (record.seconds != null ? lapTime(record.seconds, language) : '—')}</td>
-          <td>{record.missing_score ? t('Missing score; not zero') : record.legacy_zero ? t('Missing score; original curve used zero') : record.contributes ? t('Included') : t('Input, not a minimum tie')}{record.derived && <small>{t('Derived / corrected value')}</small>}</td>
+          <td>{record.legacy_zero ? t('Missing score; original curve used zero') : record.missing_score ? t('Missing score; not zero') : record.contributes ? t('Included') : t('Input, not a minimum tie')}{record.derived && <small>{t('Derived / corrected value')}</small>}</td>
           <td>{record.session_id && record.event_id && record.class && !mismatch && record.kind !== 'missing-classification' ?
             <a href={profilePath(params, { view: 'results', season: String(scope.season), category: scope.category,
               class: record.class, event: record.event_id, session: record.session_id, ...(record.rider_id ? { highlight: record.rider_id } : {}) })}>{record.label ?? record.session_id}</a> : record.label ?? '—'}</td>
