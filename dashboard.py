@@ -821,6 +821,7 @@ def render_standing_actions(records, key):
     picker = f"{key}_destination"
     if st.session_state.get(picker) not in choices:
         st.session_state[picker] = None
+    render_source_row_lookup(choices, picker)
     chosen = st.selectbox(
         t("archive_select_standing"), list(choices), index=None, key=picker,
         format_func=lambda value: f"{choices[value].rider} · {value[0]} · {value[1]} · {value[2]}",
@@ -2120,17 +2121,22 @@ def render_coverage_sources(choices, channels, key):
             st.error(t("navigation_error", reason="Coverage source page has changed or has invalid physical identities"))
             st.stop()
         records = records.drop(columns="source_total")
+        records.insert(0, "source_row", range((page - 1) * 50 + 1, (page - 1) * 50 + len(records) + 1))
         st.dataframe(records, hide_index=True, width="stretch")
         if "lap_number" in records:
+            st.session_state[f"_{key}_lap_page_scope"] = (page_scope, page)
             render_lap_details(records, f"{key}_lap")
         elif "session_id" in records:
             if "rider_id" not in records:
                 records = records.assign(rider_id=None)
+            st.session_state[f"_{key}_destination_page_scope"] = (page_scope, page)
             render_session_actions(records, f"{key}_destination")
         elif "event_id" in records:
             events = {row.event_id: row for row in records.itertuples()}
             if st.session_state.get(f"{key}_event") not in events:
                 st.session_state[f"{key}_event"] = None
+            st.session_state[f"_{key}_event_page_scope"] = (page_scope, page)
+            render_source_row_lookup(events, f"{key}_event")
             event = st.selectbox(t("grand_prix_label"), list(events), index=None, key=f"{key}_event",
                                  format_func=lambda value: f"{events[value].season_year} · {events[value].short_name} · {value}")
             if event is not None:
@@ -5347,7 +5353,7 @@ elif viz == "🏟 Circuits":
         evidence = page_source_records(evidence, "circuit_evidence_destination",
                                        scope=(source_scope, metric, group))
         columns = [
-            "season_year", "category", "rider", "session_label", "position", "points", "event_id",
+            "source_row", "season_year", "category", "rider", "session_label", "position", "points", "event_id",
             "session_id", "rider_id", "circuit_key", "session_status", "source_kind",
         ]
         st.dataframe(evidence[columns], hide_index=True, width="stretch", column_config={
@@ -6023,7 +6029,7 @@ elif viz == "👤 Pilot Profile":
         evidence = page_source_records(evidence, "profile_evidence_destination",
                                        scope=(pilot_id, filter_year, tuple(profile_categories), metric))
         evidence_columns = [
-            "season_year", "category", "short_name", "session_label", "position", "points", "status",
+            "source_row", "season_year", "category", "short_name", "session_label", "position", "points", "status",
             "event_id", "session_id", "rider_id", "circuit_key", "source_kind",
         ]
         st.dataframe(evidence[evidence_columns], hide_index=True, width="stretch", column_config={

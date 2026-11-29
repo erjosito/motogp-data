@@ -2751,6 +2751,7 @@ class DashboardTests(unittest.TestCase):
         evidence = next(table.value for table in app.dataframe
                         if set(["rider_id", "source_kind", "session_status"]).issubset(table.value.columns))
         self.assertEqual(evidence["rider_id"].tolist(), ["identity-historic", "identity-modern"])
+        self.assertEqual(evidence["source_row"].tolist(), [1, 2])
         self.assertTrue(pd.isna(evidence["points"].iloc[0]))
         self.assertEqual(evidence["source_kind"].tolist(), ["external", "official-api"])
         self.assertTrue(any("contains 2 recorded rider identities" in caption.value for caption in app.caption))
@@ -3610,6 +3611,7 @@ class DashboardTests(unittest.TestCase):
                     if set(["session_id", "circuit_key", "source_kind"]).issubset(table.value.columns)]
         self.assertEqual(len(evidence), 1)
         self.assertEqual(evidence[0]["session_id"].tolist(), ["2026-MotoGP"])
+        self.assertEqual(evidence[0]["source_row"].tolist(), [1])
         self.assertEqual(evidence[0]["category"].tolist(), ["MotoGP"])
         self.assertEqual(evidence[0]["points"].tolist(), [16])
         self.assertEqual(evidence[0]["source_kind"].tolist(), ["official-api"])
@@ -4066,10 +4068,15 @@ class DashboardTests(unittest.TestCase):
         records2 = next(table.value for table in panel.get("dataframe")
                         if "session_id" in table.value.columns)
         self.assertEqual(len(records2), 11)
+        self.assertEqual(records2["source_row"].tolist(), list(range(51, 62)))
         self.assertTrue(set(records["session_id"]).isdisjoint(records2["session_id"]))
-        app.selectbox(key="profile_season_source_destination").set_value(
-            (selected_session, "sample-rider")
-        ).run()
+        number = next(item for item in app.number_input
+                      if item.key.startswith("profile_season_source_destination_row_lookup_"))
+        number.set_value(51).run()
+        next(item for item in app.button
+             if item.key.startswith("profile_season_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="profile_season_source_destination").value,
+                         (selected_session, "sample-rider"))
         app.button(key="profile_season_source_destination_open").click().run()
         self.assertFalse(app.exception)
         self.assertTrue(any(
@@ -5039,10 +5046,17 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.error)
         records = next(table.value for table in app.dataframe if "lap_number" in table.value)
         self.assertEqual(records["lap_number"].tolist(), [51, 52])
+        self.assertEqual(records["source_row"].tolist(), [51, 52])
         self.assertTrue(records["is_pit"].all())
         self.assertTrue(records["t2"].isna().all())
         record = ("por-race", "a", 52)
-        app.selectbox(key="home_coverage_source_lap").set_value(record).run()
+        number = next(item for item in app.number_input
+                      if item.key.startswith("home_coverage_source_lap_row_lookup_"))
+        number.set_value(52).run()
+        button = next(item for item in app.button
+                      if item.key.startswith("home_coverage_source_lap_row_lookup_open_"))
+        button.click().run()
+        self.assertEqual(app.selectbox(key="home_coverage_source_lap").value, record)
         app.button(key="home_coverage_source_lap_record_open").click().run()
         self.assertFalse(app.exception)
         app.button(key="return_to_report").click().run()
@@ -5162,9 +5176,14 @@ class DashboardTests(unittest.TestCase):
             standings = next(table.value for table in app.dataframe if "source_url" in table.value)
             self.assertEqual(standings["points"].tolist(), [100, 75])
             self.assertEqual(standings["category"].tolist(), [" MotoGP™ "] * 2)
-            app.selectbox(key="dominance_source_standing_destination").set_value(
-                (2026, " MotoGP™ ", "a")
-            ).run()
+            number = next(item for item in app.number_input
+                          if item.key.startswith("dominance_source_standing_destination_row_lookup_"))
+            number.set_value(1).run()
+            button = next(item for item in app.button
+                          if item.key.startswith("dominance_source_standing_destination_row_lookup_open_"))
+            button.click().run()
+            self.assertEqual(app.selectbox(key="dominance_source_standing_destination").value,
+                             (2026, " MotoGP™ ", "a"))
             self.assertTrue(any(button.key == "dominance_source_standing_open_season" for button in app.button))
             self.assertTrue(any(button.key == "dominance_source_standing_open_rider" for button in app.button))
             self.assertTrue(any(button.url == "https://example.test/standings" for button in app.link_button))

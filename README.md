@@ -610,7 +610,10 @@ country name), not invented single-race identities. The T1 diagnostic is
 separate from Archive's four-sector gate; raw pit, missing-time, unfinished and
 unscored inputs remain. Winner sources preserve SQL label groups and complete
 top-10 ranking inputs. Comparison sources retain family/year session and RAC
-counts. Exact lap/session/event controls retain the selected source and page.
+counts. Exact lap/session/event controls retain the selected source and page. SQL-paged
+sources also expose scoped source-row ordinals and explicit number/Go lookup,
+without replacing physical navigation identities or downloading all laps.
+Projected Circuit and rider-profile source tables retain these visible ordinals.
 
 Cross-Year DNF/Safety sources preserve its two distinct denominators. The
 non-Finished percentage includes DNS and Other among all RAC classifications;
