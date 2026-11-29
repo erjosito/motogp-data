@@ -2038,6 +2038,28 @@ class DashboardTests(unittest.TestCase):
                     metres += 2 * 6371008.8 * math.asin(math.sqrt(min(1, a)))
                 self.assertLess(abs(metres / (record["length_km"] * 1000) - 1), 0.03)
 
+    def test_event_completion_caption_matches_exact_event_and_language(self):
+        valencia = "723031d1-27bd-4467-b59c-4cb8f7e081ab"
+
+        def event_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[rows["event_id"].eq("val"), "event_id"] = valencia
+            return rows
+
+        self.read_sql.side_effect = event_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value(valencia).run()
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            caption = get_translator(language)("event_operator_complete")
+            self.assertEqual([item.value for item in app.caption].count(caption), 1)
+        app.selectbox(key="sb_gp").set_value("por").run()
+        self.assertFalse(app.exception)
+        self.assertNotIn(caption, [item.value for item in app.caption])
+
     def test_race_pages_show_matching_outline_with_credits_and_no_cross_event_leak(self):
         def race_query(sql, conn=None, params=None):
             rows = sample_query(sql, conn, params)
