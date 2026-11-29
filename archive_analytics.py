@@ -102,14 +102,16 @@ def qualifying_proxy(qualifying, races):
         frame["category"] = frame["category"].map(normalize_category)
     prepared = []
     for (event_id, category), rows in qualifying.groupby(["event_id", "category"]):
-        order = qualifying_proxy_order(rows.to_dict("records"), category, rows["season_year"].iloc[0])
+        qualifying_rows = rows.astype(object).where(rows.notna(), None).to_dict("records")
+        order = qualifying_proxy_order(qualifying_rows, category, rows["season_year"].iloc[0])
         if order is None:
             continue
         event_races = races[races["event_id"].eq(event_id) & races["category"].eq(category)]
         for _, race in event_races.groupby("session_id"):
-            if qualifying_proxy_starters(race.to_dict("records"), order) is None:
-                continue
             starters = race[~race["status"].eq("NOTSTARTED")].copy()
+            starter_rows = starters.astype(object).where(starters.notna(), None).to_dict("records")
+            if qualifying_proxy_starters(starter_rows, order) is None:
+                continue
             starters["grid_pos"] = starters["rider_id"].map(order)
             prepared.append(starters)
     return pd.concat(prepared, ignore_index=True) if prepared else pd.DataFrame(columns=columns)

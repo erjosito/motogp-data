@@ -163,6 +163,16 @@ class ArchiveAnalyticsTests(unittest.TestCase):
             with self.subTest(case=len(q)):
                 self.assertTrue(qualifying_proxy(q, r).empty)
 
+    def test_proxy_handles_nullable_dataframe_values(self):
+        qualifying, races = self.qualifying_data()
+        qualifying["position"] = qualifying["position"].astype("Int64")
+        qualifying.loc[0, "position"] = pd.NA
+        self.assertTrue(qualifying_proxy(qualifying, races).empty)
+        qualifying, races = self.qualifying_data()
+        races["status"] = races["status"].astype("string")
+        races.loc[races["rider_id"].eq("dns"), "status"] = pd.NA
+        self.assertEqual(len(qualifying_proxy(qualifying, races)), 6)
+
     def test_classic_timing_parser_matches_dashboard_without_running_app(self):
         tree = ast.parse(Path("dashboard.py").read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "lap_to_sec")
