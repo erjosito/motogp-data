@@ -1334,6 +1334,105 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(any("COUNT" in error.value for error in app.error))
             self.assertFalse(any(widget.key == "championship_source_destination" for widget in app.selectbox))
 
+    def test_cross_bump_rank_sources_keep_all_groups_and_allow_manual_prefix_browsing(self):
+        self.read_sql.side_effect = sample_championship_query
+        native_plotly = st.plotly_chart
+
+        def select_rank(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("cross_bump_positions_"):
+                return {"selection": {"points": [{"customdata": [
+                    json.dumps(["Shared Name", json.dumps("USA")]),
+                ]}]}}
+            return result
+
+        with patch("streamlit.plotly_chart", side_effect=select_rank):
+            app = self.start_app()
+            app.session_state["selected_view_nav_history"] = "viz_crossyear"
+            app.session_state["_view_filters"] = {
+                "viz_crossyear": {"cross_analysis": get_translator("en")("cross_bump_chart")},
+            }
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.selectbox(key="bump_source_metric").value, "rank_comparison")
+            records = next(table.value for table in app.dataframe if "championship_input_group_id" in table.value)
+            self.assertEqual(len(records), 8)
+            self.assertEqual(set(records["rider_id"]), {"a", "b", "c"})
+            self.assertIn(-1, records["points"].tolist())
+            self.assertIn(0, records["points"].tolist())
+            app.selectbox(key="bump_source_metric").set_value("rider_points").run()
+            self.assertEqual(app.selectbox(key="bump_source_metric").value, "rider_points")
+            records = next(table.value for table in app.dataframe if "championship_input_group_id" in table.value)
+            self.assertEqual(len(records), 5)
+            self.assertEqual(set(records["rider_id"]), {"a", "b"})
+            app.selectbox(key="bump_source_gp").set_value(json.dumps("POR")).run()
+            self.assertEqual(app.selectbox(key="bump_source_gp").value, json.dumps("POR"))
+            records = next(table.value for table in app.dataframe if "championship_input_group_id" in table.value)
+            self.assertEqual(len(records), 3)
+
+    def test_cross_bump_rank_page_two_actions_preserve_top_n_and_exact_return(self):
+        def query(sql, conn=None, params=None):
+            rows = sample_championship_query(sql, conn, params)
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                return pd.DataFrame([dict(
+                    event_id="usa", circuit_name="Sample Circuit", circuit_place="Sample City",
+                    country_name="Sample Country", season_year=2026,
+                )])
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                rows = rows[rows["season_year"].eq(2026)].copy()
+                rows["circuit_name"] = "Sample Circuit"
+                rows["circuit_place"] = "Sample City"
+                rows["session_id"] = "usa-race-2"
+            if "SUM(cl.points) AS race_pts" in sql:
+                rows.loc[rows["rider_id"].eq("a") & rows["short_name"].eq("USA"), "source_count"] += 51
+            if "g.championship_input_group_id" in sql:
+                group = rows[rows["rider_id"].eq("a") & rows["short_name"].eq("USA")]
+                if not group.empty:
+                    template = group.iloc[0].to_dict()
+                    rows = pd.concat([rows, pd.DataFrame([
+                        {**template, "session_id": f"usa-extra-{index:03d}", "points": 0}
+                        for index in range(51)
+                    ])], ignore_index=True)
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.session_state["_view_filters"] = {
+            "viz_crossyear": {"cross_analysis": get_translator("en")("cross_bump_chart")},
+        }
+        app.selectbox(key="nav_group").set_value("nav_history").run()
+        app.slider(key="bump_n").set_value(5).run()
+        app.selectbox(key="bump_source_rider").set_value("Shared Name").run()
+        app.selectbox(key="bump_source_gp").set_value(json.dumps("USA")).run()
+        app.selectbox(key="bump_source_metric").set_value("rank_comparison").run()
+        app.number_input(key="bump_source_destination_page").set_value(2).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        records = next(table.value for table in app.dataframe if "championship_input_group_id" in table.value)
+        self.assertEqual(len(records), 9)
+        record = ("usa-race-2", "a")
+        app.selectbox(key="bump_source_destination").set_value(record).run()
+        app.button(key="bump_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertEqual(app.dataframe[0].value["points"].tolist(), [1])
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.slider(key="bump_n").value, 5)
+        self.assertEqual(app.selectbox(key="bump_source_metric").value, "rank_comparison")
+        self.assertEqual(app.number_input(key="bump_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="bump_source_destination").value, record)
+        app.button(key="bump_source_destination_circuit").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error, [error.value for error in app.error])
+        self.assertEqual(app.selectbox(key="circuit_selection").value, circuit_key("Sample Circuit", "Sample City"))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.number_input(key="bump_source_destination_page").value, 2)
+        self.assertEqual(app.selectbox(key="bump_source_destination").value, record)
+
     def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)

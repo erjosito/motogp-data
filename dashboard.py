@@ -181,6 +181,8 @@ DEPENDENT_WIDGETS = (
     "archive_source_destination_page", "archive_source_lap", "archive_source_lap_page",
     "dnf_source_year", "dnf_source_outcome", "dnf_source_destination", "dnf_source_destination_page",
     "dnf_source_session", "dnf_source_session_page",
+    "bump_source_rider", "bump_source_gp", "bump_source_metric",
+    "bump_source_destination", "bump_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -310,6 +312,8 @@ VIEW_FILTER_KEYS = (
     "_dnf_source_scope", "_dnf_source_chart", "_dnf_source_destination_page_scope",
     "_dnf_source_destination_page_chart", "_dnf_source_destination_chart",
     "_dnf_source_session_page_scope", "_dnf_source_session_page_chart",
+    "_bump_source_scope", "_bump_source_chart", "_bump_source_destination_page_scope",
+    "_bump_source_destination_page_chart", "_bump_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -5939,7 +5943,8 @@ elif viz == "📈 Cross-Year":
         ranks = cum.rank(ascending=False, method="min").astype(int)
 
         # Show top N riders
-        n_show = st.slider(t("show_top_n"), 5, 22, 10, key="bump_n")
+        n_show = st.slider(t("show_top_n"), 5, 22,
+                          value=None if "bump_n" in st.session_state else 10, key="bump_n")
         final_top = cum.iloc[:, -1].nlargest(n_show).index.tolist()
         ranks_top = ranks.loc[final_top]
 
@@ -5947,9 +5952,20 @@ elif viz == "📈 Cross-Year":
         ranks_long = ranks_top.T.reset_index()
         ranks_long.columns = ["GP"] + list(ranks_top.index)
         ranks_long = ranks_long.melt(id_vars="GP", var_name="Rider", value_name="Position")
+        parent_groups = championship_parent_groups(bump.rename(columns={"pts": "race_pts"}))
+        source_scope = (bump_yr, selected_category, tuple(parent_groups["championship_input_group_id"]))
+        if st.session_state.get("_bump_source_scope") != source_scope:
+            for key in ("bump_source_rider", "bump_source_gp", "bump_source_metric",
+                        "bump_source_destination", "bump_source_destination_page", "_bump_source_chart"):
+                st.session_state.pop(key, None)
+            st.session_state["_bump_source_scope"] = source_scope
+        ranks_long["_source_group"] = [
+            json.dumps([row.Rider, json.dumps(None if pd.isna(row.GP) else row.GP)])
+            for row in ranks_long.itertuples()
+        ]
 
         fig = px.line(ranks_long, x="GP", y="Position", color="Rider",
-                      markers=True,
+                      markers=True, custom_data=["_source_group"],
                       title=t("bump_chart_title", year=bump_yr),
                       category_orders={"GP": events_order},
                       labels={"GP": t("grand_prix_label"), "Position": t("championship_position_label")})
@@ -5961,7 +5977,10 @@ elif viz == "📈 Cross-Year":
             yaxis=dict(autorange=False, dtick=1, range=[max_pos + 0.5, 0.5], tick0=1),
             xaxis_tickangle=-45, hovermode="x unified",
         )
-        st.plotly_chart(fig, width="stretch")
+        selection = st.plotly_chart(
+            fig, width="stretch", key=f"cross_bump_positions_{source_scope}_{n_show}",
+            on_select="rerun", selection_mode="points",
+        )
 
         # Final standings table
         final = cum.iloc[:, -1].sort_values(ascending=False).reset_index()
@@ -5973,6 +5992,25 @@ elif viz == "📈 Cross-Year":
             st.caption(t("home_championship_method"))
             st.dataframe(with_season_category(final.head(n_show).assign(Year=bump_yr), "Year", selected_category),
                          width="stretch", hide_index=True)
+        chart_choices = {
+            row["_source_group"]: (row.Rider, json.dumps(None if pd.isna(row.GP) else row.GP))
+            for _, row in ranks_long.iterrows()
+        }
+        try:
+            chosen = selected_chart_group(selection["selection"]["points"], chart_choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            st.session_state.pop("_bump_source_chart", None)
+        elif st.session_state.get("_bump_source_chart") != chosen:
+            st.session_state["bump_source_rider"], st.session_state["bump_source_gp"] = chart_choices[chosen]
+            st.session_state["bump_source_metric"] = "rank_comparison"
+            st.session_state["_bump_source_chart"] = chosen
+        render_championship_source_inputs(
+            parent_groups, cum, events_order, year=bump_yr, family=selected_category,
+            actual_class=None, scope=source_scope, key="bump_source",
+        )
 
     # --- Championship Concentration: % of max possible points ---
     elif cross == t("cross_championship_concentration"):

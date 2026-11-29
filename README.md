@@ -593,6 +593,13 @@ Session sources include cancelled and classification-empty races and navigate
 without inventing rider identities. Both populations have bounded source
 tables, exact actions and retained year/page/row state.
 
+Cross-Year Bump markers expose every rider-name group's cumulative GP-prefix
+inputs used in the rank comparison, not just the displayed top-N riders.
+Keyboard sources also provide individual cumulative-point inputs through the
+shared Championship renderer. Original SQL groups, shared-name rider identities,
+zero/negative points and restarted races are retained, with bounded exact
+classification/circuit actions and source state on return.
+
 Grid and Reliability show an explicit touch-screen source-control fallback.
 Native testing of the deployed Plotly renderer found missing/stale touch
 selections; an experimental `dragmode="select"` did not correct them. Manual
