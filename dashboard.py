@@ -159,6 +159,9 @@ DEPENDENT_WIDGETS = (
     "grid_yrs", "grid_race_type", "grid_finish_top", "grid_start_top",
     "grid_source_threshold", "grid_source_metric", "grid_source_destination",
     "rel_source_group", "rel_source_outcome", "rel_source_destination",
+    "grid_source_destination_page", "rel_source_destination_page",
+    "circuit_evidence_destination_page", "profile_evidence_destination_page",
+    "profile_race_destination_page",
     "pp_yr", "bump_yr", "bump_n", "career_riders",
     "career_metric", "cum_m", "pc",
 )
@@ -231,6 +234,10 @@ VIEW_FILTER_KEYS = (
     "_requested_circuit_key",
     "_grid_evidence_scope", "_grid_source_chart",
     "_rel_evidence_scope", "_rel_source_chart",
+    "_grid_source_destination_page_scope", "_rel_source_destination_page_scope",
+    "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
+    "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
+    "_profile_race_destination_chart",
     "circuit_evidence_metric", "circuit_evidence_rider", "circuit_evidence_destination",
     "profile_detail_year", "champion_era", "champion_year_rows", "constructor_era_top",
     "archive_availability_metric",
@@ -369,6 +376,42 @@ def selected_chart_group(points, groups):
     if not values or values[0] not in groups:
         raise ValueError("Chart selection does not identify one scoped source group")
     return values[0]
+
+
+def page_source_records(records, key, chart_record=None, *, scope):
+    if records.duplicated(["session_id", "rider_id"]).any():
+        st.error(t("navigation_error", reason="Source records have duplicate session/rider identities"))
+        st.stop()
+    records = records.sort_values(["season_year", "session_id", "rider_id"]).reset_index(drop=True)
+    page_key = f"{key}_page"
+    pages = max(1, (len(records) + 49) // 50)
+    if st.session_state.get(f"_{key}_page_scope") != scope:
+        st.session_state[page_key] = 1
+        st.session_state[key] = None
+        st.session_state[f"_{key}_page_scope"] = scope
+        st.session_state.pop(f"_{key}_page_chart", None)
+        st.session_state.pop(f"_{key}_chart", None)
+    if chart_record is None:
+        st.session_state.pop(f"_{key}_page_chart", None)
+        st.session_state.pop(f"_{key}_chart", None)
+    if chart_record is not None:
+        matches = records.index[
+            records["session_id"].astype(str).eq(str(chart_record["session_id"]))
+            & records["rider_id"].astype(str).eq(str(chart_record["rider_id"]))
+        ].tolist()
+        if len(matches) != 1:
+            st.error(t("navigation_error", reason="Chart selection has no exact source page"))
+            st.stop()
+        signature = (str(chart_record["session_id"]), str(chart_record["rider_id"]), matches[0], len(records))
+        if st.session_state.get(f"_{key}_page_chart") != signature:
+            st.session_state[page_key] = matches[0] // 50 + 1
+            st.session_state[f"_{key}_page_chart"] = signature
+    if st.session_state.get(page_key) not in range(1, pages + 1):
+        st.session_state[page_key] = 1
+    page = st.number_input(t("source_page"), min_value=1, max_value=pages,
+                           step=1, key=page_key, disabled=pages == 1)
+    st.caption(t("source_page_count", page=page, pages=pages, total=len(records)))
+    return records.iloc[(page - 1) * 50:page * 50]
 
 
 def render_session_actions(records, key, chart_record=None):
@@ -2475,7 +2518,7 @@ elif viz == "🔧 Reliability":
             )
             st.plotly_chart(fig2, width="stretch")
 
-    with st.expander(t("contributing_records")):
+    with st.expander(t("contributing_records"), expanded=st.session_state.get("rel_source_destination") is not None or selected_group is not None):
         st.caption(t("classic_reliability_evidence_method"))
         groups = sorted(agg["rider"].unique())
         if st.session_state.get("rel_source_group") not in groups:
@@ -2524,6 +2567,8 @@ elif viz == "🔧 Reliability":
             records = cohort["records"].copy()
             records["category"] = records["category"].map(canonical_category)
             st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(records, "rel_source_destination",
+                                          scope=(source_scope, source_rider, source_outcome))
             st.dataframe(records, width="stretch", hide_index=True)
             if not records.empty:
                 render_session_actions(records, "rel_source_destination")
@@ -2794,7 +2839,7 @@ elif viz == "🏁 Grid Advantage":
     if selected_group is not None and st.session_state.get("_grid_source_chart") != (source_scope, selected_group):
         st.session_state["grid_source_threshold"] = source_groups[selected_group]
         st.session_state["_grid_source_chart"] = (source_scope, selected_group)
-    with st.expander(t("contributing_records")):
+    with st.expander(t("contributing_records"), expanded=st.session_state.get("grid_source_destination") is not None or selected_group is not None):
         st.caption(t("classic_grid_evidence_method"))
         source_top = st.selectbox(t("grid_source_threshold"), list(range(1, max_y + 1)),
                                  key="grid_source_threshold")
@@ -2808,6 +2853,8 @@ elif viz == "🏁 Grid Advantage":
         records = cohort[metric].copy()
         records["category"] = records["category"].map(canonical_category)
         st.caption(t("contributing_record_count", count=len(records)))
+        records = page_source_records(records, "grid_source_destination",
+                                      scope=(source_scope, source_top, metric))
         st.dataframe(records, width="stretch", hide_index=True)
         if not records.empty:
             render_session_actions(records, "grid_source_destination")
@@ -3040,7 +3087,7 @@ elif viz == "🏟 Circuits":
     winners_display.columns = ["Year", t("category"), "Winner", "Team", "Constructor"]
     st.dataframe(winners_display, width="stretch", hide_index=True)
 
-    with st.expander(t("contributing_records")):
+    with st.expander(t("contributing_records"), expanded=st.session_state.get("circuit_evidence_destination") is not None or selected_winner_group is not None):
         source_scope = (sel_circuit, selected_category, st.session_state.get("_circuit_year"),
                         st.session_state.get("_circuit_class"), selected_winner_group)
         if (selected_winner_group is not None
@@ -3060,6 +3107,8 @@ elif viz == "🏟 Circuits":
             st.caption(t("source_group_identity_count", count=evidence["rider_id"].nunique()))
         st.caption(t("contributing_record_count", count=len(evidence)))
         st.caption(t("circuit_evidence_method"))
+        evidence = page_source_records(evidence, "circuit_evidence_destination",
+                                       scope=(source_scope, metric, group))
         columns = [
             "season_year", "category", "rider", "session_label", "position", "points", "event_id",
             "session_id", "rider_id", "circuit_key", "session_status", "source_kind",
@@ -3526,7 +3575,7 @@ elif viz == "👤 Pilot Profile":
         teams=', '.join(career['team_name'].dropna().unique()),
         constructors=', '.join(career['constructor'].dropna().unique())))
 
-    with st.expander(t("contributing_records")):
+    with st.expander(t("contributing_records"), expanded=st.session_state.get("profile_evidence_destination") is not None):
         evidence_labels = {
             "classic_gp_wins": t("race_wins_label"),
             "classic_gp_podiums": t("podiums"),
@@ -3539,6 +3588,8 @@ elif viz == "👤 Pilot Profile":
         evidence = profile_contributors(career, metric)
         st.caption(t("contributing_record_count", count=len(evidence)))
         st.caption(t("classic_profile_evidence_method"))
+        evidence = page_source_records(evidence, "profile_evidence_destination",
+                                       scope=(pilot_id, filter_year, tuple(profile_categories), metric))
         evidence_columns = [
             "season_year", "category", "short_name", "session_label", "position", "points", "status",
             "event_id", "session_id", "rider_id", "circuit_key", "source_kind",
@@ -3639,7 +3690,11 @@ elif viz == "👤 Pilot Profile":
             except ValueError as error:
                 st.error(t("navigation_error", reason=str(error)))
                 st.stop()
-            render_session_actions(rp, "profile_race_destination", selected_record)
+            source_page = page_source_records(
+                rp, "profile_race_destination", selected_record,
+                scope=(pilot_id, detail_year, tuple(profile_categories)),
+            )
+            render_session_actions(source_page, "profile_race_destination", selected_record)
         else:
             st.info(t("no_classified_finishes"))
 
