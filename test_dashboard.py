@@ -341,7 +341,7 @@ def sample_cross_pace_query(sql, conn=None, params=None):
             circuit_place="Sample City", event_id="por", short_name="POR", category="MotoGP",
             session_type="RAC", session_label="Race", session_status="FINISHED", position=1,
             points=25, status="INSTND", source_kind="official-api", t1=None, t2=None, t3=None,
-            t4=None, speed_kmh=None, is_pit=False, tyre=None,
+            t4=None, speed_kmh=None, is_pit=False, front_tyre="Slick-Medium", rear_tyre="Slick-Soft",
         )
         return pd.DataFrame([
             *[dict(base, session_id="por-race", rider_id="a", rider="Winner",
@@ -349,7 +349,8 @@ def sample_cross_pace_query(sql, conn=None, params=None):
                    lap_time="1:39.000" if lap == 1 else None if lap == 54 else "1:41.000")
               for lap in range(1, 55)],
             dict(base, session_id="por-fallback", rider_id="b", rider="Fallback Winner",
-                 best_lap_time="1:38.000", lap_number=None, lap_time=None, is_pit=None),
+                 best_lap_time="1:38.000", lap_number=None, lap_time=None, is_pit=None,
+                 front_tyre=None, rear_tyre=None),
         ])
     if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
         return pd.DataFrame([dict(
@@ -1840,6 +1841,40 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn("c.points >", sql)
         self.assertIsNone(calls[0][1][3])
 
+    def test_cross_pace_candidate_sql_executes_with_real_front_and_rear_tyre_columns(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        sql = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                   and isinstance(node.value, str)
+                   and "s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time" in node.value)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE events(event_id TEXT,season_year INT,date_end TEXT,circuit_name TEXT,
+                    circuit_place TEXT,short_name TEXT);
+                CREATE TABLE sessions(session_id TEXT,event_id TEXT,session_type TEXT,
+                    session_label TEXT,status TEXT,category TEXT);
+                CREATE TABLE riders(rider_id TEXT,full_name TEXT);
+                CREATE TABLE classifications(session_id TEXT,rider_id TEXT,best_lap_time TEXT,
+                    position INT,points REAL,status TEXT,source_kind TEXT);
+                CREATE TABLE laps(session_id TEXT,rider_id TEXT,lap_number INT,lap_time TEXT,
+                    t1 TEXT,t2 TEXT,t3 TEXT,t4 TEXT,speed_kmh REAL,is_pit INT,
+                    front_tyre TEXT,rear_tyre TEXT);
+                INSERT INTO events VALUES ('por',2026,'2026-11-22','Sample Circuit','Sample City','POR');
+                INSERT INTO sessions VALUES ('race','por','RAC','Race','FINISHED','MotoGP');
+                INSERT INTO riders VALUES ('a','Winner'),('b','Fallback Winner');
+                INSERT INTO classifications VALUES
+                    ('race','a','1:40.000',1,25,'INSTND','api'),
+                    ('race','b','1:38.000',1,25,'INSTND','api');
+                INSERT INTO laps VALUES
+                    ('race','a',1,'1:39.000',NULL,NULL,NULL,NULL,300,0,'Slick-Medium','Slick-Soft'),
+                    ('race','a',2,'1:30.000',NULL,NULL,NULL,NULL,300,1,'Slick-Soft','Slick-Soft');
+            """)
+            records = pd.read_sql_query(sql, db)
+        self.assertEqual(len(records), 2)
+        winner = records[records["rider_id"].eq("a")].iloc[0]
+        self.assertEqual(winner[["front_tyre", "rear_tyre", "lap_time"]].tolist(),
+                         ["Slick-Medium", "Slick-Soft", "1:39.000"])
+        self.assertTrue(records.loc[records["rider_id"].eq("b"), "lap_number"].isna().all())
+
     def test_cross_pace_sources_keep_classification_only_fallback_without_fake_lap(self):
         self.read_sql.side_effect = sample_cross_pace_query
         native_plotly = st.plotly_chart
@@ -1892,6 +1927,9 @@ class DashboardTests(unittest.TestCase):
         laps = next(item.value for item in app.dataframe if "lap_number" in item.value)
         self.assertEqual(len(laps), 4)
         self.assertTrue(laps["lap_time"].isna().any())
+        self.assertEqual(laps["front_tyre"].tolist(), ["Slick-Medium"] * 4)
+        self.assertEqual(laps["rear_tyre"].tolist(), ["Slick-Soft"] * 4)
+        self.assertNotIn("tyre", laps)
         record = ("por-race", "a", 54)
         app.selectbox(key="cross_pace_source_lap").set_value(record).run()
         app.button(key="cross_pace_source_lap_record_open").click().run()

@@ -8128,7 +8128,7 @@ elif viz == "📈 Cross-Year":
                 s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time,
                 e.event_id, e.short_name, s.category, s.session_type, s.session_label,
                 s.status AS session_status, c.rider_id, c.position, c.points, c.status, c.source_kind,
-                l.lap_number, l.t1, l.t2, l.t3, l.t4, l.speed_kmh, l.is_pit, l.tyre
+                l.lap_number, l.t1, l.t2, l.t3, l.t4, l.speed_kmh, l.is_pit, l.front_tyre, l.rear_tyre
             FROM classifications c JOIN sessions s ON c.session_id = s.session_id
             JOIN events e ON s.event_id = e.event_id
             JOIN riders r ON c.rider_id = r.rider_id
@@ -8222,7 +8222,7 @@ elif viz == "📈 Cross-Year":
                     records["lap_minimum_input"] = records["lap_sec"].eq(point["sec"])
                     classifications = records.drop(columns=[
                         "lap_number", "lap_time", "lap_sec", "t1", "t2", "t3", "t4",
-                        "speed_kmh", "is_pit", "tyre", "lap_minimum_input",
+                        "speed_kmh", "is_pit", "front_tyre", "rear_tyre", "lap_minimum_input",
                     ]).drop_duplicates(["session_id", "rider_id"])
                     classifications = page_source_records(
                         classifications, "cross_pace_source_destination", scope=(source_scope, chosen),
