@@ -577,6 +577,14 @@ RAC input to the existing maximum/average, including pit laps and missing
 times. Optional rider/classification metadata does not narrow that population.
 Both use bounded raw lap identity tables and point/keyboard source selectors.
 
+Circuit constructor-share sources retain the complete known-constructor winner
+denominator and numerator flags. Stacked podium sources retain exact name/place
+cohorts; point sources retain all name-group classifications, including missing
+and negative values. All-input modes expose the existing ranking/diversity
+cohorts. Winner sources mark the original first non-missing winner per year used
+for the repeat statistic, retaining other winners without changing that metric.
+Bounded exact actions retain aggregate source, page and row.
+
 Home's title-race progression uses the same complete GP-prefix source renderer
 as Championship, without reinterpreting stored official standings as lap/race
 inputs. Archive availability cells have keyboard exact-row sources for standings,

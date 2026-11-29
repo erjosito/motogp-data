@@ -206,6 +206,8 @@ DEPENDENT_WIDGETS = (
     "home_coverage_source_lap",
     "comparison_coverage_source_group", "comparison_coverage_source_page",
     "comparison_coverage_source_destination",
+    "circuit_aggregate_source_group", "circuit_aggregate_source_destination",
+    "circuit_aggregate_source_destination_page",
     "circuit_evidence_destination_page", "profile_evidence_destination_page",
     "profile_race_destination_page",
     "profile_season_source_destination_page", "profile_season_source_destination",
@@ -368,6 +370,9 @@ VIEW_FILTER_KEYS = (
     "_home_coverage_source_scope", "_home_coverage_source_chart",
     "_home_coverage_source_page_scope", "_comparison_coverage_source_scope",
     "_comparison_coverage_source_chart", "_comparison_coverage_source_page_scope",
+    "_circuit_aggregate_source_scope", "_circuit_aggregate_source_chart",
+    "_circuit_aggregate_source_destination_page_scope", "_circuit_aggregate_source_destination_page_chart",
+    "_circuit_aggregate_source_destination_chart",
     "_circuit_evidence_destination_page_scope", "_profile_evidence_destination_page_scope",
     "_profile_race_destination_page_scope", "_profile_race_destination_page_chart",
     "_profile_race_destination_chart",
@@ -1957,6 +1962,64 @@ def load_archive_source_rows(year, category, metric):
         WHERE {predicate}{sectors}
         ORDER BY l.session_id, l.rider_id, l.lap_number
     """, [year, category])
+
+
+def render_circuit_aggregate_sources(records, channels, scope):
+    winners = records[records["position"].eq(1)].copy()
+    first = winners.dropna(subset=["rider"]).groupby("season_year", sort=False).head(1).index
+    winners["first_year_winner_input"] = winners.index.isin(first)
+    known = winners[winners["constructor"].notna()]
+    podiums = records[records["position"].isin([1, 2, 3])]
+    choices = {"points": records, "winners": winners, "constructors": known, "podiums": podiums}
+    labels = {
+        "points": t("circuit_source_all_points"), "winners": t("circuit_source_all_winners"),
+        "constructors": t("circuit_source_known_constructors"), "podiums": t("circuit_source_all_podiums"),
+    }
+    for constructor in known["constructor"].unique():
+        group = json.dumps(["constructor", constructor])
+        choices[group] = known.assign(segment_input=known["constructor"].eq(constructor))
+        labels[group] = f"{t('constructor')} · {constructor}"
+    for rider in podiums["rider"].dropna().unique():
+        for position in (1, 2, 3):
+            group = json.dumps(["podium", rider, position])
+            choices[group] = podiums[podiums["rider"].eq(rider) & podiums["position"].eq(position)]
+            labels[group] = f"{rider} · P{position}"
+    for rider in records["rider"].dropna().unique():
+        group = json.dumps(["points", rider])
+        choices[group] = records[records["rider"].eq(rider)]
+        labels[group] = f"{rider} · {t('points')}"
+    if st.session_state.get("_circuit_aggregate_source_scope") != scope:
+        st.session_state["circuit_aggregate_source_group"] = None
+        st.session_state["_circuit_aggregate_source_scope"] = scope
+        st.session_state["_circuit_aggregate_source_chart"] = {}
+    chart_state = st.session_state.setdefault("_circuit_aggregate_source_chart", {})
+    for channel, selection in channels:
+        try:
+            chosen = selected_chart_group(selection["selection"]["points"], choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if chosen is None:
+            chart_state.pop(channel, None)
+        elif chart_state.get(channel) != chosen:
+            st.session_state["circuit_aggregate_source_group"] = chosen
+            chart_state[channel] = chosen
+    with st.expander(t("contributing_records"), expanded=True):
+        st.caption(t("circuit_aggregate_source_method"))
+        if st.session_state.get("circuit_aggregate_source_group") not in choices:
+            st.session_state["circuit_aggregate_source_group"] = None
+        chosen = st.selectbox(t("metric"), list(choices), index=None, key="circuit_aggregate_source_group",
+                              format_func=labels.get)
+        if chosen is not None:
+            inputs = choices[chosen].copy()
+            inputs["point_input"] = inputs["points"].notna()
+            inputs["winner_input"] = inputs["position"].eq(1)
+            inputs["podium_input"] = inputs["position"].isin([1, 2, 3])
+            st.caption(t("contributing_record_count", count=len(inputs)))
+            inputs = page_source_records(inputs, "circuit_aggregate_source_destination", scope=(scope, chosen))
+            st.dataframe(inputs, hide_index=True, width="stretch")
+            if not inputs.empty:
+                render_session_actions(inputs, "circuit_aggregate_source_destination")
 
 
 def coverage_source_choice(choices, metric, *, family, years=(), filter_label=False, label=None,
@@ -5174,6 +5237,7 @@ elif viz == "🏟 Circuits":
     # --- Top winners ---
     col_l, col_r = st.columns(2)
     selected_winner_group = None
+    circuit_aggregate_channels = []
 
     with col_l:
         st.subheader(t("top_winners_riders"))
@@ -5201,10 +5265,18 @@ elif viz == "🏟 Circuits":
         const_wins = cd[cd["position"] == 1]["constructor"].dropna().value_counts().reset_index()
         const_wins.columns = ["Constructor", "Wins"]
         if not const_wins.empty:
+            const_wins["_source_group"] = [
+                json.dumps(["constructor", constructor]) for constructor in const_wins["Constructor"]
+            ]
             fig = px.pie(const_wins, values="Wins", names="Constructor",
+                         custom_data=["_source_group"],
                          color_discrete_sequence=px.colors.qualitative.Set2)
             fig.update_layout(height=380)
-            st.plotly_chart(fig, width="stretch")
+            circuit_aggregate_channels.append(("constructor", st.plotly_chart(
+                fig, width="stretch",
+                key=f"circuit_constructor_sources_{sel_circuit}_{selected_category}_{tuple(circuit_event_ids)}_{st.session_state.get('_circuit_class')}",
+                on_select="rerun", selection_mode="points",
+            )))
 
     st.divider()
 
@@ -5273,7 +5345,13 @@ elif viz == "🏟 Circuits":
                  color_discrete_map={"P1": "#FFD700", "P2": "#C0C0C0", "P3": "#CD7F32"},
                  barmode="stack")
     fig.update_layout(height=420, xaxis_tickangle=-45)
-    st.plotly_chart(fig, width="stretch")
+    for trace in fig.data:
+        trace.customdata = [[json.dumps(["podium", rider, int(trace.name[1:])])] for rider in trace.x]
+    circuit_aggregate_channels.append(("podium", st.plotly_chart(
+        fig, width="stretch",
+        key=f"circuit_podium_sources_{sel_circuit}_{selected_category}_{tuple(circuit_event_ids)}_{st.session_state.get('_circuit_class')}",
+        on_select="rerun", selection_mode="points",
+    )))
 
     st.divider()
 
@@ -5427,12 +5505,18 @@ elif viz == "🏟 Circuits":
     pts = cd.groupby("rider")["points"].sum(min_count=1).sort_values(ascending=False).reset_index()
     pts.columns = ["Rider", "Points"]
     pts = pts[pts["Points"] > 0]
+    pts["_source_group"] = [json.dumps(["points", rider]) for rider in pts["Rider"]]
     fig = px.bar(pts.head(12), x="Rider", y="Points", text="Points",
+                 custom_data=["_source_group"],
                  color="Points", color_continuous_scale="Greens")
     fig.update_layout(height=400, coloraxis_showscale=False, xaxis_tickangle=-45,
                       yaxis=dict(range=[0, pts["Points"].iloc[0] * 1.2] if not pts.empty else [0, 1]))
     fig.update_traces(textposition="outside")
-    st.plotly_chart(fig, width="stretch")
+    circuit_aggregate_channels.append(("points", st.plotly_chart(
+        fig, width="stretch",
+        key=f"circuit_point_sources_{sel_circuit}_{selected_category}_{tuple(circuit_event_ids)}_{st.session_state.get('_circuit_class')}",
+        on_select="rerun", selection_mode="points",
+    )))
 
     # --- Competitiveness at this circuit ---
     st.subheader(t("circuit_competitiveness"))
@@ -5449,6 +5533,10 @@ elif viz == "🏟 Circuits":
               help=t("repeat_winners_help"))
     c2.metric(t("different_podium_riders"),
               cd[cd["position"].isin([1, 2, 3])]["rider"].nunique())
+    render_circuit_aggregate_sources(
+        cd, circuit_aggregate_channels,
+        (sel_circuit, selected_category, tuple(circuit_event_ids), st.session_state.get("_circuit_class")),
+    )
 
 
 # =====================================================================

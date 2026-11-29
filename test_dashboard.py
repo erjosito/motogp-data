@@ -4783,6 +4783,80 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.number_input(key="champion_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="champion_source_destination").value, record)
 
+    def test_circuit_aggregate_sources_keep_constructor_denominator_raw_points_empty_podium_and_return(self):
+        raw = pd.DataFrame([
+            dict(session_id=session, rider_id=identity, rider=name, constructor=constructor,
+                 position=position, points=points, season_year=2026, category="MotoGP",
+                 event_id="por", session_type="RAC", session_label="Race", session_status="FINISHED",
+                 source_kind="official-api", short_name="POR", circuit_name="Sample Circuit",
+                 circuit_place="Sample City", country_name="Portugal", team_name="Factory",
+                 best_lap_time=None, top_speed=None)
+            for session, identity, name, constructor, position, points in [
+                *[(f"aaa-{index:03d}", "a", "Shared Name", "Ducati", 1, 0) for index in range(50)],
+                ("por-race", "a", "Shared Name", "Ducati", 1, 25),
+                ("zz-honda", "b", "Other", "Honda", 1, 20),
+                ("zz-unknown", "c", "Unknown", None, 1, None),
+                ("zz-negative", "d", "Shared Name", "Ducati", 2, -1),
+                ("zz-dns", "d", "Shared Name", "Ducati", None, 0),
+            ]
+        ])
+
+        def query(sql, conn=None, params=None):
+            if "SELECT e.circuit_name, e.short_name" in sql:
+                return raw.copy()
+            if "SELECT event_id, circuit_name, circuit_place, country_name" in sql:
+                return pd.DataFrame([dict(event_id="por", circuit_name="Sample Circuit",
+                                          circuit_place="Sample City", country_name="Portugal", season_year=2026)])
+            return sample_grid_query(sql, conn, params)
+
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+        group = json.dumps(["constructor", "Ducati"])
+
+        def select_constructor(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if str(kwargs.get("key", "")).startswith("circuit_constructor_sources_"):
+                return {"selection": {"points": [{"customdata": [group]}]}}
+            return result
+
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_circuits"
+        with patch("streamlit.plotly_chart", side_effect=select_constructor):
+            app.selectbox(key="nav_group").set_value("nav_history").run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            first_page = next(table.value for table in app.dataframe if "segment_input" in table.value)
+            self.assertEqual(first_page["segment_input"].sum(), 50)
+            app.number_input(key="circuit_aggregate_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "segment_input" in table.value)
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records["segment_input"].sum(), 1)
+            self.assertEqual(set(records["constructor"]), {"Ducati", "Honda"})
+            record = ("por-race", "a")
+            app.selectbox(key="circuit_aggregate_source_destination").set_value(record).run()
+            app.button(key="circuit_aggregate_source_destination_open").click().run()
+            self.assertFalse(app.exception)
+            app.button(key="return_to_report").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.number_input(key="circuit_aggregate_source_destination_page").value, 2)
+            self.assertEqual(app.selectbox(key="circuit_aggregate_source_destination").value, record)
+            app.selectbox(key="circuit_aggregate_source_group").set_value(json.dumps(["points", "Shared Name"])).run()
+            app.number_input(key="circuit_aggregate_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "point_input" in table.value)
+            self.assertEqual(records["points"].tolist(), [25, 0, -1])
+            app.selectbox(key="circuit_aggregate_source_group").set_value(json.dumps(["podium", "Shared Name", 3])).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertFalse(any(item.key == "circuit_aggregate_source_destination" for item in app.selectbox))
+            app.selectbox(key="circuit_aggregate_source_group").set_value("winners").run()
+            records = next(table.value for table in app.dataframe if "first_year_winner_input" in table.value)
+            self.assertEqual(records["first_year_winner_input"].sum(), 1)
+            app.number_input(key="circuit_aggregate_source_destination_page").set_value(2).run()
+            records = next(table.value for table in app.dataframe if "first_year_winner_input" in table.value)
+            self.assertEqual(len(records), 3)
+            self.assertTrue(records["constructor"].isna().any())
+            self.assertTrue(records["points"].isna().any())
+
     def test_home_event_sources_require_recorded_class_and_retain_exact_circuit_context(self):
         events = pd.DataFrame([
             dict(event_id=event, season_year=2026, short_name=event.upper(),
