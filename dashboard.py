@@ -179,6 +179,29 @@ def with_season_category(rows, year_column, family):
     return rows
 
 
+def render_circuit_outline(name, *, key, height=320):
+    details = circuit_details(name)
+    st.caption(t("circuit_layout_help"))
+    if details is None or not details.get("outline"):
+        st.info(t("circuit_diagram_unavailable"))
+        return
+    x, y = projected_outline(details["outline"])
+    diagram = go.Figure(go.Scatter(
+        x=x, y=y, mode="lines", line=dict(color="#E76F51", width=6),
+        hoverinfo="skip", showlegend=False,
+    ))
+    diagram.update_layout(
+        title=t("circuit_diagram"), height=height, dragmode=False,
+        margin=dict(l=15, r=15, t=50, b=15),
+        xaxis=dict(visible=False, fixedrange=True),
+        yaxis=dict(visible=False, scaleanchor="x", scaleratio=1, fixedrange=True),
+    )
+    st.plotly_chart(diagram, key=key, width="stretch", config={"displayModeBar": False})
+    st.caption(f"[{t('circuit_outline_source')}]({details['outline_source']}) · "
+               "[OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · "
+               f"[{details['outline_license']}]({details['outline_license_url']})")
+
+
 def remember_category():
     st.session_state["selected_category"] = st.session_state["sb_category"]
 
@@ -605,6 +628,7 @@ if needs_session:
                 f"{t('air_label')} {sel_session.air_temp or '?'} · {t('track_label')} {sel_session.ground_temp or '?'}")
         else:
             st.header(f"🏁 {event.sponsored_name or event.event_name} — {t('all_sessions_label')}")
+        render_circuit_outline(event.circuit_name, key="race_circuit_outline", height=240)
     elif all_events:
         scope = t("all_seasons_label") if all_years else str(selected_year)
         st.header(t("all_gp_scope", scope=scope))
@@ -2535,10 +2559,8 @@ elif viz == "🏟 Circuits":
         )))
 
     details = circuit_details(circuit_info.circuit_name)
-    st.caption(t("circuit_layout_help"))
     if details is None:
         st.info(t("circuit_facts_unavailable"))
-        st.info(t("circuit_diagram_unavailable"))
     else:
         distance, turns, attendance = st.columns(3)
         distance.metric(t("circuit_distance"), f"{details['length_km']:.3f} km")
@@ -2557,24 +2579,7 @@ elif viz == "🏟 Circuits":
             st.caption(f"[{t('circuit_attendance_source')}]({record['source']})")
         else:
             st.caption(t("circuit_attendance_unavailable"))
-        if details.get("outline"):
-            x, y = projected_outline(details["outline"])
-            diagram = go.Figure(go.Scatter(
-                x=x, y=y, mode="lines", line=dict(color="#E76F51", width=6),
-                hoverinfo="skip", showlegend=False,
-            ))
-            diagram.update_layout(
-                title=t("circuit_diagram"), height=320, dragmode=False,
-                margin=dict(l=15, r=15, t=50, b=15),
-                xaxis=dict(visible=False, fixedrange=True),
-                yaxis=dict(visible=False, scaleanchor="x", scaleratio=1, fixedrange=True),
-            )
-            st.plotly_chart(diagram, width="stretch", config={"displayModeBar": False})
-            st.caption(f"[{t('circuit_outline_source')}]({details['outline_source']}) · "
-                       "[OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · "
-                       f"[{details['outline_license']}]({details['outline_license_url']})")
-        else:
-            st.info(t("circuit_diagram_unavailable"))
+    render_circuit_outline(circuit_info.circuit_name, key="history_circuit_outline")
     st.divider()
 
     if cd.empty:
@@ -4394,6 +4399,9 @@ elif viz == "📈 Cross-Year":
         sc = st.multiselect(t("circuits_multiselect"), circuits, default=circuits[:5],
                             format_func=circuit_names.get, key="pc")
         if sc:
+            for circuit in sc:
+                with st.expander(circuit_names[circuit], expanded=len(sc) == 1):
+                    render_circuit_outline(circuit_names[circuit], key=f"pace_circuit_outline_{circuit}")
             selected_pace = pace[pace["circuit"].isin(sc)].copy()
             selected_pace["circuit"] = selected_pace["circuit"].map(circuit_names)
             fig = px.scatter(selected_pace, x="season_year", y="sec",

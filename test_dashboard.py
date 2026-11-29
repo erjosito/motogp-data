@@ -1155,6 +1155,91 @@ class DashboardTests(unittest.TestCase):
                     metres += 2 * 6371008.8 * math.asin(math.sqrt(min(1, a)))
                 self.assertLess(abs(metres / (record["length_km"] * 1000) - 1), 0.03)
 
+    def test_race_pages_show_matching_outline_with_credits_and_no_cross_event_leak(self):
+        def race_query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT event_id, short_name" in sql:
+                rows.loc[rows["event_id"].eq("por"), "circuit_name"] = "Circuito de Jerez - Ángel Nieto"
+                rows.loc[rows["event_id"].eq("qat"), "circuit_name"] = "Le Mans"
+            return rows
+
+        self.read_sql.side_effect = race_query
+        app = self.start_app()
+        app.selectbox(key="nav_group").set_value("nav_race").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        for language, label in [("en", "🇬🇧 English"), ("es", "🇪🇸 Español"), ("it", "🇮🇹 Italiano")]:
+            app.selectbox(key="language").select(label).run()
+            self.assertFalse(app.exception)
+            translator = get_translator(language)
+            diagrams = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 1)
+            self.assertEqual(diagrams[0]["layout"]["yaxis"]["scaleanchor"], "x")
+            expected_x, expected_y = projected_outline(circuit_details("Circuito de Jerez - Ángel Nieto")["outline"])
+            self.assertEqual(diagrams[0]["data"][0]["x"], list(expected_x))
+            self.assertEqual(diagrams[0]["data"][0]["y"], list(expected_y))
+            captions = " ".join(caption.value for caption in app.caption)
+            self.assertIn(translator("circuit_layout_help"), captions)
+            self.assertIn("OpenStreetMap contributors", captions)
+            self.assertIn(circuit_details("Circuito de Jerez - Ángel Nieto")["outline_license_url"], captions)
+        app.radio(key="view_nav_race").set_value("viz_laptimes").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_gp").value, "por")
+        app.radio(key="view_nav_race").set_value("viz_speed").run()
+        app.selectbox(key="sb_gp").set_value("por").run()
+        app.selectbox(key="sb_sess").set_value("All").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="sb_sess").value, "All")
+        self.assertEqual(sum(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")), 1)
+        app.selectbox(key="sb_gp").set_value(None).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")))
+        app.radio(key="view_nav_race").set_value("viz_laptimes").run()
+        app.selectbox(key="sb_gp").set_value("qat").run()
+        diagram = json.loads(app.get("plotly_chart")[0].proto.spec)
+        self.assertEqual(diagram["data"][0]["x"], list(projected_outline(circuit_details("Le Mans")["outline"])[0]))
+        app.selectbox(key="sb_gp").set_value("val").run()
+        self.assertFalse(app.exception)
+        self.assertIn(get_translator("it")("circuit_diagram_unavailable"), [info.value for info in app.info])
+        self.assertFalse(any(json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                             == get_translator("it")("circuit_diagram") for chart in app.get("plotly_chart")))
+
+    def test_circuit_pace_pages_show_outlines_for_selected_circuits(self):
+        def pace_query(sql, conn=None, params=None):
+            if "s.session_id, r.full_name AS rider, c.best_lap_time, l.lap_time" in sql:
+                return pd.DataFrame([dict(
+                    season_year=2026, date_end="2026-11-22", circuit_name=name, circuit_place=name,
+                    session_id=str(index), rider="Winner", best_lap_time="1:40.000", lap_time=None,
+                ) for index, name in enumerate(["Le Mans", "TT Circuit Assen"])])
+            return sample_query(sql, conn, params)
+
+        self.read_sql.side_effect = pace_query
+        app = self.start_app()
+        app.session_state["selected_view_nav_history"] = "viz_crossyear"
+        app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
+        translator = get_translator("en")
+        with patch("streamlit.selectbox", side_effect=lambda label, *args, **kwargs:
+                   translator("cross_circuit_pace") if label == translator("chart_label")
+                   else native_selectbox(label, *args, **kwargs)):
+            app.run()
+            self.assertFalse(app.exception)
+            diagrams = [chart for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 2)
+            app.multiselect(key="pc").set_value(["assen"]).run()
+            self.assertFalse(app.exception)
+            diagrams = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")
+                        if json.loads(chart.proto.spec)["layout"].get("title", {}).get("text")
+                        == translator("circuit_diagram")]
+            self.assertEqual(len(diagrams), 1)
+            self.assertEqual(diagrams[0]["data"][0]["x"],
+                             list(projected_outline(circuit_details("TT Circuit Assen")["outline"])[0]))
+
     def test_circuit_page_shows_sourced_facts_and_independent_fallbacks(self):
         record = dict(
             id="jerez", name="Circuito de Jerez - Ángel Nieto", aliases=[],
@@ -1487,7 +1572,8 @@ class DashboardTests(unittest.TestCase):
         for rider in ["Sample Rider 2", "Sample Rider 3"]:
             self.assertEqual(table.loc[rider, "Ideal"], "")
             self.assertTrue(pd.isna(table.loc[rider, "Gap"]))
-        self.assertFalse(app.info)
+        self.assertFalse([info for info in app.info
+                          if info.value != get_translator("en")("circuit_diagram_unavailable")])
 
     def test_position_battle_does_not_invent_histories_without_timing(self):
         def missing_rider(sql, conn=None, params=None):
