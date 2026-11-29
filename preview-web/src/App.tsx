@@ -10,7 +10,7 @@ import type { Category } from './selection'
 import { bestSectors, cleanLaps, confirmedFinal, lapSamples, lapTakeaway, lapTime, MARC_ID, median, riderStyle, sectorTakeaway, signed, standingsLabel, statisticText } from './data'
 import type { Analysis, Championship, GrandPrix, Lap, Rider, RiderProfile, Session } from './types'
 import type { PlotChartProps } from './PlotChart'
-import { seasonCharts } from './seasonCharts'
+import { leadingPairChart, seasonCharts } from './seasonCharts'
 import { CircuitContext, NumberArtworkAccent, NumberMark, RiderNumber, RiderVisualContext } from './VisualContext'
 import type { NumberArtwork } from './VisualContext'
 import DetailSection from './DetailSection'
@@ -25,7 +25,7 @@ import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
 import { isLanguage, languages, localizer, selectedLanguage, useI18n } from './i18n'
 import LanguageProvider from './LanguageProvider'
-import { readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
+import { leadingPairPoint, readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
 import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
@@ -316,7 +316,10 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
   const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
   const history = data?.comeback?.verified_102 ? data.comeback.history : data?.rounds ?? []
   const rounds = chart.id === 'decisive-sessions' ? history.slice(-3) : history
-  const details = data && ['gap', 'decisive-sessions'].includes(chart.id) ? chart.series.map((series) =>
+  const pairHistory = chart.id === 'leading-pair-margin' ? data?.leading_pair?.history : undefined
+  const details = data && pairHistory
+    ? [pairHistory.map((point) => leadingPairPoint(point, data.standings, data.season, data.category, params))]
+    : data && ['gap', 'decisive-sessions'].includes(chart.id) ? chart.series.map((series) =>
     series.x.length === rounds.length ? rounds.map((round, index) => sessionPoint(round, series.id, data.season, data.category, params,
       typeof series.y[index] === 'number' ? series.y[index] : 0, chart.id === 'decisive-sessions' ? 'session' : 'margin')) : []) : []
   return <section className="panel season-chart-panel" data-season-chart={chart.id} data-chart-kind={chart.kind} aria-labelledby={`chart-${chart.id}`}>
@@ -326,10 +329,18 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
         <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? 'point' : 'points'}</span>
       </div>)}</div> : details.some((line) => line.length) ? <DrillPlot details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
-        valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />
+        valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} showLegend={chart.showLegend} theme={theme} height={420} />
         : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
           valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
+    {data && pairHistory && <details className="source-details"><summary>Explore the points behind the margin</summary>
+      <div className="table-scroll"><table><thead><tr><th>Grand Prix / exact session</th><th>{data.standings[0].rider} cumulative points</th><th>{data.standings[1].rider} cumulative points</th><th>Signed margin</th></tr></thead>
+        <tbody>{pairHistory.map((point) => <tr key={point.session_id}>
+          <td>{point.label} · {dateLabel(point.date)}<small>{point.session_id}</small></td>
+          <td>{point.leader_points ?? 'Not available'}</td><td>{point.runner_up_points ?? 'Not available'}</td>
+          <td>{point.margin == null ? 'Not available' : `${signed(point.margin)} pts`}</td>
+        </tr>)}</tbody></table></div>
+    </details>}
   </section>
 }
 
@@ -349,6 +360,7 @@ function ChampionshipPage({ season, category, theme }: { season: number; categor
 export function ChampionshipContent({ data, category, theme }: { data: Championship; category: Category; theme: string }) {
   const season = data.season
   const visual = seasonCharts(data)
+  const pairMargin = leadingPairChart(data)
   if (!data.standings.length) return <><div className="page-heading"><div><p className="eyebrow">{season} / SEASON STORY</p><h1>{statisticText(data.story.headline)}</h1><p>{statisticText(data.story.accent)}</p></div>{data.season_activity === 'ended' && <span className="quiet-badge">{season} · Season ended (operator confirmed)</span>}</div>
     <DataState empty="Standings are unavailable for this season." /><SourceNote><p>{data.story.summary}</p></SourceNote>
     <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
@@ -426,6 +438,8 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
 
     {!featured && <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
       <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} data={data} />)}</div>}
+
+    {pairMargin && <SeasonChartPanel key={`${season}-${category}-${pairMargin.id}`} chart={pairMargin} theme={theme} data={data} />}
 
     <div className={featured ? 'championship-grid' : 'standings-section'} data-story-layout={visual.layout}>
       {featured && <SeasonChartPanel chart={visual.charts[1]} theme={theme} data={data} />}

@@ -15,6 +15,34 @@ export interface SeasonChart {
   baseline?: boolean
   rank?: boolean
   stacked?: boolean
+  showLegend?: boolean
+}
+
+export function leadingPairChart(data: Championship): SeasonChart | null {
+  const [leader, runnerUp] = data.standings
+  const evidence = data.leading_pair
+  if (!leader || !runnerUp || !evidence?.history.length ||
+      evidence.rider_ids[0] !== leader.rider_id || evidence.rider_ids[1] !== runnerUp.rider_id) return null
+  const last = evidence.history.at(-1)!
+  const comparison = last.leader_points != null && last.runner_up_points != null
+    ? `After ${last.event}: ${leader.rider} ${last.leader_points}, ${runnerUp.rider} ${last.runner_up_points}; margin ${last.margin} points. ` +
+      (last.leader_points === leader.points && last.runner_up_points === runnerUp.points
+        ? 'Both cumulative totals match the displayed standings.'
+        : `Displayed standings: ${leader.points} and ${runnerUp.points}; margin ${leader.points - runnerUp.points} points. Race scores and standings differ; adjustments outside the race archive are not inferred.`)
+    : 'Cumulative totals stop where a session score is absent; later totals and margins are not reconstructed.'
+  return {
+    id: 'leading-pair-margin', title: 'The margin, Grand Prix by Grand Prix',
+    description: `${leader.rider} minus ${runnerUp.rider}, the first two riders in the displayed standings. Positive means ${leader.rider} ahead; negative means ${runnerUp.rider} ahead; zero means level on points.`,
+    note: `Cumulative classification points after each GP, including preceding Sprints and race parts. ${evidence.session_count} finished race/Sprint sessions; ${evidence.missing_scores.length} missing pair scores. Missing scores are not zero. This covers stored finished sessions, not a reconstructed calendar. ${comparison}`,
+    kind: 'line', xTitle: 'Grand Prix', yTitle: 'Points margin', baseline: true, showLegend: true,
+    series: [{
+      id: leader.rider_id, name: `${leader.rider} minus ${runnerUp.rider}`,
+      x: evidence.history.map((point, index) => `${index + 1} / ${point.event}`),
+      y: evidence.history.map((point) => point.margin),
+      text: evidence.history.map((point) => point.label),
+      hovertemplate: '%{text}<br>%{y:+,.3~f} points margin<extra>%{fullData.name}</extra>',
+    }],
+  }
 }
 
 function label(rider: Standing) {
