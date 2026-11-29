@@ -24,6 +24,13 @@ TRANSLATIONS = {
         "it": "Su schermi touch, usa i controlli {controls} sotto per selezionare la sorgente esatta. I tocchi sul grafico possono non selezionare il gruppo desiderato.",
     },
     "source_page": {"en": "Source records page", "es": "Página de registros de origen", "it": "Pagina dei record sorgente"},
+    "source_row_lookup_number": {"en": "Go to source row", "es": "Ir a la fila de origen", "it": "Vai alla riga sorgente"},
+    "source_row_lookup_open": {"en": "Select source row", "es": "Seleccionar fila", "it": "Seleziona riga"},
+    "source_row_lookup_help": {
+        "en": "Choose a source_row number shown on this page, then select it. These table locators stay with their records when sorting; navigation still uses the exact physical record IDs.",
+        "es": "Elige un número source_row de esta página y selecciónalo. Estos localizadores permanecen con sus registros al ordenar; la navegación sigue usando los identificadores físicos exactos.",
+        "it": "Scegli un numero source_row di questa pagina e selezionalo. Questi riferimenti restano associati ai record durante l'ordinamento; la navigazione usa sempre gli identificativi fisici esatti.",
+    },
     "source_page_count": {"en": "Page {page}/{pages}; {total} contributing records in total (up to 50 per page).", "es": "Página {page}/{pages}; {total} registros en total (hasta 50 por página).", "it": "Pagina {page}/{pages}; {total} record totali (fino a 50 per pagina)."},
     "classic_grid_evidence_method": {"en": "These race-classification rows explain the qualifying-order proxy, not actual starting grids. Unclassified starters remain in the denominator; missing finishes and points remain missing. Grid positions are derived from validated Q1/Q2 orders; source_kind describes the race classification, not the qualifying inputs.", "es": "Estos resultados de carrera explican el orden aproximado de clasificación, no la parrilla real. Los participantes no clasificados permanecen en el denominador; las posiciones finales y los puntos ausentes siguen ausentes. Las posiciones aproximadas proceden de órdenes Q1/Q2 validados; source_kind describe el resultado de carrera, no los datos de clasificación.", "it": "Questi risultati di gara spiegano l'ordine indicativo delle qualifiche, non le griglie reali. I partenti non classificati restano nel denominatore; posizioni finali e punti mancanti restano mancanti. Le posizioni indicative derivano da ordini Q1/Q2 validati; source_kind descrive il risultato di gara, non i dati delle qualifiche."},
     "grid_source_threshold": {"en": "Source threshold (qualifying-proxy top Y)", "es": "Umbral de origen (top Y del orden aproximado)", "it": "Soglia sorgente (top Y dell'ordine indicativo)"},

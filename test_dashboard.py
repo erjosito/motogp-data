@@ -2448,10 +2448,12 @@ class DashboardTests(unittest.TestCase):
         key = "profile_race_destination"
         first = paginate(records, key, scope=("rider", 2026))
         self.assertEqual(first["session_id"].tolist(), records["session_id"].iloc[:50].tolist())
+        self.assertEqual(first["source_row"].tolist(), list(range(1, 51)))
         selected = records.iloc[-1]
         last = paginate(records, key, selected, scope=("rider", 2026))
         self.assertEqual(state[f"{key}_page"], 3)
         self.assertEqual(last["session_id"].tolist(), records["session_id"].iloc[100:].tolist())
+        self.assertEqual(last["source_row"].tolist(), list(range(101, 122)))
         state[f"{key}_page"] = 2
         middle = paginate(records, key, selected, scope=("rider", 2026))
         self.assertEqual(middle["session_id"].tolist(), records["session_id"].iloc[50:100].tolist())
@@ -2509,7 +2511,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(app.selectbox(key="grid_source_destination").options), 20)
         app.number_input(key="grid_source_destination_page").set_value(2).run()
         identity = ("event-025-race", "b")
-        app.selectbox(key="grid_source_destination").set_value(identity).run()
+        lookup = next(widget for widget in app.number_input
+                      if widget.key.startswith("grid_source_destination_row_lookup_"))
+        self.assertIsNone(lookup.value)
+        lookup.set_value(52).run()
+        next(widget for widget in app.button
+             if widget.key.startswith("grid_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="grid_source_destination").value, identity)
         app.button(key="grid_source_destination_open").click().run()
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
@@ -2533,6 +2541,8 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.number_input(key="grid_source_destination_page").value, 1)
         self.assertIsNone(app.selectbox(key="grid_source_destination").value)
+        self.assertIsNone(next(widget for widget in app.number_input
+                               if widget.key.startswith("grid_source_destination_row_lookup_")).value)
         self.assertEqual(len(app.dataframe[0].value), 50)
         self.assertIn(get_translator("en")("contributing_record_count", count=60),
                       [caption.value for caption in app.caption])
@@ -2844,7 +2854,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(source["lap_number"].tolist(), list(range(51, 62)) + [66])
         self.assertEqual(len(app.selectbox(key="lap_source_destination").options), 12)
         identity = ("por-race", "rider-1", 51)
-        app.selectbox(key="lap_source_destination").set_value(identity).run()
+        lookup = next(widget for widget in app.number_input
+                      if widget.key.startswith("lap_source_destination_row_lookup_"))
+        self.assertIsNone(lookup.value)
+        lookup.set_value(62).run()
+        next(widget for widget in app.button
+             if widget.key.startswith("lap_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="lap_source_destination").value, ("por-race", "rider-1", 66))
+        app.number_input(key=lookup.key).set_value(51).run()
+        next(widget for widget in app.button
+             if widget.key.startswith("lap_source_destination_row_lookup_open_")).click().run()
+        self.assertEqual(app.selectbox(key="lap_source_destination").value, identity)
         details = [table.value for table in app.dataframe if "lap_number" in table.value.columns][-1]
         self.assertEqual(details["lap_number"].tolist(), [51])
         self.assertTrue(pd.isna(details.iloc[0]["t1"]))
@@ -2889,6 +2909,8 @@ class DashboardTests(unittest.TestCase):
             app.number_input(key="lap_source_destination_page").set_value(1).run()
             self.assertEqual(app.number_input(key="lap_source_destination_page").value, 1)
             self.assertIsNone(app.selectbox(key="lap_source_destination").value)
+            self.assertIsNone(next(widget for widget in app.number_input
+                                   if widget.key.startswith("lap_source_destination_row_lookup_")).value)
             points = []
             app.run()
             points = [{"customdata": list(identity)}]
