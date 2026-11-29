@@ -33,6 +33,15 @@ nav a.active { background: var(--cp-accent-soft); color: var(--cp-accent); }
 .icon-button { background: var(--cp-bg-elevated); color: var(--cp-text-muted); display: grid; place-items: center; border-radius: .625rem; width: 36px; height: 36px; }
 .icon-button:hover { background: var(--cp-accent-soft); color: var(--cp-accent); }
 main { flex: 1; padding: 32px 40px 48px; max-width: 1600px; width: 100%; margin: 0 auto; }
+.report-return { margin-bottom: 16px; }
+.chart-point-detail { border: 1px solid var(--cp-border); background: var(--cp-surface-soft); padding: 16px; border-radius: .625rem; margin-top: 12px; }
+.chart-point-detail p { color: var(--cp-text-muted); font-size: 13px; }
+.chart-point-list { margin-top: 12px; font-size: 12px; }
+.chart-point-list summary { cursor: pointer; color: var(--cp-link); }
+.chart-point-list ul { max-height: 280px; overflow: auto; padding: 12px 20px; }
+.chart-point-list li { margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.evidence-actions, .evidence-pagination { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 12px 0 20px; }
+.race-evidence { margin-bottom: 24px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 28px; }
 .eyebrow { font-size: 10px; font-weight: 750; letter-spacing: 1.7px; color: var(--cp-text-soft); display: block; }
 .accent { color: var(--cp-accent); }

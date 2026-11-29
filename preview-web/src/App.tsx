@@ -19,6 +19,9 @@ import { PageNotes, SourceNote } from './PageNotes'
 import type { SeasonChart } from './seasonCharts'
 import './App.css'
 import { useReportNavigation } from './reportNavigation'
+import RaceEvidence from './RaceEvidence'
+import { readEvidence, sessionPoint, writeEvidence } from './drillDown'
+import type { EvidenceScope, PointDetail } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
 const classicUrl = import.meta.env.VITE_CLASSIC_URL || 'https://motogp-data.com'
@@ -34,6 +37,11 @@ type UpdateLocation = (values: Record<string, string | null>) => void
 
 export function RiderProfileContent({ data, params, theme }: { data: RiderProfile; params: URLSearchParams; theme: string }) {
   const { rider, totals } = data
+  const [evidence, setEvidenceValue] = useState<EvidenceScope | undefined>(() => readEvidence(rider.rider_id)?.scope)
+  const setEvidence = (scope: EvidenceScope | undefined) => {
+    writeEvidence(rider.rider_id, scope)
+    setEvidenceValue(scope)
+  }
   const numberArtwork = useResource<NumberArtwork>(`/api/riders/${encodeURIComponent(rider.rider_id)}/number-identity`)
   const racing = data.seasons.filter((row) => row.gp_appearances > 0)
   const ranked = data.seasons.filter((row) => row.position != null)
@@ -44,6 +52,14 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
   const venueMetric = totals.gp_wins > 0 ? 'wins' : totals.gp_podiums > 0 ? 'podiums' : 'appearances'
   const venueRows = [...data.venues].sort((a, b) => b[venueMetric] - a[venueMetric]).slice(0, 7)
   const seasonLabel = (row: typeof data.seasons[number]) => `${row.season} / ${seasonCategory(row.category, row.season)}`
+  const careerPoint = (row: typeof data.seasons[number], metric?: EvidenceScope['metric'], expected?: number): PointDetail => ({
+    title: `${rider.rider} · ${seasonLabel(row)}`,
+    description: `${expected ?? row.position ?? 'Unavailable'} ${metric ? metric.replaceAll('_', ' ') : 'championship rank'} in this source scope. ${confirmedFinal(row.lifecycle) ? 'Championship finality confirmed.' : 'Championship finality unverified.'}`,
+    links: [{ label: 'Open season championship', href: profilePath(params, {
+      view: 'championship', rider: rider.rider_id, season: String(row.season), category: row.category,
+    }) }],
+    evidence: metric && expected != null ? { metric, season: row.season, category: row.category, expected } : undefined,
+  })
   const finalRanks = new Map<string, number>()
   for (const row of ranked) {
     const label = `P${row.position}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`
@@ -67,6 +83,7 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
         <span className="eyebrow">{statisticText(heroLabel)}</span><div className="recovery-value">{titleHero || totals.gp_appearances ? totals[heroMetric] : ranked.length}</div>
         <p>{titleHero ? titlesConfirmed ? 'Confirmed final rank-one season/class results' : 'Rank-one records; finality not fully verified' : !totals.gp_appearances ? 'Season/class championship positions' : 'Grand Prix'}</p><div className="mini-stats"><div><strong>{new Set(data.seasons.map((row) => row.season)).size}</strong><span>seasons</span></div>
           <div><strong>{new Set(data.seasons.map((row) => row.category)).size}</strong><span>category families</span></div></div>
+        {!titleHero && totals.gp_appearances > 0 && <button className="text-button" onClick={() => setEvidence({ metric: heroMetric === 'titles' ? 'gp_appearances' : heroMetric, expected: totals[heroMetric] })}>Explore contributing records</button>}
       </div></div>
     </section>
     <div className="stats-grid rider-stats">
@@ -74,15 +91,22 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
       <Stat label="GP PODIUMS" value={totals.gp_appearances ? totals.gp_podiums : '\u2014'} note="Top-three GP finishes, including victories" />
       <Stat label="SPRINT WINS" value={totals.sprint_appearances ? totals.sprint_wins : '\u2014'} note="Sprint classifications only, not Grand Prix wins" />
     </div>
+    <div className="evidence-actions">{(['gp_wins', 'gp_podiums', 'gp_appearances', 'sprint_wins'] as const).map((metric) =>
+      <button key={metric} className="text-button" onClick={() => setEvidence({ metric, expected: totals[metric] })}>
+        Explore {metric.replaceAll('_', ' ')}</button>)}</div>
+    {evidence && <RaceEvidence key={JSON.stringify(evidence)} riderId={rider.rider_id} riderName={rider.rider} scope={evidence} params={params} close={() => setEvidence(undefined)} />}
     {rider.rider_id === MARC_ID && <MarcRiderStory params={params} theme={theme} />}
     <div className="season-chart-grid rider-chart-grid">
       <section className="panel" data-rider-chart="seasons"><div className="section-heading"><div><p className="eyebrow">THE CAREER ARC</p>
         <h2>{racing.length ? 'Seasons that made the rider' : 'A place in championship history'}</h2>
         <p>{racing.length ? totals.gp_podiums ? 'GP wins and other podiums, season by season and class by class.' : 'Grand Prix appearances, season by season and class by class.' : 'Championship positions, season by season.'}</p></div></div>
-        {racing.length ? <Plot theme={theme} height={420} yTitle={totals.gp_podiums ? 'GP podiums' : 'GP appearances'} valueUnit={totals.gp_podiums ? 'podiums' : 'appearances'} stacked series={totals.gp_podiums ? [
+        {racing.length ? <DrillPlot theme={theme} height={420} yTitle={totals.gp_podiums ? 'GP podiums' : 'GP appearances'} valueUnit={totals.gp_podiums ? 'podiums' : 'appearances'} stacked onEvidence={setEvidence}
+          details={totals.gp_podiums ? [racing.map((row) => careerPoint(row, 'gp_wins', row.gp_wins)),
+            racing.map((row) => careerPoint(row, 'gp_other_podiums', row.gp_podiums - row.gp_wins))]
+            : [racing.map((row) => careerPoint(row, 'gp_appearances', row.gp_appearances))]} series={totals.gp_podiums ? [
           { id: rider.rider_id, name: 'Wins', type: 'bar', colors: riderStyle(rider.rider_id).token === '--cp-text-soft' ? '--cp-text' : undefined, x: racing.map(seasonLabel), y: racing.map((row) => row.gp_wins) },
           { id: 'other-podiums', name: 'Other podiums', type: 'bar', colors: '--cp-text-muted', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_podiums - row.gp_wins) },
-        ] : [{ id: rider.rider_id, name: 'GP appearances', type: 'bar', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_appearances) }]} /> : <Plot theme={theme} height={420} yTitle="Official championship rank" rank valueUnit="rank" series={[
+        ] : [{ id: rider.rider_id, name: 'GP appearances', type: 'bar', x: racing.map(seasonLabel), y: racing.map((row) => row.gp_appearances) }]} /> : <DrillPlot details={[ranked.map((row) => careerPoint(row))]} theme={theme} height={420} yTitle="Official championship rank" rank valueUnit="rank" series={[
           { id: rider.rider_id, name: rider.rider, type: 'scatter', x: ranked.map((row) => `${seasonLabel(row)}${confirmedFinal(row.lifecycle) ? '' : ' (unverified)'}`), y: ranked.map((row) => row.position) },
         ]} />}
       </section>
@@ -102,7 +126,8 @@ export function RiderProfileContent({ data, params, theme }: { data: RiderProfil
         <tbody>{[...data.seasons].reverse().map((row) => <tr key={`${row.season}-${row.category}`}>
           <td><a href={profilePath(params, { view: 'championship', season: String(row.season), category: row.category })}>{seasonLabel(row)} <ArrowUpRight size={12} /></a></td>
           <td className="numeric">{row.position == null ? '\u2014' : `P${row.position}${confirmedFinal(row.lifecycle) ? ' · final' : ' · finality unverified'}`}</td>
-          <td className="numeric">{row.gp_appearances ? row.gp_wins : '\u2014'}</td><td className="numeric">{row.gp_appearances ? row.gp_podiums : '\u2014'}</td>
+          <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP wins`} onClick={() => setEvidence({ metric: 'gp_wins', season: row.season, category: row.category, expected: row.gp_wins })}>{row.gp_wins}</button> : '\u2014'}</td>
+          <td className="numeric">{row.gp_appearances ? <button className="text-button" aria-label={`Explore ${seasonLabel(row)} GP podiums`} onClick={() => setEvidence({ metric: 'gp_podiums', season: row.season, category: row.category, expected: row.gp_podiums })}>{row.gp_podiums}</button> : '\u2014'}</td>
           <td className="numeric" title={row.gp_poles == null ? 'No supported classified Q2 evidence available'
             : row.gp_poles_q2_events == null ? 'Q2 event coverage unavailable'
             : `${row.gp_poles_q2_events} available classified Q2 events for this rider; imports may be partial`}>{row.gp_poles ?? '\u2014'}</td>
@@ -135,7 +160,7 @@ function MarcRiderStory({ params, theme }: { params: URLSearchParams; theme: str
     <div className="section-heading"><div><p className="eyebrow accent">MARC / THE COMEBACK CHAPTER</p><h2>102 behind. {signed(comeback.current_margin)} at the latest result.</h2>
       <p>{comeback.recovered} points of net recovery from the low.</p></div>
       <a className="text-button" href={profilePath(params, { view: 'championship', season: '2026', category: 'premier' })}>Read the season <ArrowUpRight size={14} /></a></div>
-    <Plot theme={theme} height={300} baseline yTitle="Points vs strongest rival" series={[{
+    <DrillPlot details={[comeback.history.map((point) => sessionPoint(point, MARC_ID, 2026, 'premier', params, point.margin))]} theme={theme} height={300} baseline yTitle="Points vs strongest rival" series={[{
       id: MARC_ID, name: 'Marc Marquez', x: comeback.history.map((point) => point.label), y: comeback.history.map((point) => point.margin),
     }]} />
   </section>
@@ -154,7 +179,7 @@ function RiderPage({ params, update, theme }: { params: URLSearchParams; update:
   const featuredNames = ['marc marquez', 'valentino rossi', 'giacomo agostini', 'jorge lorenzo', 'dani pedrosa', 'casey stoner', 'francesco bagnaia', 'fabio quartararo']
   const visible = search ? riders.slice(0, 24) : featuredNames.flatMap((name) => riders.filter((rider) => normalize(rider.rider) === name))
   return <>
-    {resource.error ? <DataState resource={resource} /> : resource.data ? <RiderProfileContent data={resource.data} params={params} theme={theme} /> : <Loading label="Loading the rider’s story" />}
+    {resource.error ? <DataState resource={resource} /> : resource.data ? <RiderProfileContent key={resource.data.rider.rider_id} data={resource.data} params={params} theme={theme} /> : <Loading label="Loading the rider’s story" />}
     <section className="panel rider-directory"><div className="section-heading"><div><p className="eyebrow">EXPLORE THE PADDOCK</p><h2>Every rider has a story.</h2><p>Find a current contender or a racing legend.</p></div>
       <label className="search-label"><span className="eyebrow">FIND A RIDER</span><input aria-label="Find a rider" type="search" value={search} placeholder="Search any rider…" onChange={(event) => setSearch(event.target.value)} /></label></div>
       {directory.error ? <DataState resource={directory} /> : directory.loading ? <Loading label="Loading the rider directory" /> : <>
@@ -209,15 +234,47 @@ function Plot(props: PlotChartProps) {
   </Suspense></ChartBoundary>
 }
 
-function SeasonChartPanel({ chart, theme }: { chart: SeasonChart; theme: string }) {
+function DrillPlot({ details, onEvidence, ...props }: PlotChartProps & {
+  details: (PointDetail | null)[][]; onEvidence?: (scope: EvidenceScope) => void
+}) {
+  const [selected, setSelected] = useState<{ series: number; point: number }>()
+  const detail = selected ? details[selected.series]?.[selected.point] : null
+  return <>
+    <Plot {...props} onPoint={(series, point) => {
+      if (details[series]?.[point]) setSelected({ series, point })
+    }} />
+    {detail && <div className="chart-point-detail" role="region" aria-label="Selected chart point" aria-live="polite">
+      <div className="section-heading"><strong>{detail.title}</strong><button className="text-button" onClick={() => setSelected(undefined)}>Close point</button></div>
+      <p>{detail.description}</p><div className="evidence-actions">{detail.links.map((link) =>
+        <a key={link.href} className="text-button" href={link.href}>{link.label}</a>)}
+        {detail.evidence && onEvidence && <button className="text-button" onClick={() => {
+          if (detail.evidence) onEvidence(detail.evidence)
+        }}>Explore contributing records</button>}</div>
+    </div>}
+    <details className="chart-point-list"><summary>Explore chart points · keyboard and table alternative</summary>
+      <ul>{details.flatMap((line, series) => line.map((point, index) => point && <li key={`${series}:${index}`}>
+        <button className="text-button" onClick={() => setSelected({ series, point: index })}>{props.series[series]?.name} · {point.title}</button>
+        {point.links.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}
+      </li>))}</ul></details>
+  </>
+}
+function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: string; data?: Championship }) {
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+  const history = data?.comeback?.verified_102 ? data.comeback.history : data?.rounds ?? []
+  const rounds = chart.id === 'decisive-sessions' ? history.slice(-3) : history
+  const details = data && ['gap', 'decisive-sessions'].includes(chart.id) ? chart.series.map((series) =>
+    series.x.length === rounds.length ? rounds.map((round, index) => sessionPoint(round, series.id, data.season, data.category, params,
+      typeof series.y[index] === 'number' ? series.y[index] : 0, chart.id === 'decisive-sessions' ? 'session' : 'margin')) : []) : []
   return <section className="panel season-chart-panel" data-season-chart={chart.id} data-chart-kind={chart.kind} aria-labelledby={`chart-${chart.id}`}>
     <div className="section-heading"><div><p className="eyebrow">THE STORY IN DATA</p><h2 id={`chart-${chart.id}`}>{statisticText(chart.title)}</h2></div>
       <span className="quiet-badge chart-type">{chart.kind === 'bridge' ? 'Recovery bridge' : chart.kind}</span></div>
     {chart.kind === 'comparison' ? <div className="score-comparison">{chart.series.map((series) =>
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
         <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? 'point' : 'points'}</span>
-      </div>)}</div> : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
-      valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
+      </div>)}</div> : details.some((line) => line.length) ? <DrillPlot details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
+        valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />
+        : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
+          valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
   </section>
 }
@@ -289,7 +346,8 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
       </div>
       {featured && story && <div className="story-chart" data-season-chart="gap" data-chart-kind="line">
         <div className="section-heading"><div><h3>The comeback curve</h3><p>Points relative to the strongest title rival after every Sprint and Grand Prix.</p></div><span className="chart-key"><i />Marc Márquez</span></div>
-        <Plot series={[{
+        <DrillPlot details={[story.history.map((point) => sessionPoint(point, MARC_ID, season, category,
+          new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), point.margin))]} series={[{
           id: MARC_ID, name: 'Marc Márquez',
           x: story.history.map((point) => point.label),
           y: story.history.map((point) => point.margin),
@@ -313,10 +371,10 @@ export function ChampionshipContent({ data, category, theme }: { data: Champions
     </div>
 
     {!featured && <div className="season-chart-grid" data-story-layout={visual.layout}>{visual.charts.map((chart) =>
-      <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} />)}</div>}
+      <SeasonChartPanel key={`${season}-${category}-${chart.id}`} chart={chart} theme={theme} data={data} />)}</div>}
 
     <div className={featured ? 'championship-grid' : 'standings-section'} data-story-layout={visual.layout}>
-      {featured && <SeasonChartPanel chart={visual.charts[1]} theme={theme} />}
+      {featured && <SeasonChartPanel chart={visual.charts[1]} theme={theme} data={data} />}
       <DetailSection title="championship standings" note={`${data.standings.length} riders · ${season}`}><div className="section-heading"><div><p className="eyebrow">THE ORDER</p><h2>Championship standings</h2></div><span className="quiet-badge">{season}</span></div>
         <div className="table-scroll"><table className="standings-table">
           <thead><tr><th>Pos</th><th>Rider</th><th>Pts</th><th>Gap</th><th>GP wins</th></tr></thead>
@@ -354,7 +412,9 @@ function ResultTable({ data, category, highlight }: { data: Analysis; category: 
       <Stat label="FASTEST LAP" value={lapTime(fastest)} note="From classification and non-pit timing data" />
       <Stat label="CLASSIFICATION ROWS" value={data.results.length} note={`${data.laps.length.toLocaleString()} lap records available`} />
     </div>
-    <DetailSection title="full classification" note={`${data.results.length} riders · search and all times`}><div className="section-heading"><div><p className="eyebrow">THE RESULT</p><h2>Classification</h2></div>
+    {highlight && <p className="notice" role="status">{data.results.some((row) => row.rider_id === highlight)
+      ? 'The requested rider is highlighted in this exact classification.' : 'The requested rider has no classification in this exact session; no replacement rider is highlighted.'}</p>}
+    <DetailSection title="full classification" initialOpen={highlight ? true : undefined} note={`${data.results.length} riders · search and all times`}><div className="section-heading"><div><p className="eyebrow">THE RESULT</p><h2>Classification</h2></div>
       <label className="search-label"><span className="sr-only">Search riders or teams</span><input type="search" placeholder="Find rider or team…" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
       {!data.results.length ? <DataState resource={{ error: null, retry: () => {} }} empty="No classification is available for this session." /> : <div className="table-scroll">
@@ -382,6 +442,17 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
       y: recorded.map((lap) => lap.lap_seconds), text: recorded.map((lap) => lapTime(lap.lap_seconds)),
     }
   })
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+  const details: PointDetail[][] = samples.map(({ rider, laps: recorded }) => recorded.map((lap) => ({
+    title: `${rider.rider} · lap ${lap.lap_number}`,
+    description: `${lapTime(lap.lap_seconds)} recorded lap under the current report filters. Missing sectors are not reconstructed.`,
+    links: [
+      ...(params.has('event') && params.has('session') ? [{ label: 'Open exact session classification', href: profilePath(params, {
+        view: 'results', highlight: rider.rider_id,
+      }) }] : []),
+      { label: 'Rider profile', href: profilePath(params, { view: 'riders', rider: rider.rider_id }) },
+    ],
+  })))
   const bestLap = samples.flatMap((sample) => sample.laps).sort((a, b) =>
     a.lap_seconds! - b.lap_seconds! || a.rider_id.localeCompare(b.rider_id) || a.lap_number - b.lap_number)[0]
   const annotations = bestLap ? [{ x: bestLap.lap_number, y: bestLap.lap_seconds!,
@@ -393,7 +464,7 @@ export function LapComparison({ laps, riders, theme, scope }: { laps: Lap[]; rid
         style={{ borderLeftColor: `var(${riderStyle(sample.rider.rider_id).token})` }}>
         <RiderName rider={sample.rider} linked /><span>{sample.values.length} timed laps{sample.laps.length ? ` · lap-number span ${Math.min(...sample.laps.map((lap) => lap.lap_number))}–${Math.max(...sample.laps.map((lap) => lap.lap_number))}` : ''}</span>
         <strong>Median {lapTime(sample.median)}</strong></div>)}</div>
-      {series.some((line) => line.x.length) ? <Plot series={series} yTitle="Lap time (seconds)" theme={theme} timing height={420} annotations={annotations} /> : <p className="panel-note" role="status">No laps match these riders and filters.</p>}
+      {series.some((line) => line.x.length) ? <DrillPlot details={details} series={series} yTitle="Lap time (seconds)" theme={theme} timing height={420} annotations={annotations} /> : <p className="panel-note" role="status">No laps match these riders and filters.</p>}
     </section>
     <section className="panel"><div className="section-heading"><div><h2>Pace at a glance</h2><p>Calculated from the laps currently included above.</p></div></div>
       <div className="table-scroll"><table><thead><tr><th>Rider</th><th>Included laps</th><th>Best</th><th>Median</th><th>Spread*</th></tr></thead>

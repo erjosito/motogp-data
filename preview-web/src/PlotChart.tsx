@@ -1,6 +1,6 @@
 import Plotly from 'plotly.js-basic-dist-min'
 import { useEffect, useRef, useState } from 'react'
-import type { Data, Layout } from 'plotly.js'
+import type { Data, Layout, PlotMouseEvent } from 'plotly.js'
 import { categoryTicks, riderStyle, statisticText } from './data'
 import { SourceNote } from './PageNotes'
 
@@ -30,9 +30,10 @@ export interface PlotChartProps {
   stacked?: boolean
   rank?: boolean
   annotations?: { x: number; y: number; text: string; rider_id: string }[]
+  onPoint?: (seriesIndex: number, pointIndex: number) => void
 }
 
-export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, annotations }: PlotChartProps) {
+export default function PlotChart({ series, yTitle, xTitle, height = 340, baseline = false, theme, timing = false, valueUnit = 'points', stacked = false, rank = false, annotations, onPoint }: PlotChartProps) {
   const container = useRef<HTMLDivElement>(null)
   const [error, setError] = useState(false)
   const [compact, setCompact] = useState(false)
@@ -121,8 +122,15 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
     }
     Plotly.react(element, data, layout, {
       responsive: true, displaylogo: false, displayModeBar: false, scrollZoom: false, doubleClick: false,
-    }).then(() => {
-      if (active) setError(false)
+    }).then((plot) => {
+      if (!active) return
+      setError(false)
+      if (onPoint) plot.on('plotly_click', (event: PlotMouseEvent) => {
+        const point = event.points[0]
+        if (point && Number.isInteger(point.curveNumber) && Number.isInteger(point.pointNumber)) {
+          onPoint(point.curveNumber, point.pointNumber)
+        }
+      })
     }).catch((failure: unknown) => {
       console.error('Chart rendering failed', failure)
       if (active) setError(true)
@@ -131,7 +139,7 @@ export default function PlotChart({ series, yTitle, xTitle, height = 340, baseli
       active = false
       Plotly.purge(element)
     }
-  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, compact, annotations])
+  }, [series, yTitle, xTitle, height, baseline, theme, timing, valueUnit, stacked, rank, compact, annotations, onPoint])
   return <>
     {error && <p role="alert">This chart could not be rendered. The values remain available in the tables.</p>}
     <div ref={container} style={{ width: '100%', height }} />

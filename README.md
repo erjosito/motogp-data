@@ -36,6 +36,16 @@ Back/Forward and **Back to source report** restore local scroll and disclosures.
 Historical leading-pair names and timing summary/sector names link to stable
 rider identities. Unknown event/session IDs do not silently open another race.
 Return locations are local allowlisted report queries, not external return URLs.
+
+Career season bars, comeback/session points and recorded laps expose compact
+scoped actions before navigation. Expand **Explore chart points** for keyboard
+equivalents; legends still control visibility. Exact session actions use stored
+event/session IDs and highlight the requested rider without substituting another
+classification. Career wins/podium/appearance actions load bounded paginated
+contributing classifications; Grand Prix/Sprint semantics, nulls and partial
+coverage remain explicit. Source-return restores the contributing metric scope
+and page as local browser state. A changed source-summary/count mismatch is
+shown rather than presented as a verified match.
 Lap and sector takeaways recompute from the selected riders and current pit/slow-lap
 filters. Lap medians require at least two included timed laps per rider and are
 not matched-lap or causal pace comparisons. Best-sector sums are theoretical
