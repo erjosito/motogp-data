@@ -180,6 +180,21 @@ def result(session, rider, points, position, kind="RAC"):
 
 
 class ChampionshipTests(unittest.TestCase):
+    def test_contender_progression_uses_top_eight_displayed_ids_and_keeps_missing_scores_rider_specific(self):
+        standings = [{"rider_id": f"rider-{index}"} for index in range(10)]
+        rows = [result("first-race", f"rider-{index}", index, index + 1) for index in range(10)]
+        rows += [result("last-race", f"rider-{index}", None if index == 7 else 25, index + 1) for index in range(10)]
+        evidence = preview_api.contender_points_history(rows, standings)
+        self.assertEqual(evidence["rider_ids"], [f"rider-{index}" for index in range(8)])
+        self.assertEqual(evidence["history"][0]["points"]["rider-0"], 0)
+        self.assertEqual(evidence["history"][-1]["points"]["rider-0"], 25)
+        self.assertEqual(evidence["history"][0]["points"]["rider-7"], 7)
+        self.assertIsNone(evidence["history"][-1]["points"]["rider-7"])
+        self.assertEqual(evidence["missing_scores"], [{"rider_id": "rider-7", "session_id": "last-race"}])
+        pair = preview_api.leading_pair_history(evidence)
+        self.assertEqual([point["margin"] for point in pair["history"]], [-1, -1])
+        self.assertEqual(pair["missing_scores"], [])
+
     def test_leading_pair_uses_displayed_ids_and_gp_endpoints_with_sprint_and_restart_scores(self):
         rows = [
             result("first-original", "second", 0, 1), result("first-original", "first", 0, 2),
@@ -189,7 +204,7 @@ class ChampionshipTests(unittest.TestCase):
             result("last-race", "first", 25, 1), result("last-race", "second", 20, 2),
         ]
         standings = [{"rider_id": "first", "points": 50}, {"rider_id": "second", "points": 45}]
-        evidence = preview_api.leading_pair_history(rows, standings)
+        evidence = preview_api.leading_pair_history(preview_api.contender_points_history(rows, standings))
         self.assertEqual(evidence["rider_ids"], ["first", "second"])
         self.assertEqual([point["margin"] for point in evidence["history"]], [-2.5, 0, 5])
         self.assertEqual([point["session_id"] for point in evidence["history"]],
@@ -205,7 +220,7 @@ class ChampionshipTests(unittest.TestCase):
             result("last-race", "first", 25, 1), result("last-race", "second", 0, None),
             result("empty-race", None, None, None),
         ]
-        evidence = preview_api.leading_pair_history(rows, [{"rider_id": "first"}, {"rider_id": "second"}])
+        evidence = preview_api.leading_pair_history(preview_api.contender_points_history(rows, [{"rider_id": "first"}, {"rider_id": "second"}]))
         self.assertEqual([point["margin"] for point in evidence["history"]], [-10, None, None, None])
         self.assertEqual([point["runner_up_points"] for point in evidence["history"]], [10, 35, 35, None])
         self.assertEqual(evidence["missing_scores"], [
@@ -213,7 +228,7 @@ class ChampionshipTests(unittest.TestCase):
             {"session_id": "empty-race", "rider_id": "first"},
             {"session_id": "empty-race", "rider_id": "second"},
         ])
-        self.assertIsNone(preview_api.leading_pair_history(rows, [{"rider_id": "first"}]))
+        self.assertIsNone(preview_api.leading_pair_history(preview_api.contender_points_history(rows, [{"rider_id": "first"}])))
 
     def test_comeback_tracks_102_point_low_and_recovery_after_sprint_and_race(self):
         marc, rival = preview_api.MARC_ID, "rival"
@@ -613,6 +628,8 @@ class CategoryApiTests(unittest.TestCase):
                 {"session_id": "empty", "rider_id": "second"},
             ])
             self.assertEqual(data["standings"][0]["points"], 123)
+            self.assertEqual(data["contender_points"]["history"][0]["points"], {"rider": 11, "second": 10})
+            self.assertEqual(data["contender_points"]["history"][-1]["points"], {"rider": None, "second": None})
             self.assertEqual(data["gp_results"], 1)
             self.assertEqual([round["session_id"] for round in data["rounds"]], ["session-1"])
 

@@ -25,7 +25,7 @@ import TimingEvidence from './TimingEvidence'
 import Q2Evidence from './Q2Evidence'
 import { I18nContext, isLanguage, languages, localizer, selectedLanguage, useI18n } from './i18n'
 import LanguageProvider from './LanguageProvider'
-import { leadingPairPoint, readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
+import { contenderPointsPoint, leadingPairPoint, readEvidence, savedQ2Evidence, savedTimingEvidence, sessionPoint, useEvidenceFocus, writeEvidence, writeQ2Evidence, writeTimingEvidence } from './drillDown'
 import type { EvidenceScope, OpenTimingEvidence, PointDetail, Q2EvidenceScope, TimingEvidenceScope } from './drillDown'
 
 const Chart = lazy(() => import('./PlotChart'))
@@ -326,8 +326,12 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
   const history = data?.comeback?.verified_102 ? data.comeback.history : data?.rounds ?? []
   const rounds = chart.id === 'decisive-sessions' ? history.slice(-3) : history
   const pairHistory = chart.id === 'leading-pair-margin' ? data?.leading_pair?.history : undefined
+  const contenderHistory = chart.id === 'contender-points' ? data?.contender_points?.history : undefined
   const details = data && pairHistory
     ? [pairHistory.map((point) => leadingPairPoint(point, data.standings, data.season, data.category, params))]
+    : data && contenderHistory
+      ? data.standings.slice(0, 8).map((rider) => contenderHistory.map((point) =>
+        contenderPointsPoint(point, rider, data.season, data.category, params)))
     : data && ['gap', 'decisive-sessions'].includes(chart.id) ? chart.series.map((series) =>
     series.x.length === rounds.length ? rounds.map((round, index) => sessionPoint(round, series.id, data.season, data.category, params,
       typeof series.y[index] === 'number' ? series.y[index] : 0, chart.id === 'decisive-sessions' ? 'session' : 'margin')) : []) : []
@@ -338,7 +342,7 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
       <div key={series.id} style={{ borderLeftColor: `var(${riderStyle(series.id).token})` }}>
         <span className="eyebrow">P{series.y[0]}</span><h3><a href={profilePath(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search), { view: 'riders', rider: series.id })}>{series.name}</a></h3><strong>{series.x[0]}</strong><span>{series.x[0] === 1 ? t("point") : t("points")}</span>
       </div>)}</div> : details.some((line) => line.length) ? <DrillPlot details={details} series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
-        valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} showLegend={chart.showLegend} theme={theme} height={420} />
+        valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} showLegend={chart.showLegend} gpTicks={chart.gpTicks} theme={theme} height={contenderHistory ? 520 : 420} />
         : <Plot series={chart.series} yTitle={chart.yTitle} xTitle={chart.xTitle} baseline={chart.baseline}
           valueUnit={chart.valueUnit} rank={chart.rank} stacked={chart.stacked} theme={theme} height={420} />}
     <SourceNote><p><strong>{statisticText(chart.title)}.</strong> {chart.description} {chart.note}</p></SourceNote>
@@ -348,6 +352,14 @@ function SeasonChartPanel({ chart, theme, data }: { chart: SeasonChart; theme: s
           <td>{point.label} · {dateLabel(point.date)}<small>{point.session_id}</small></td>
           <td>{point.leader_points ?? 'Not available'}</td><td>{point.runner_up_points ?? 'Not available'}</td>
           <td>{point.margin == null ? 'Not available' : `${signed(point.margin)} pts`}</td>
+        </tr>)}</tbody></table></div>
+    </details>}
+    {data && contenderHistory && <details className="source-details"><summary>Explore the contenders' cumulative points</summary>
+      <div className="table-scroll"><table><thead><tr><th>Grand Prix / exact session</th>{data.standings.slice(0, 8).map((rider) =>
+        <th key={rider.rider_id}>{rider.rider}</th>)}</tr></thead>
+        <tbody>{contenderHistory.map((point) => <tr key={point.session_id}>
+          <td>{point.label} · {dateLabel(point.date)}<small>{point.session_id}</small></td>
+          {data.standings.slice(0, 8).map((rider) => <td key={rider.rider_id}>{point.points[rider.rider_id] ?? 'Not available'}</td>)}
         </tr>)}</tbody></table></div>
     </details>}
   </section>
