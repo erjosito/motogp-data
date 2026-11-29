@@ -6,6 +6,7 @@ Run locally:  streamlit run dashboard.py
 """
 
 import json
+import math
 import warnings
 from pathlib import Path
 from urllib.parse import urlencode
@@ -29,6 +30,7 @@ from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import reliability_contributors
 from classic_constructor_evidence import constructor_contributors
 from classic_team_evidence import team_contributors
+from classic_championship_evidence import championship_contributors
 from classic_cross_efficiency_evidence import cross_efficiency_evidence
 from rider_profiles import read_enrichment
 from rider_media import read_portrait
@@ -170,6 +172,8 @@ DEPENDENT_WIDGETS = (
     "profile_season_source_metric",
     "tc_tab", "constructor_source_group", "constructor_source_rider",
     "team_source_group", "team_source_rider", "team_source_destination", "team_source_destination_page",
+    "championship_top_n", "championship_source_rider", "championship_source_gp",
+    "championship_source_metric", "championship_source_destination", "championship_source_destination_page",
     "constructor_source_destination", "constructor_source_destination_page",
     "eff_source_year", "eff_source_metric", "eff_source_destination", "eff_source_destination_page",
     "pp_yr", "profile_career_view", "bump_yr", "bump_n", "career_riders",
@@ -259,6 +263,8 @@ VIEW_FILTER_KEYS = (
     "_profile_season_chart", "_profile_season_source_scope", "_profile_season_actions_expanded",
     "_profile_season_source_destination_page_scope",
     "_team_source_scope", "_team_source_chart", "_team_source_destination_page_scope",
+    "_championship_source_scope", "_championship_source_chart",
+    "_championship_source_destination_page_scope",
     "profile_race_destination",
     "profile_evidence_metric", "profile_evidence_destination",
     "_requested_session_id", "_requested_event_id", "_requested_rider_ids", "_requested_highlight",
@@ -569,6 +575,52 @@ def load_team_source_rows(parent_groups, year, family):
             AND (r.full_name = g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
         WHERE e.season_year = ? AND s.session_type IN ('RAC', 'SPR') AND c.points > 0
     """, [*bindings, year], family=family)
+
+
+def load_championship_source_rows(groups, year, family, actual_class=None):
+    frames = []
+    for offset in range(0, len(groups), 300):
+        batch = groups.iloc[offset:offset + 300]
+        bindings = []
+        for _, group in batch.iterrows():
+            date = group["date_end"]
+            bindings.extend([
+                group["championship_input_group_id"],
+                None if pd.isna(group["short_name"]) else group["short_name"],
+                None if pd.isna(date) else date.isoformat() if hasattr(date, "isoformat") else str(date),
+                None if pd.isna(group["rider"]) else group["rider"], str(group["rider_id"]),
+            ])
+        values = ", ".join(["(" + ", ".join(["CAST(? AS nvarchar(max))"] * 5) + ")"] * len(batch))
+        actual_filter = ""
+        params = [*bindings, year]
+        if actual_class is not None:
+            actual = canonical_category(actual_class)
+            if actual not in CATEGORY_FAMILIES[family]:
+                raise ValueError("Championship class does not belong to the selected category")
+            actual_filter = " AND REPLACE(LTRIM(RTRIM(s.category)), N'™', N'')=?"
+            params.append(actual)
+        frames.append(premier_q(f"""
+            SELECT g.championship_input_group_id, e.event_id, e.season_year, s.category,
+                s.session_id, s.session_type, s.session_number, c.rider_id, r.full_name AS rider,
+                c.points, c.position, c.status, c.source_kind, s.status AS session_status,
+                s.session_label, e.short_name, e.date_end, e.circuit_name, e.circuit_place
+            FROM classifications c
+            JOIN sessions s ON c.session_id=s.session_id
+            JOIN events e ON s.event_id=e.event_id
+            JOIN riders r ON c.rider_id=r.rider_id
+            JOIN (VALUES {values}) g(championship_input_group_id, short_name, date_end, Rider, rider_id)
+                ON (e.short_name=g.short_name OR (e.short_name IS NULL AND g.short_name IS NULL))
+                AND (e.date_end=g.date_end OR (e.date_end IS NULL AND g.date_end IS NULL))
+                AND (r.full_name=g.Rider OR (r.full_name IS NULL AND g.Rider IS NULL))
+                AND c.rider_id=g.rider_id
+            WHERE e.season_year=? AND s.session_type IN ('RAC', 'SPR'){actual_filter}
+        """, params, family=family))
+    if frames:
+        return pd.concat(frames, ignore_index=True)
+    return pd.DataFrame(columns=[
+        "championship_input_group_id", "event_id", "season_year", "category",
+        "session_id", "session_type", "rider_id", "rider", "points",
+    ])
 
 
 def load_efficiency_source_rows(groups, year, family):
@@ -1127,7 +1179,7 @@ def load_championship(year, family="premier", actual_class=None):
         params.append(actual)
     return premier_q(f"""
         SELECT e.short_name, e.date_end, r.full_name AS rider, cl.rider_id,
-            SUM(cl.points) AS race_pts
+            SUM(cl.points) AS race_pts, COUNT(*) AS source_count
         FROM classifications cl
         JOIN sessions s ON cl.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
@@ -2476,7 +2528,10 @@ elif viz == "🌍 Championship":
     ranks = cum.rank(ascending=False, method="min").astype(int)
 
     # Focus on top N riders (by final standings)
-    n_riders = st.slider(t("show_top_n"), 5, 22, 10)
+    n_riders = st.slider(
+        t("show_top_n"), 5, 22,
+        value=None if "championship_top_n" in st.session_state else 10, key="championship_top_n",
+    )
     top_riders = final_pts.head(n_riders).index.tolist()
 
     # --- Chart 1: Championship position evolution ---
@@ -2484,28 +2539,60 @@ elif viz == "🌍 Championship":
     ranks_top = ranks.loc[top_riders]
     ranks_plot = ranks_top.T.rename_axis("event").reset_index()
     ranks_melt = ranks_plot.melt(id_vars="event", var_name="rider", value_name="position")
+    parent_groups = champ.copy()
+    parent_groups["rider_id"] = parent_groups["rider_id"].astype(str)
+    parent_groups["championship_input_group_id"] = [
+        json.dumps([
+            None if pd.isna(row.short_name) else row.short_name,
+            None if pd.isna(row.date_end) else str(row.date_end),
+            None if pd.isna(row.rider) else row.rider, row.rider_id,
+        ]) for row in parent_groups.itertuples()
+    ]
+    source_scope = (selected_year, selected_category, actual_class,
+                    tuple(parent_groups["championship_input_group_id"]))
+    if st.session_state.get("_championship_source_scope") != source_scope:
+        for key in ("championship_source_rider", "championship_source_gp",
+                    "championship_source_metric", "championship_source_destination",
+                    "championship_source_destination_page", "_championship_source_chart"):
+            st.session_state.pop(key, None)
+        st.session_state["_championship_source_scope"] = source_scope
+    gp_choices = {
+        json.dumps(None if pd.isna(event) else event): (index, event)
+        for index, event in enumerate(events_order)
+    }
+    ranks_melt["_source_group"] = [
+        json.dumps([row.rider, json.dumps(None if pd.isna(row.event) else row.event)])
+        for row in ranks_melt.itertuples()
+    ]
 
     max_pos = int(ranks_melt["position"].max())
     fig = px.line(ranks_melt, x="event", y="position", color="rider", markers=True,
                   title=t("championship_pos_title", year=selected_year),
                   labels={"event": t("grand_prix_label"), "position": t("championship_position_label")},
-                  category_orders={"event": events_order})
+                  category_orders={"event": events_order}, custom_data=["_source_group"])
     fig.update_layout(height=550, yaxis=dict(autorange=False, dtick=1, range=[max_pos + 0.5, 0.5], tick0=1),
                       hovermode="x unified", xaxis_tickangle=-45)
-    st.plotly_chart(fig, width="stretch")
+    rank_selection = st.plotly_chart(
+        fig, width="stretch", key=f"championship_positions_{source_scope}_{n_riders}",
+        on_select="rerun", selection_mode="points",
+    )
 
     # --- Chart 2: Cumulative points ---
     st.subheader(t("cumulative_points"))
     cum_top = cum.loc[top_riders]
     cum_plot = cum_top.T.rename_axis("event").reset_index()
     cum_melt = cum_plot.melt(id_vars="event", var_name="rider", value_name="points")
+    cum_melt["_source_group"] = ranks_melt["_source_group"]
 
     fig2 = px.line(cum_melt, x="event", y="points", color="rider", markers=True,
                    title=t("championship_pts_title", year=selected_year),
                    labels={"event": t("grand_prix_label"), "points": t("points")},
-                   category_orders={"event": events_order})
+                   category_orders={"event": events_order}, custom_data=["_source_group"])
     fig2.update_layout(height=500, hovermode="x unified", xaxis_tickangle=-45)
-    st.plotly_chart(fig2, width="stretch")
+    points_selection = st.plotly_chart(
+        fig2, width="stretch", key=f"championship_points_{source_scope}_{n_riders}",
+        on_select="rerun", selection_mode="points",
+    )
 
     # --- Table: Final standings ---
     if not official.empty:
@@ -2525,6 +2612,77 @@ elif viz == "🌍 Championship":
     if official.empty:
         st.dataframe(standings.style.apply(hl_champ, axis=1),
                      width="stretch", hide_index=True, height=500)
+    chart_choices = {
+        row["_source_group"]: (row.rider, json.dumps(None if pd.isna(row.event) else row.event))
+        for _, row in ranks_melt.iterrows()
+    }
+    chart_state = st.session_state.setdefault("_championship_source_chart", {})
+    for channel, selection in (("rank_comparison", rank_selection), ("rider_points", points_selection)):
+        try:
+            selected = selected_chart_group(selection["selection"]["points"], chart_choices)
+        except ValueError as error:
+            st.error(t("navigation_error", reason=str(error)))
+            st.stop()
+        if selected is None:
+            chart_state.pop(channel, None)
+        elif chart_state.get(channel) != selected:
+            source_rider, source_gp = chart_choices[selected]
+            st.session_state["championship_source_rider"] = source_rider
+            st.session_state["championship_source_gp"] = source_gp
+            st.session_state["championship_source_metric"] = channel
+            chart_state[channel] = selected
+    with st.expander(t("contributing_records"),
+                     expanded=st.session_state.get("championship_source_rider") is not None):
+        st.caption(t("classic_championship_evidence_method"))
+        if st.session_state.get("championship_source_rider") not in cum.index:
+            st.session_state["championship_source_rider"] = None
+        source_rider = st.selectbox(
+            t("rider"), cum.index.tolist(), index=None, key="championship_source_rider",
+        )
+        source_gp = st.selectbox(
+            t("grand_prix_label"), list(gp_choices), key="championship_source_gp",
+            format_func=lambda value: str(gp_choices[value][1]),
+        )
+        metrics = {"rider_points": t("cumulative_points"), "rank_comparison": t("championship_position_label")}
+        source_metric = st.selectbox(
+            t("metric"), list(metrics), key="championship_source_metric", format_func=metrics.get,
+        )
+        if source_rider is not None:
+            gp_index, event = gp_choices[source_gp]
+            scope_names = [source_rider] if source_metric == "rider_points" else cum.index.tolist()
+            selected_parents = parent_groups[
+                parent_groups["short_name"].isin(events_order[:gp_index + 1])
+                & parent_groups["rider"].isin(scope_names)
+            ]
+            rows = load_championship_source_rows(
+                selected_parents, selected_year, selected_category, actual_class,
+            )
+            try:
+                evidence = championship_contributors(rows, selected_parents)
+            except (TypeError, ValueError) as error:
+                st.error(t("navigation_error", reason=str(error)))
+                st.stop()
+            observed = evidence["rider_points"].set_index("rider")["points"].reindex(scope_names, fill_value=0)
+            expected = cum[event].reindex(scope_names)
+            if any(not math.isclose(float(observed.loc[name]), float(expected.loc[name]),
+                                    rel_tol=1e-12, abs_tol=1e-9) for name in scope_names):
+                st.error(t("championship_evidence_mismatch"))
+                st.stop()
+            if selected_parents.empty:
+                st.info(t("championship_source_no_complete_groups"))
+            st.dataframe(evidence["rider_points"], hide_index=True, width="stretch")
+            st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
+            st.caption(", ".join(evidence["rider_ids"]))
+            records = evidence["records"].copy()
+            records["category"] = records["category"].map(canonical_category)
+            st.caption(t("contributing_record_count", count=len(records)))
+            records = page_source_records(
+                records, "championship_source_destination",
+                scope=(source_scope, source_rider, source_gp, source_metric),
+            )
+            st.dataframe(records, hide_index=True, width="stretch")
+            if not records.empty:
+                render_session_actions(records, "championship_source_destination")
 
 
 # =====================================================================

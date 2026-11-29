@@ -221,6 +221,52 @@ def sample_reliability_query(sql, conn=None, params=None):
     return rows
 
 
+def sample_championship_query(sql, conn=None, params=None):
+    groups = [
+        ("POR", "2026-03-01", "Shared Name", "a", 25.0, 2),
+        ("POR", "2026-03-01", "Shared Name", "b", 12.0, 1),
+        ("POR", "2026-03-01", "Other", "c", 19.0, 2),
+        ("USA", "2026-04-01", "Shared Name", "a", 4.0, 2),
+        ("USA", "2026-04-01", "Other", "c", 15.0, 1),
+    ]
+    if "SUM(cl.points) AS race_pts" in sql:
+        return pd.DataFrame(groups, columns=["short_name", "date_end", "rider", "rider_id",
+                                            "race_pts", "source_count"])
+    if "g.championship_input_group_id" in sql:
+        count = sql.count("CAST(? AS nvarchar(max))") // 5
+        bindings = {tuple(params[index + 1:index + 5]): params[index] for index in range(0, count * 5, 5)}
+        members = [
+            ("POR", "2026-03-01", "Shared Name", "a", "por-race", "RAC", 25),
+            ("POR", "2026-03-01", "Shared Name", "a", "por-sprint", "SPR", 0),
+            ("POR", "2026-03-01", "Shared Name", "b", "por-race", "RAC", 12),
+            ("POR", "2026-03-01", "Other", "c", "por-race", "RAC", 20),
+            ("POR", "2026-03-01", "Other", "c", "por-sprint", "SPR", -1),
+            ("USA", "2026-04-01", "Shared Name", "a", "usa-race-1", "RAC", 3),
+            ("USA", "2026-04-01", "Shared Name", "a", "usa-race-2", "RAC", 1),
+            ("USA", "2026-04-01", "Other", "c", "usa-race-2", "RAC", 15),
+        ]
+        return pd.DataFrame([
+            dict(championship_input_group_id=bindings[(gp, date, name, identity)], short_name=gp,
+                 date_end=date, event_id="por" if gp == "POR" else "usa", season_year=2026,
+                 category="MotoGP", session_id=session, session_type=kind, session_number=2,
+                 rider_id=identity, rider=name, points=points, position=3, status="INSTND",
+                 session_label="Race", session_status="FINISHED", source_kind="official-api",
+                 circuit_name="Sample Circuit", circuit_place="Sample City")
+            for gp, date, name, identity, session, kind, points in members
+            if (gp, date, name, identity) in bindings
+        ])
+    rows = sample_query(sql, conn, params)
+    if "SELECT event_id, short_name" in sql:
+        rows.loc[0, "event_id"] = "usa"
+    if "SELECT session_id, session_type" in sql:
+        rows["session_id"] = "usa-race-2"
+        rows["session_number"] = 2
+    if "SELECT c.position" in sql:
+        rows["rider_id"] = ["a", "b", "c"]
+        rows.loc[0, ["rider", "points"]] = ["Shared Name", 1]
+    return rows
+
+
 def sample_team_query(sql, conn=None, params=None):
     if "SELECT t.team_name AS Team, r.full_name AS Rider" in sql:
         return pd.DataFrame([
@@ -332,6 +378,95 @@ def sample_efficiency_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_championship_sources_preserve_prefix_rider_ids_restarted_sessions_and_top_n_return(self):
+        self.read_sql.side_effect = sample_championship_query
+        app = self.start_app()
+        app.button(key="home_open_championship").click().run()
+        app.slider(key="championship_top_n").set_value(5).run()
+        app.selectbox(key="championship_source_rider").set_value("Shared Name").run()
+        app.selectbox(key="championship_source_gp").set_value(json.dumps("USA")).run()
+        self.assertFalse(app.exception)
+        records = next(table.value for table in app.dataframe
+                       if "championship_input_group_id" in table.value.columns)
+        self.assertEqual(len(records), 5)
+        self.assertEqual(set(records["rider_id"]), {"a", "b"})
+        self.assertEqual(set(records["session_id"]),
+                         {"por-race", "por-sprint", "usa-race-1", "usa-race-2"})
+        self.assertIn(0, records["points"].tolist())
+        points = next(table.value for table in app.dataframe if "rider_ids" in table.value.columns)
+        self.assertEqual(points["points"].tolist(), [41])
+        app.selectbox(key="championship_source_destination").set_value(("usa-race-2", "a")).run()
+        app.button(key="championship_source_destination_open").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["points"].tolist(), [1])
+        self.assertTrue(any(
+            "SELECT c.position" in call.args[0] and call.kwargs["params"] == [2026, "usa-race-2"]
+            for call in self.read_sql.call_args_list
+        ))
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.slider(key="championship_top_n").value, 5)
+        self.assertFalse(app.warning)
+        self.assertEqual(app.selectbox(key="championship_source_gp").value, json.dumps("USA"))
+        self.assertEqual(app.selectbox(key="championship_source_rider").value, "Shared Name")
+        self.assertEqual(app.selectbox(key="championship_source_destination").value, ("usa-race-2", "a"))
+
+    def test_championship_rank_selection_uses_all_name_groups_and_validates_complete_zero_inputs(self):
+        incomplete = False
+        def query(sql, conn=None, params=None):
+            rows = sample_championship_query(sql, conn, params)
+            if incomplete and "g.championship_input_group_id" in sql:
+                rows = rows[rows["points"].ne(0)]
+            return rows
+        self.read_sql.side_effect = query
+        native_plotly = st.plotly_chart
+        def selected_chart(figure, **kwargs):
+            result = native_plotly(figure, **kwargs)
+            if kwargs.get("key", "").startswith("championship_positions_"):
+                return {"selection": {"points": [{"customdata": [
+                    json.dumps(["Shared Name", json.dumps("USA")]),
+                ]}]}}
+            return result
+        with patch("streamlit.plotly_chart", side_effect=selected_chart):
+            app = self.start_app()
+            app.button(key="home_open_championship").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="championship_source_metric").value, "rank_comparison")
+            records = next(table.value for table in app.dataframe
+                           if "championship_input_group_id" in table.value.columns)
+            self.assertEqual(len(records), 8)
+            self.assertEqual(set(records["rider_id"]), {"a", "b", "c"})
+            incomplete = True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("COUNT" in error.value for error in app.error))
+            self.assertFalse(any(widget.key == "championship_source_destination" for widget in app.selectbox))
+
+    def test_championship_source_sql_batches_preserve_nulls_class_and_parameter_budget(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "load_championship_source_rows")
+        query = Mock(return_value=pd.DataFrame())
+        from category_scope import canonical_category
+        namespace = {"pd": pd, "premier_q": query, "CATEGORY_FAMILIES": CATEGORY_FAMILIES,
+                     "canonical_category": canonical_category}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        groups = pd.DataFrame([
+            dict(championship_input_group_id=f"group-{index}", short_name=None if index == 0 else "POR",
+                 date_end=None if index == 0 else "2026-03-01", rider="Exact Name ", rider_id=f"rider-{index}")
+            for index in range(301)
+        ])
+        namespace["load_championship_source_rows"](groups, 2026, "premier", "MotoGP")
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual([len(call.args[1]) for call in query.call_args_list], [1502, 7])
+        sql, bindings = query.call_args_list[0].args
+        self.assertEqual(bindings[:5], ["group-0", None, None, "Exact Name ", "rider-0"])
+        self.assertEqual(bindings[-2:], [2026, "MotoGP"])
+        self.assertIn("e.date_end IS NULL AND g.date_end IS NULL", sql)
+        self.assertIn("c.rider_id=g.rider_id", sql)
+        self.assertNotIn("c.points > 0", sql)
+        self.assertNotIn("s.status='FINISHED'", sql)
+
     def test_team_sources_preserve_sql_labels_full_membership_pages_and_exact_return(self):
         self.read_sql.side_effect = sample_team_query
         app = self.start_app()

@@ -429,6 +429,15 @@ are disclosed. Source tables/choosers are bounded to 50 rows and retain their
 page, team, rider-name group and exact classification on return. Team progression
 uses a different cohort and is not included in this source viewer.
 
+Championship position and cumulative-points markers expose classifications
+through the selected chart GP. Position comparison includes all named riders;
+points evidence selects the exact pandas display-name bucket, disclosing every
+underlying rider ID. SQL complete GP/date/name/UUID groups retain zero scores,
+RAC/SPR and restarted sessions; excluded incomplete groups are not scoring
+zeros. Parent counts and point totals must match before exact source actions
+are enabled. Bound SQL batches stay below the parameter limit, and 50-row
+tables/choosers preserve the GP, metric, top-N and exact source on return.
+
 The default light theme is configured in `.streamlit/config.toml` and included
 in the Docker image. Switch light/dark appearance through Streamlit's top-right
 **menu > Light / Dark**; localized sidebar guidance points to this control.
