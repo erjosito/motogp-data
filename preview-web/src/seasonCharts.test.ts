@@ -7,7 +7,7 @@ import { MARC_ID } from './data'
 import { leadingPairChart, seasonCharts } from './seasonCharts'
 import type { Championship, Standing } from './types'
 import { ChampionshipContent } from './App'
-import { leadingPairPoint } from './drillDown'
+import { contenderPointsPoint, leadingPairPoint } from './drillDown'
 
 function standing(rider_id: string, points: number, position: number, extra: Partial<Omit<Standing, 'constructor'>> = {}): Standing {
   return { rider_id, rider: rider_id, points, position, number: null, gap: 100 - points,
@@ -24,6 +24,64 @@ function championship(standings: Standing[], extra: Partial<Championship> = {}):
 }
 
 describe('evidence-led season chart pairs', () => {
+  it('replaces the field-gap lollipop with all-GP cumulative curves for the eight displayed contenders', () => {
+    const standings = Array.from({ length: 10 }, (_, index) => standing(`stable-${index}`, 100 - index, index + 1))
+    const history = ['THA', 'NED', 'VAL'].map((event, index) => {
+      const round = { session_id: `exact-${index}`, event_id: `event-${index}`, event,
+        type: 'RAC', label: `${event} / Race`, date: null }
+      return { ...round, sessions: [round],
+        points: Object.fromEntries(standings.slice(0, 8).map((rider, rank) => [rider.rider_id, index === 2 ? rider.points : index * 25 + rank])) }
+    })
+    const data = championship(standings, { season: 2026, category: 'intermediate',
+      contender_points: { rider_ids: standings.slice(0, 8).map((rider) => rider.rider_id),
+        history, session_count: 3, missing_scores: [] } })
+    const before = structuredClone(data)
+    const charts = seasonCharts(data).charts
+    expect(charts[0].id).toBe('leading-pair')
+    expect(charts[1].id).toBe('contender-points')
+    expect(charts[1].kind).toBe('line')
+    expect(charts[1].series).toHaveLength(8)
+    expect(new Set(charts[1].series.map((series) => series.markerSymbol)).size).toBe(8)
+    expect(charts[1].series.map((series) => series.id)).toEqual(standings.slice(0, 8).map((rider) => rider.rider_id))
+    expect(charts[1].series[0].x).toEqual(['1 / THA', '2 / NED', '3 / VAL'])
+    expect(charts[1].series[0].y).toEqual([0, 25, 100])
+    expect(charts[1].series[7].y).toEqual([7, 32, 93])
+    expect(charts[1].gpTicks).toBe(true)
+    expect(charts[1].rank).toBeUndefined()
+    expect(charts[1].note).toContain('All ending totals match')
+    const html = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: 'intermediate', theme: 'dark' }))
+    expect(html).toContain('data-season-chart="contender-points"')
+    expect(html).not.toContain('data-chart-kind="lollipop"')
+    expect(html).toContain("Explore the contenders&#x27; cumulative points")
+    expect(html).toContain('highlight=stable-7')
+    expect(data).toEqual(before)
+    const mismatched = { ...data, contender_points: { ...data.contender_points!, rider_ids: [...data.contender_points!.rider_ids].reverse() } }
+    expect(seasonCharts(mismatched).charts[1].id).toBe('margins')
+  })
+
+  it('does not turn missing contender totals into zero or conceal standings differences', () => {
+    const round = { session_id: 'last', event_id: 'event', event: 'VAL', type: 'RAC', label: 'VAL / Race', date: null }
+    const point = { ...round, points: { first: 25, second: null }, sessions: [round] }
+    const data = championship([standing('first', 30, 1), standing('second', 25, 2)], {
+      season: 2026, contender_points: { rider_ids: ['first', 'second'], history: [point], session_count: 1,
+        missing_scores: [{ rider_id: 'second', session_id: 'last' }] },
+    })
+    const chart = seasonCharts(data).charts[1]
+    expect(chart.series[1].y).toEqual([null])
+    expect(chart.note).toContain('first: 25 race points / 30 standings points')
+    expect(chart.note).toContain('1 missing contender scores')
+    const detail = contenderPointsPoint(point, data.standings[1], 2026, 'intermediate', new URLSearchParams('lang=it'))
+    expect(detail.description).toContain('No cumulative total')
+    expect(detail.links[0].href).toContain('session=last')
+    expect(detail.links[0].href).toContain('highlight=second')
+    expect(detail.links[0].href).toContain('lang=it')
+    const allMissing = { ...data, contender_points: { ...data.contender_points!,
+      history: [{ ...point, points: { first: null, second: null } }],
+      missing_scores: [{ rider_id: 'first', session_id: 'last' }, { rider_id: 'second', session_id: 'last' }],
+    } }
+    expect(seasonCharts(allMissing).charts[1].note).toContain('No ending cumulative totals are available')
+  })
+
   it('adds a chronological leading-pair margin without replacing the endpoint scatter or hardcoding riders', () => {
     const rounds = ['THA', 'BRA', 'VAL'].map((event, index) => ({
       session_id: `session-${index}`, event_id: `event-${index}`, event, label: `${event} / Race`,
@@ -274,7 +332,7 @@ if (evidencePath) {
         }
       }
       if (data.standings_source === 'official' && !data.comeback?.verified_102) {
-        expect(charts.some((chart) => chart.kind === 'line')).toBe(false)
+        expect(charts.filter((chart) => chart.id !== 'contender-points').some((chart) => chart.kind === 'line')).toBe(false)
       }
       const markup = renderToStaticMarkup(createElement(ChampionshipContent, { data, category: data.category, theme: 'light' }))
       expect(markup.match(/data-season-chart=/g)).toHaveLength(leadingPairChart(data) ? 3 : 2)
