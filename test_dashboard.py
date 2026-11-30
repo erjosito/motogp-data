@@ -2,6 +2,7 @@ import ast
 import base64
 import json
 import io
+import logging
 import math
 import sqlite3
 import unittest
@@ -4099,6 +4100,39 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.radio(key="home_view").value, "home_championship")
         self.assertEqual(app.selectbox(key="sb_year").value, 2026)
         self.assertEqual(app.selectbox(key="language").value, "🇪🇸 Español")
+
+    def test_removed_widget_callback_preserves_restored_semantic_selection(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in ("activate_view_scope", "remember_selection")]
+        for widget, semantic, restored, changed in (
+            ("sb_year", "sel_year", 2026, 2025),
+            ("sb_gp", "sel_event_id", "restored-event", "new-event"),
+        ):
+            with self.subTest(widget=widget):
+                state = {
+                    "_filter_view": "viz_classification",
+                    "_view_filters": {"viz_teams": {semantic: restored}},
+                    widget: changed, semantic: changed,
+                }
+                namespace = {
+                    "__name__": "dashboard_callback_test",
+                    "st": Mock(session_state=state), "logging": logging,
+                    "VIEW_FILTER_KEYS": ("sb_year", "sel_year", "sb_gp", "sel_event_id"),
+                    "RACE_VIEWS": ("viz_classification",),
+                }
+                exec(compile(ast.Module(body=functions, type_ignores=[]),
+                             str(DASHBOARD), "exec"), namespace)
+                namespace["activate_view_scope"](state, "viz_teams")
+                self.assertNotIn(widget, state)
+                with self.assertLogs("dashboard_callback_test", level="DEBUG"):
+                    namespace["remember_selection"](widget, semantic)
+                self.assertEqual(state[semantic], restored)
+                self.assertNotIn(widget, state)
+                for value in (None, changed):
+                    state[widget] = value
+                    namespace["remember_selection"](widget, semantic)
+                    self.assertEqual(state[semantic], value)
 
     def test_race_circuit_link_and_return_keep_event_and_session(self):
         def matching_circuit(sql, conn=None, params=None):

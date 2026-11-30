@@ -1460,6 +1460,9 @@ optional name-group selection and their visibly selected explicit All option;
 both use the original unfiltered membership. Legacy saved selections remain
 supported without changing calculations.
 
+Callbacks from widgets removed during navigation leave the restored semantic
+selection unchanged; they do not invent a replacement year or event.
+
 Stored `is_final` source eligibility does not establish reviewed official
 finality. The existing lifecycle readers, operator-ended/event-completion
 captions and standings verification rules remain separate from archive coverage

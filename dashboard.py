@@ -7,6 +7,7 @@ Run locally:  streamlit run dashboard.py
 
 import hashlib
 import json
+import logging
 import math
 import warnings
 from pathlib import Path
@@ -1266,6 +1267,10 @@ if st.session_state.get("_navigation_native_theme"):
 
 
 def remember_selection(widget_key, state_key):
+    # A queued change can arrive after navigation removes its widget.
+    if widget_key not in st.session_state:
+        logging.getLogger(__name__).debug("Ignoring callback for removed widget %s", widget_key)
+        return
     st.session_state[state_key] = st.session_state[widget_key]
 
 
