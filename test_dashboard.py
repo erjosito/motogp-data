@@ -5715,9 +5715,14 @@ class DashboardTests(unittest.TestCase):
         app = self.start_app()
         app.session_state["selected_view_nav_history"] = "viz_crossyear"
         app.selectbox(key="nav_group").set_value("nav_history")
+        native_selectbox = st.selectbox
         for chart in ["cross_constructor_evolution", "cross_circuit_pace"]:
             with self.subTest(chart=chart):
-                with patch("streamlit.selectbox", return_value=get_translator("en")(chart)):
+                def select_chart(*args, **kwargs):
+                    result = native_selectbox(*args, **kwargs)
+                    return get_translator("en")(chart) if kwargs.get("key") == "cross_analysis" else result
+
+                with patch("streamlit.selectbox", side_effect=select_chart):
                     app.run()
                 self.assertFalse(app.exception)
                 self.assertTrue(app.get("plotly_chart"))
