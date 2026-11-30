@@ -376,6 +376,11 @@ The 2026 championship highlights Marc Marquez's recovery from the verified
 story combines the recorded dominance with a clearly attributed MotoGP article
 for the injury-recovery context; injury history is not inferred from race data.
 Stories are generated deterministically from stored results, with no AI API calls.
+Standings-only headlines name the first-ranked rider and show the exact points
+margin to the second-ranked rider, or the points total when no second rider is
+available. Only reviewed final official standings use championship-winning
+language. Official snapshots and imported totals retain their own source wording;
+they do not imply dominance or a comeback without supporting race evidence.
 
 Every available season/category overview includes two evidence-backed charts.
 Layouts adapt to the story rather than using a separate bespoke template for

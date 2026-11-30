@@ -64,6 +64,54 @@ class LifecyclePresentationTests(unittest.TestCase):
         self.connection.execute.assert_called_once()
         self.assertFalse(READ_LIFECYCLES([]))
 
+    def test_standings_headlines_name_the_result_in_each_category_and_language(self):
+        client = TestClient(preview_api.app)
+        for category, actual_class in (("premier", "MotoGP"), ("intermediate", "Moto2"),
+                                       ("lightweight", "Moto3"), ("80cc", "80cc")):
+            rows = [raw_standing(category=actual_class, rider="Leader", points=100),
+                    raw_standing(category=actual_class, rider="Rival", position=2, points=89.5)]
+            for final in (False, True):
+                self.reader.return_value = reviewed_status(rows) if final else {"status": "unknown", "evidence": None}
+                expected = {
+                    "en": ("Leader won the 2032 championship." if final else "Leader: officially ranked first.",
+                           "10.5 points ahead of Rival."),
+                    "es": ("Leader ganó el campeonato de 2032." if final else "Leader: primer puesto en la clasificación.",
+                           "10,5 puntos por delante de Rival."),
+                    "it": ("Leader ha vinto il campionato 2032." if final else "Leader: primo in classifica.",
+                           "10,5 punti di vantaggio su Rival."),
+                }
+                for prefix in ("", "/paddock"):
+                    for language, (headline, accent) in expected.items():
+                        with self.subTest(category=category, final=final, prefix=prefix, language=language), \
+                             patch.object(preview_api, "query", side_effect=[rows, []]):
+                            response = client.get(
+                                f"{prefix}/api/championship?season=2032&category={category}&lang={language}"
+                            )
+                            self.assertEqual(response.status_code, 200)
+                            data = response.json()
+                            self.assertEqual(data["story"]["headline"], headline)
+                            self.assertEqual(data["story"]["accent"], accent)
+                            self.assertEqual(data["story"]["metric"], 100)
+                            self.assertEqual([row["points"] for row in data["standings"]], [100, 89.5])
+
+    def test_single_rider_and_narrow_snapshot_do_not_invent_a_winning_margin(self):
+        client = TestClient(preview_api.app)
+        rows = [raw_standing(rider="Leader", points=99.5)]
+        for final in (False, True):
+            self.reader.return_value = reviewed_status(rows) if final else {"status": "unknown", "evidence": None}
+            with patch.object(preview_api, "query", side_effect=[rows, []]):
+                story = client.get("/api/championship?season=2032").json()["story"]
+            self.assertEqual(story["accent"], "99.5 points in the standings.")
+            self.assertEqual(story["metric"], 99.5)
+            self.assertNotIn("ahead", story["accent"])
+        rows.append(raw_standing(rider="Rival", position=2, points=99))
+        self.reader.return_value = {"status": "unknown", "evidence": None}
+        with patch.object(preview_api, "query", side_effect=[rows, []]):
+            story = client.get("/api/championship?season=2032").json()["story"]
+        self.assertEqual(story["headline"], "Leader: officially ranked first.")
+        self.assertEqual(story["accent"], "0.5 points ahead of Rival.")
+        self.assertEqual(story["kind"], "standings")
+
     def test_future_year_and_exact_classes_are_independent(self):
         gp, moto2 = raw_standing(), raw_standing(category="Moto2")
         final = reviewed_status([gp])
@@ -553,6 +601,18 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual(story["headline"], "The latest imported race changed the lead.")
         self.assertEqual(story["metric_label"], "LATEST IMPORTED MARGIN")
         self.assertIn("last imported session", story["metric_note"])
+
+    def test_imported_standings_fallback_states_the_margin_not_a_season_victory(self):
+        data = preview_api.build_championship([
+            result("one", "Leader", 100, 4),
+            result("one", "Rival", 70, 5),
+        ], 2032)
+        data.update(standings_source="computed", is_final=True)
+        story = preview_api.season_story(data)
+        self.assertEqual(story["kind"], "standings")
+        self.assertEqual(story["headline"], "Leader leads the imported standings.")
+        self.assertEqual(story["accent"], "30 points ahead of Rival.")
+        self.assertEqual(story["metric"], 100)
 
 
 class CategoryApiTests(unittest.TestCase):
