@@ -1451,6 +1451,10 @@ Circuit aggregates and the Cross-Year reports. In particular:
   ranking groups. Complete-cohort totals are grouped once for validation, rather
   than rescanning every raw row for each input group. The Start frame has no
   recorded inputs.
+- Tyre Whisperers retains GP/display-name grouping and primary lap-number order.
+  Equal lap numbers across race parts are ordered by session ID, then rider ID,
+  so first/last-third membership does not depend on SQL row arrival order.
+  Split-race groups can therefore differ from earlier order-dependent scores.
 - Concentration and Dominance keep stored standings scores separate from the
   race/sprint or race-only inputs used by their existing denominators and rates.
 - Constructor Eras retains each actual class's denominator and the complete

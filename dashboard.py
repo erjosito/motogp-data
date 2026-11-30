@@ -3806,7 +3806,7 @@ elif viz == "🧙 Tyre Whisperers":
         JOIN events e ON s.event_id = e.event_id
         WHERE e.season_year = ? AND s.session_type = 'RAC'
             AND l.is_pit = 0
-        ORDER BY e.date_end, r.full_name, l.lap_number
+        ORDER BY e.date_end, r.full_name, l.lap_number, s.session_id, l.rider_id
     """, [selected_year])
 
     if race_laps.empty:
@@ -3831,7 +3831,8 @@ elif viz == "🧙 Tyre Whisperers":
         riders_in_gp = gp_data["rider"].unique()
 
         for rider in riders_in_gp:
-            rlaps = gp_data[gp_data["rider"] == rider].sort_values("lap_number")
+            rlaps = gp_data[gp_data["rider"] == rider].sort_values(
+                ["lap_number", "session_id", "rider_id"], kind="stable")
             n = len(rlaps)
             if n < 6:
                 continue

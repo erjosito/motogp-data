@@ -817,6 +817,74 @@ def sample_tyre_score_query(sql, conn=None, params=None):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_tyre_split_race_ties_keep_physical_boundaries_under_permutation(self):
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        branch = next(node for node in ast.walk(tree)
+                      if isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+                      and isinstance(node.test.left, ast.Name) and node.test.left.id == "viz"
+                      and any(isinstance(value, ast.Constant) and isinstance(value.value, str)
+                              and value.value.endswith("Tyre Whisperers")
+                              for value in node.test.comparators))
+        start = next(index for index, node in enumerate(branch.body)
+                     if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == "race_laps"
+                             for target in node.targets))
+        end = next(index for index in range(start + 1, len(branch.body))
+                   if isinstance(branch.body[index], ast.Expr)
+                   and isinstance(branch.body[index].value, ast.Call)
+                   and isinstance(branch.body[index].value.func, ast.Attribute)
+                   and branch.body[index].value.func.attr == "subheader")
+        parent = compile(ast.Module(body=branch.body[start:end], type_ignores=[]),
+                         str(DASHBOARD), "exec")
+        parser = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "lap_to_sec")
+        rows = pd.DataFrame([
+            dict(gp=gp, date_end=f"2026-0{number}-01", session_id=session,
+                 rider=name, rider_id=identity, lap_number=lap,
+                 lap_time=f"1:{30 + lap + part * 2 + rider_offset:.3f}", is_pit=False)
+            for number, gp in enumerate(("CAT", "POR", "VAL"), 1)
+            for part, session in enumerate(("race-a", "race-b"))
+            for name, identity, rider_offset in (
+                ("Same Name", "rider-a", 0), ("Same Name", "rider-b", 1),
+                ("Comparator", "rider-c", 3))
+            for lap in range(1, 5)
+        ])
+        outputs = []
+        for seed in (None, 11, 29):
+            incoming = rows if seed is None else rows.sample(frac=1, random_state=seed)
+            namespace = {
+                "pd": pd, "st": Mock(), "t": lambda key, **kwargs: key,
+                "selected_year": 2026, "premier_q": Mock(return_value=incoming.reset_index(drop=True).copy()),
+            }
+            exec(compile(ast.Module(body=[parser], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+            exec(parent, namespace)
+            source = namespace["source_laps"]
+            physical_keys = ["gp", "session_id", "rider_id", "lap_number"]
+            outputs.append((
+                source.sort_values(physical_keys).reset_index(drop=True),
+                namespace["scores_df"].sort_values(["gp", "rider"]).reset_index(drop=True),
+                namespace["season_score"].sort_values("rider").reset_index(drop=True),
+            ))
+            for _, group in source.groupby(["gp", "rider"]):
+                ordered = group.sort_values(["lap_number", "session_id", "rider_id"], kind="stable")
+                third = len(ordered) // 3
+                for column, expected in (
+                    ("first_third_input", ordered.head(third)),
+                    ("last_third_input", ordered.tail(third)),
+                ):
+                    actual = group[group[column]]
+                    self.assertEqual(set(map(tuple, actual[physical_keys].to_numpy())),
+                                     set(map(tuple, expected[physical_keys].to_numpy())))
+            sql = namespace["premier_q"].call_args.args[0]
+            self.assertIn("ORDER BY e.date_end, r.full_name, l.lap_number, s.session_id, l.rider_id", sql)
+            self.assertNotIn("FINISHED", sql)
+        for output in outputs[1:]:
+            for baseline, actual in zip(outputs[0], output):
+                pd.testing.assert_frame_equal(baseline, actual)
+        self.assertEqual(len(outputs[0][0]), 72)
+        self.assertTrue(outputs[0][0]["score_input"].all())
+        self.assertEqual(outputs[0][2]["races"].tolist(), [3, 3])
+
     def test_tyre_score_sources_keep_unplotted_field_comparators_cutoff_and_thirds(self):
         self.read_sql.side_effect = sample_tyre_score_query
         app = self.start_app()
