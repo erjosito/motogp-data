@@ -1011,6 +1011,14 @@ st.markdown("""
             padding: 4rem 1rem 2rem;
         }
     }
+    @media (max-width: 768px) and (hover: none) and (pointer: coarse) {
+        /* Keep touch toolbars inside their own dataframe containers. */
+        [data-testid="stElementContainer"]:has(
+            > [data-testid="stFullScreenFrame"] > [data-testid="stDataFrame"]
+        ) {
+            padding-top: 2.75rem;
+        }
+    }
 </style>
 """, unsafe_allow_html=True)
 
