@@ -38,7 +38,13 @@ rider identities. Unknown event/session IDs do not silently open another race.
 Return locations are local allowlisted report queries, not external return URLs.
 
 Paddock's championship page also shows the leading pair's chronological points
-margin, without replacing its standings-endpoint charts. The pair uses the first
+margin when every stored GP has a finite margin, without replacing its
+standings-endpoint charts. Incomplete margin histories are omitted rather than
+showing a comparison that stops partway through the season. For these seasons,
+the standard chart pair uses standings points and the top-eight cumulative
+progression when available, preserving rider-specific gaps. Source-score
+warnings and the featured comeback view retain their existing chart selection.
+The pair uses the first
 two displayed standings IDs. Signed values are first-ranked rider minus
 second-ranked rider, after the last race part of each GP, including preceding
 Sprint scores. The additive `/api/championship` `leading_pair` evidence preserves

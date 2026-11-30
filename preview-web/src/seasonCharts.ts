@@ -25,7 +25,8 @@ export function leadingPairChart(data: Championship, i18n: Localizer = localizer
   const [leader, runnerUp] = data.standings
   const evidence = data.leading_pair
   if (!leader || !runnerUp || !evidence?.history.length ||
-      evidence.rider_ids[0] !== leader.rider_id || evidence.rider_ids[1] !== runnerUp.rider_id) return null
+      evidence.rider_ids[0] !== leader.rider_id || evidence.rider_ids[1] !== runnerUp.rider_id ||
+      evidence.history.some((point) => point.margin == null || !Number.isFinite(point.margin))) return null
   const last = evidence.history.at(-1)!
   const comparison = last.leader_points != null && last.runner_up_points != null
     ? t('After {event}: {leader} {leaderPoints}, {runnerUp} {runnerUpPoints}; margin {margin} points. ', {
@@ -212,6 +213,10 @@ export function seasonCharts(data: Championship, i18n: Localizer = localizer('en
   }
   const kind = data.story.kind
   const featured = kind === 'comeback' && data.comeback?.rider_id === MARC_ID && data.comeback.verified_102
+  if (!featured && data.leading_pair?.history.some((point) => point.margin == null || !Number.isFinite(point.margin))) {
+    const progression = contenderPointsChart(data, i18n)
+    if (progression) return { layout: 'standings', charts: [pointsBars(data, i18n), progression] }
+  }
   const history = featured ? data.comeback!.history : (!official && leader.series.length === data.rounds.length
     ? data.rounds.map((round, index) => {
       const rivals = data.standings.slice(1).map((rider) => rider.series[index])
