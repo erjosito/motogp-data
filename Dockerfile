@@ -23,6 +23,7 @@ COPY standings_corrections.py .
 COPY archive_analytics.py .
 COPY circuit_catalog.py circuit_catalog.json ./
 COPY classic_navigation.py .
+COPY classic_table_links.py .
 COPY classic_grid_evidence.py .
 COPY classic_reliability_evidence.py .
 COPY classic_coverage_evidence.py .

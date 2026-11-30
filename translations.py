@@ -11,6 +11,7 @@ TRANSLATIONS = {
     "return_to_report": {"en": "Back to previous report", "es": "Volver al informe anterior", "it": "Torna al rapporto precedente"},
     "open_rider_report": {"en": "Open rider profile", "es": "Abrir perfil del piloto", "it": "Apri profilo del pilota"},
     "open_circuit_report": {"en": "Explore this circuit", "es": "Explorar este circuito", "it": "Esplora questo circuito"},
+    "circuit": {"en": "Circuit", "es": "Circuito", "it": "Circuito"},
     "explore_season_report": {"en": "Explore a season championship", "es": "Explorar un campeonato de temporada", "it": "Esplora un campionato stagionale"},
     "navigation_error": {"en": "Cannot open this report context: {reason}", "es": "No se puede abrir este contexto de informe: {reason}", "it": "Impossibile aprire questo contesto del rapporto: {reason}"},
     "selected_record": {"en": "Selected source record", "es": "Registro de origen seleccionado", "it": "Record sorgente selezionato"},

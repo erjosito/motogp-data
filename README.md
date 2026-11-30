@@ -767,7 +767,16 @@ stable-ID rider profile, from a Race Centre event to its physical circuit, and
 from profile season records to the matching championship class/year.
 **Back to previous report** restores the source report's saved filters and
 entity selections without changing language or browser theme. This initial
-slice uses native buttons. Classic also accepts validated deep links using
+slice uses native buttons. Classic tables now also use clickable rider names,
+season years, circuit names and exact-session GP/session labels where their
+source identities are available. Links open Classic reports in a browser tab
+and retain the selected language and the row's actual class/year when available.
+Unscoped rider rankings open the full career. Names shared by several rider IDs
+or physical circuits are not guessed: without an exact source ID, that column
+remains plain text. Numeric measurements and existing source links are unchanged;
+linked year cells are displayed as text, and exported linked cells contain URLs.
+Native buttons still provide the
+in-session return-history workflow. Classic also accepts validated deep links using
 `view=riders|championship|results|laps|sectors`, family `category`, `season`,
 and exact UUID `rider`, `event`, `session`, `highlight` and comma-separated
 `riders` parameters. Race reports require an exact session; repeated parameters,
