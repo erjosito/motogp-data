@@ -376,8 +376,18 @@ def season_story(data: dict) -> dict:
         summary += "."
     story = {
         "kind": "standings",
-        "headline": translate("{p0}: {p1}'s season.", p0=season, p1=name),
-        "accent": translate('The points tell the story.'),
+        "headline": (
+            translate('{p0} won the {p1} championship.', p0=name, p1=season)
+            if official and final else
+            translate('{p0}: officially ranked first.', p0=name) if official else
+            translate('{p0} leads the imported standings.', p0=name)
+        ),
+        "accent": (
+            translate('{p0:g} points ahead of {p1}.', p0=gap, p1=second["rider"])
+            if second and gap > 0 else
+            translate('Level on points with {p0}.', p0=second["rider"]) if second else
+            translate('{p0:g} points in the standings.', p0=leader["points"])
+        ),
         "summary": summary,
         "metric_label": translate('POINTS AT THE TOP'), "metric": leader["points"],
         "metric_note": (translate('Official final total') if final else translate('Official standings')) if official else translate('From imported GP + Sprint classifications'),
@@ -395,8 +405,6 @@ def season_story(data: dict) -> dict:
             story.update(kind="close-finish", headline=translate('{p0}: a narrow crown.', p0=name), accent=translate('{p0:g} points made the difference.', p0=gap),
                          metric_label=translate('OFFICIAL WINNING MARGIN'), metric=gap,
                          metric_note=translate('Points ahead of {p0}', p0=second['rider']))
-        else:
-            story.update(headline=translate('{p0} sets the standard.', p0=name), accent=translate('{p0}, in the record books.', p0=season))
         return story
     if official and not marc_dominance and not (data.get("category", "premier") == "premier" and season == 2026
                                                and data["comeback"] and data["comeback"]["verified_102"]):
