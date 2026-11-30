@@ -769,8 +769,13 @@ from profile season records to the matching championship class/year.
 entity selections without changing language or browser theme. This initial
 slice uses native buttons. Classic tables now also use clickable rider names,
 season years, circuit names and exact-session GP/session labels where their
-source identities are available. Links open Classic reports in a browser tab
+source identities are available. Normal clicks open Classic reports in the same tab
 and retain the selected language and the row's actual class/year when available.
+Ctrl/Cmd-click, Shift-click and middle-click retain the browser's new-tab/window
+behavior, and external source links are unchanged. Streamlit's `LinkColumn`
+hard-codes a new-tab target, so a trusted, static `st.html` script redirects only
+marked same-app report links. Browser Back returns to the previous URL; native
+report buttons remain the option for restoring saved in-session report filters.
 Unscoped rider rankings open the full career. Names shared by several rider IDs
 or physical circuits are not guessed: without an exact source ID, that column
 remains plain text. Numeric measurements and existing source links are unchanged;

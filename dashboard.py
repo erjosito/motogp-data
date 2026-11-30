@@ -30,7 +30,7 @@ from category_scope import (
 )
 from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
-from classic_table_links import table_links, unique_labels
+from classic_table_links import SAME_TAB_LINKS_HTML, table_links, unique_labels
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import dnf_source_evidence, reliability_contributors
 from classic_coverage_evidence import coverage_source_sql
@@ -174,7 +174,7 @@ def render_dataframe(data, *, source=None, **kwargs):
         label = existing if isinstance(existing, str) else column
         if isinstance(existing, dict):
             label = existing.get("label", column)
-        config[column] = st.column_config.LinkColumn(label, display_text=r"#(.*)$")
+        config[column] = st.column_config.LinkColumn(label, display_text=r"#classic-report:(.*)$")
     if styled:
         styled_copy = deepcopy(data)
         styled_copy.data = display
@@ -1284,6 +1284,7 @@ st.sidebar.link_button(
 
 st.title(t("app_title"))
 st.caption(t("app_tagline"))
+st.html(SAME_TAB_LINKS_HTML, unsafe_allow_javascript=True)
 
 # ---------------------------------------------------------------------------
 # Sidebar — visualization picker

@@ -4557,7 +4557,7 @@ class DashboardTests(unittest.TestCase):
         link = parse_link({key: values[0] for key, values in parse_qs(urlsplit(href).query).items()})
         self.assertEqual(link["rider"], identity)
         self.assertEqual((link["class"], link["season"]), ("MotoGP", 2026))
-        self.assertEqual(urlsplit(href).fragment, "Sample Rider 1")
+        self.assertEqual(urlsplit(href).fragment, "classic-report:Sample Rider 1")
         self.assertEqual(table.value["points"].iloc[0], 25)
         self.assertTrue(json.loads(table.proto.columns)["category"]["hidden"])
 
