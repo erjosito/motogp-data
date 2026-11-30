@@ -324,6 +324,8 @@ export function seasonCharts(data: Championship, i18n: Localizer = localizer('en
       })),
     }, margins(data, i18n)] }
   }
+  const progression = contenderPointsChart(data, i18n)
+  if (progression) return { layout: 'standings', charts: [pointsBars(data, i18n), progression] }
   const totalPoints = data.standings.reduce((sum, rider) => sum + rider.points, 0)
   if (totalPoints > 0 && data.standings.every((rider) => rider.points >= 0)) {
     const top = data.standings.slice(0, 3)

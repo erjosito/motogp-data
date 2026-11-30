@@ -40,9 +40,9 @@ Return locations are local allowlisted report queries, not external return URLs.
 Paddock's championship page also shows the leading pair's chronological points
 margin when every stored GP has a finite margin, without replacing its
 standings-endpoint charts. Incomplete margin histories are omitted rather than
-showing a comparison that stops partway through the season. For these seasons,
-the standard chart pair uses standings points and the top-eight cumulative
-progression when available, preserving rider-specific gaps. Source-score
+showing a comparison that stops partway through the season. The standard
+standings chart pair uses standings points and the top-eight cumulative
+progression when available, even after missing inputs are corrected. Source-score
 warnings and the featured comeback view retain their existing chart selection.
 The pair uses the first
 two displayed standings IDs. Signed values are first-ranked rider minus

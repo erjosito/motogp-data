@@ -193,6 +193,18 @@ describe('evidence-led season chart pairs', () => {
     expect(html).toContain('data-season-chart="contender-points"')
     expect(html).not.toContain('data-season-chart="leading-pair-margin"')
     expect(data).toEqual(before)
+    const complete = { ...data,
+      contender_points: { ...data.contender_points!, missing_scores: [],
+        history: data.contender_points!.history.map((point, index) => ({
+          ...point, points: { ...point.points, 'rider-1': (index + 1) * 25 - 1 },
+        })) },
+      leading_pair: { ...data.leading_pair!, missing_scores: [],
+        history: data.leading_pair!.history.map((point, index) => ({
+          ...point, runner_up_points: (index + 1) * 25 - 1, margin: 1,
+        })) },
+    }
+    expect(leadingPairChart(complete)).not.toBeNull()
+    expect(seasonCharts(complete).charts[1].id).toBe('contender-points')
   })
 
   it.each(['es', 'it'] as const)('localizes %s display metadata while preserving source order, fractional points and chart identities', (language) => {
