@@ -6,7 +6,7 @@ import logging
 import math
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -4100,6 +4100,117 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.radio(key="home_view").value, "home_championship")
         self.assertEqual(app.selectbox(key="sb_year").value, 2026)
         self.assertEqual(app.selectbox(key="language").value, "🇪🇸 Español")
+
+    def test_bar_source_validation_avoids_per_group_full_cohort_scans(self):
+        groups = pd.DataFrame([
+            dict(source_group_id=f"group-{index}", Item="Rider", wins=1,
+                 pts=None if index % 3 == 0 else 24, source_count=2)
+            for index in range(1000)
+        ])
+        records = pd.DataFrame([
+            dict(source_group_id=row.source_group_id, session_type=session,
+                 position=1 if session == "RAC" else 3,
+                 points=None if pd.isna(row.pts) else 25 if session == "RAC" else -1)
+            for row in groups.itertuples() for session in ("RAC", "SPR")
+        ])
+        streamlit = Mock(session_state={})
+        streamlit.expander.return_value = nullcontext()
+        streamlit.selectbox.side_effect = lambda *args, **kwargs: (
+            "ranking" if kwargs["key"] == "bar_race_source_frame" else "all"
+        )
+        streamlit.error.side_effect = AssertionError
+        namespace = {
+            "st": streamlit, "pd": pd, "math": math, "t": lambda key, **kwargs: key,
+            "load_bar_race_source_rows": Mock(return_value=records.copy()),
+            "page_source_records": Mock(side_effect=lambda rows, *args, **kwargs: rows.head(50)),
+            "render_session_actions": Mock(),
+        }
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "render_bar_race_sources")
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        original_eq = pd.Series.eq
+        full_scans = []
+
+        def count_scan(series, other, *args, **kwargs):
+            if series.name == "source_group_id" and len(series) == len(records):
+                full_scans.append(other)
+            return original_eq(series, other, *args, **kwargs)
+
+        with patch.object(pd.Series, "eq", count_scan):
+            namespace["render_bar_race_sources"](groups, [], {}, False, True, "premier")
+        self.assertLessEqual(len(full_scans), 1)
+        validated = namespace["page_source_records"].call_args.args[0]
+        self.assertEqual(len(validated), len(records))
+        self.assertEqual(validated["metric_input"].tolist(), [True, False] * len(groups))
+        pd.testing.assert_series_equal(validated["points"], records["points"])
+
+    def test_bar_grouped_validation_preserves_nulls_and_rejects_changed_inputs(self):
+        groups = pd.DataFrame([
+            dict(source_group_id="zero-negative", Item="Rider", wins=1, pts=-2, source_count=2),
+            dict(source_group_id="missing", Item="Rider", wins=1, pts=None, source_count=2),
+            dict(source_group_id="strings", Item="Rider", wins=0, pts=4, source_count=2),
+        ])
+        records = pd.DataFrame([
+            dict(source_group_id="zero-negative", session_type="RAC", position=1, points=0),
+            dict(source_group_id="missing", session_type="RAC", position=1, points=None),
+            dict(source_group_id="strings", session_type="RAC", position=2, points="1.5"),
+            dict(source_group_id="zero-negative", session_type="SPR", position=1, points=-2),
+            dict(source_group_id="missing", session_type="SPR", position=None, points=None),
+            dict(source_group_id="strings", session_type="SPR", position=1, points="2.5"),
+        ], index=[8, 2, 7, 1, 9, 4])
+        tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "render_bar_race_sources")
+
+        def invoke(rows):
+            streamlit = Mock(session_state={})
+            streamlit.expander.return_value = nullcontext()
+            streamlit.selectbox.side_effect = lambda *args, **kwargs: (
+                "ranking" if kwargs["key"] == "bar_race_source_frame" else "all"
+            )
+            streamlit.stop.side_effect = ValueError("validation stopped")
+            namespace = {
+                "st": streamlit, "pd": pd, "math": math,
+                "t": lambda key, **kwargs: kwargs.get("reason", key),
+                "load_bar_race_source_rows": Mock(return_value=rows.copy()),
+                "page_source_records": Mock(side_effect=lambda values, *args, **kwargs: values),
+                "render_session_actions": Mock(),
+            }
+            exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+            return streamlit, namespace
+
+        streamlit, namespace = invoke(records)
+        namespace["render_bar_race_sources"](groups, [], {}, False, True, "premier")
+        streamlit.error.assert_not_called()
+        validated = namespace["page_source_records"].call_args.args[0]
+        pd.testing.assert_frame_equal(validated.drop(columns="metric_input"), records)
+        self.assertEqual(validated["metric_input"].tolist(), [True, True, False, False, False, False])
+        for mutation, message in (
+            ("missing row", "SQL group counts"),
+            ("unexpected group", "SQL group counts"),
+            ("changed points", "SQL groups"),
+            ("changed wins", "SQL groups"),
+            ("malformed points", None),
+        ):
+            with self.subTest(mutation=mutation):
+                changed = records.copy()
+                if mutation == "missing row":
+                    changed = changed.iloc[1:]
+                elif mutation == "unexpected group":
+                    changed.loc[8, "source_group_id"] = "unexpected"
+                elif mutation == "changed points":
+                    changed.loc[8, "points"] = 5
+                elif mutation == "changed wins":
+                    changed.loc[8, "position"] = 2
+                else:
+                    changed.loc[8, "points"] = "not-a-score"
+                streamlit, namespace = invoke(changed)
+                with self.assertRaises(ValueError):
+                    namespace["render_bar_race_sources"](groups, [], {}, False, True, "premier")
+                namespace["page_source_records"].assert_not_called()
+                if message:
+                    self.assertIn(message, streamlit.error.call_args.args[0])
 
     def test_removed_widget_callback_preserves_restored_semantic_selection(self):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))

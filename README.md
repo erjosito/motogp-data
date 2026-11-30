@@ -1448,7 +1448,9 @@ Circuit aggregates and the Cross-Year reports. In particular:
 - Championship and Bump ranking sources include every contributing display-name
   group in the selected GP prefix, not only the displayed top riders.
 - Bar Chart Race sources include intervening unsampled GPs and undisplayed
-  ranking groups. The Start frame has no recorded inputs.
+  ranking groups. Complete-cohort totals are grouped once for validation, rather
+  than rescanning every raw row for each input group. The Start frame has no
+  recorded inputs.
 - Concentration and Dominance keep stored standings scores separate from the
   race/sprint or race-only inputs used by their existing denominators and rates.
 - Constructor Eras retains each actual class's denominator and the complete

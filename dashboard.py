@@ -2319,10 +2319,16 @@ def render_bar_race_sources(cdata, sampled_gps, gp_to_idx, constructor, is_wins,
             if set(counts.index) != set(expected.index) or not counts.reindex(expected.index).eq(expected).all():
                 st.error(t("navigation_error", reason="Source rows do not match original animation SQL group counts"))
                 st.stop()
+            group_ids = records["source_group_id"]
+            wins_by_group = (
+                records["session_type"].eq("RAC") & records["position"].eq(1)
+            ).groupby(group_ids, sort=False).sum()
+            points_by_group = pd.to_numeric(records["points"]).groupby(
+                group_ids, sort=False,
+            ).sum(min_count=1)
             for row in selected.itertuples():
-                members = records[records["source_group_id"].eq(row.source_group_id)]
-                wins = (members["session_type"].eq("RAC") & members["position"].eq(1)).sum()
-                points = pd.to_numeric(members["points"]).sum(min_count=1)
+                wins = wins_by_group.loc[row.source_group_id]
+                points = points_by_group.loc[row.source_group_id]
                 if wins != row.wins or not (
                     (pd.isna(points) and pd.isna(row.pts)) or
                     (pd.notna(points) and pd.notna(row.pts)
