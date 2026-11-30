@@ -1038,8 +1038,9 @@ def load_championship_source_rows(groups, year, family, actual_class=None):
             SELECT g.championship_input_group_id, e.event_id, e.season_year, s.category,
                 s.session_id, s.session_type, s.session_number, c.rider_id, r.full_name AS rider,
                 c.points, c.position, c.status, c.source_kind, s.status AS session_status,
+                c.source_url, c.raw_points, c.review_kind,
                 s.session_label, e.short_name, e.date_end, e.circuit_name, e.circuit_place
-            FROM classifications c
+            FROM dbo.vw_championship_classifications c
             JOIN sessions s ON c.session_id=s.session_id
             JOIN events e ON s.event_id=e.event_id
             JOIN riders r ON c.rider_id=r.rider_id
@@ -1666,7 +1667,7 @@ def load_championship(year, family="premier", actual_class=None):
     return premier_q(f"""
         SELECT e.short_name, e.date_end, r.full_name AS rider, cl.rider_id,
             SUM(cl.points) AS race_pts, COUNT(*) AS source_count
-        FROM classifications cl
+        FROM dbo.vw_championship_classifications cl
         JOIN sessions s ON cl.session_id = s.session_id
         JOIN events e ON s.event_id = e.event_id
         JOIN riders r ON cl.rider_id = r.rider_id

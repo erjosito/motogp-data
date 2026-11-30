@@ -509,7 +509,49 @@ restore root routing/custom-domain bindings as appropriate, then remove its labe
 and deactivate its revision without touching Classic. Never roll back to an old
 password-based image or leave a live route targeting a removed label.
 
-## Data Sources
+## Reviewed 2016 Moto2 championship scoring
+
+Championship queries use `dbo.vw_championship_classifications`, a scoring-only
+overlay over the existing effective classifications. Apply
+`migrations/20261130_01_championship_scoring.sql` before deploying these queries.
+Existing databases need the historical/effective-view migrations first, followed
+by `20261130_01_championship_scoring.sql`, then the reviewed repair and endpoint
+verification. An old app can keep running against the additive schema. Without
+the new view, updated Paddock championship requests fail explicitly with HTTP
+503 and Classic stops with a query error; neither falls back to incorrect scores.
+Do not promote the updated app before the view and reviews are verified.
+The raw classifications, race participation, starters, finishers, laps, timings,
+official standings and the general effective view are unchanged.
+
+The [official Valencia championship matrix](https://resources.motogp.com/files/results/2016/VAL/Moto2/RAC/worldstanding.pdf)
+records only the restarted Mugello race's points. The abandoned three-lap
+PART 1 retains its original positions and provisional API points as `raw_points`,
+but contributes zero championship points. Reviewed Qatar/Baldassarri and
+Brno/Luthi withdrawals contribute explicit DNS zeroes only in the scoring view,
+not synthetic race classifications. All other absent or unknown scores remain
+unknown. A subsequently imported authoritative classification supersedes a
+reviewed non-start.
+
+`repair_2016_moto2.py` fetches official API records, race-day grids, classifications
+and every round's championship PDF. It compares all 144 top-eight GP endpoints
+with both round snapshots and the final per-GP matrix before applying 33 reviews
+in one transaction. Reviews retain source URLs, SHA-256 fingerprints, original
+API entries, raw database snapshots and the verified endpoints. Reruns reject
+changed evidence or conflicting database records rather than silently replacing
+reviews. No app deployment is performed.
+
+```powershell
+python repair_2016_moto2.py --output review-audit.json
+python repair_2016_moto2.py --output review-audit.json --apply
+# Explicitly use the installed older driver when ODBC 18 is unavailable:
+python repair_2016_moto2.py --output review-audit.json --apply --odbc-driver "ODBC Driver 17 for SQL Server"
+```
+
+Keep audit output outside the repository. Existing championship response shapes
+remain compatible; source evidence adds `source_url`, `raw_points` and
+`review_kind`, with `source_kind=official-reviewed` for reviewed scoring inputs.
+
+## Data sources
 
 | Source | URL | Purpose |
 |--------|-----|---------|

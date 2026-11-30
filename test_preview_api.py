@@ -380,7 +380,7 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual([rider["series"] for rider in data["standings"]], [[], []])
         self.assertEqual([point["margin"] for point in data["leading_pair"]["history"]], [-2.5, None])
         self.assertIn("FROM sessions s", query.call_args_list[1].args[0])
-        self.assertIn("LEFT JOIN dbo.vw_effective_classifications", query.call_args_list[1].args[0])
+        self.assertIn("LEFT JOIN dbo.vw_championship_classifications", query.call_args_list[1].args[0])
         self.assertIn("s.status = 'FINISHED'", query.call_args_list[1].args[0])
 
     def test_finish_comparison_uses_elapsed_durations_without_reordering_source_ranks(self):
@@ -645,6 +645,9 @@ class CategoryApiTests(unittest.TestCase):
                 rider_id TEXT, points REAL, constructor_name TEXT, source_url TEXT, is_final INT);
             CREATE TABLE dbo.external_classifications (session_id TEXT, rider_id TEXT, candidate_id TEXT);
             CREATE TABLE dbo.external_candidates (candidate_id TEXT, evidence_url TEXT);
+            CREATE VIEW dbo.vw_championship_classifications AS
+                SELECT c.*, NULL AS source_url, c.points AS raw_points, NULL AS review_kind
+                FROM vw_effective_classifications c;
             INSERT INTO events(event_id,season_year,short_name,event_name,circuit_name,country_name,date_end)
                 VALUES ('gp',2026,'GP','Grand Prix',NULL,NULL,'2026-06-01');
             INSERT INTO riders VALUES ('rider','Shared rider',99);

@@ -177,11 +177,11 @@ def championship_race_rows(season: int, category: str) -> list[dict]:
                s.category AS actual_category, s.status AS session_status,
                e.event_id, e.short_name, e.date_end, e.event_name, r.rider_id,
                r.full_name AS rider, COALESCE(c.rider_number, r.number) AS number, c.position, c.points, c.source_kind,
-               c.status AS classification_status,
+               c.status AS classification_status, c.source_url, c.raw_points, c.review_kind,
                t.team_name AS team, COALESCE(c.constructor_name, t.constructor) AS constructor
         FROM sessions s
         JOIN events e ON e.event_id = s.event_id
-        LEFT JOIN dbo.vw_effective_classifications c ON c.session_id = s.session_id
+        LEFT JOIN dbo.vw_championship_classifications c ON c.session_id = s.session_id
         LEFT JOIN riders r ON r.rider_id = c.rider_id
         LEFT JOIN teams t ON t.team_id = c.team_id AND t.season_year = e.season_year
         WHERE e.season_year = ? AND {scope}
@@ -257,7 +257,8 @@ def build_championship(rows: list[dict], season: int, category: str = "premier")
         }
     return {
         "season": season, "category": category, "standings": standings, "rounds": rounds, "comeback": comeback,
-        "external_sources_used": any(row.get("source_kind", "official-api") != "official-api" for row in rows),
+        "external_sources_used": any(row.get("source_kind") in {"external", "official-api+external"}
+                                     for row in rows),
         "official_points_inconsistent": False, "points_warning": None,
         "weekends": len(scoring_events),
         "gp_results": len(gp_events),
@@ -1512,6 +1513,7 @@ def championship_source_records(rows, metric, riders=None, through=None):
             present = {row["rider_id"] for row in selected}
             selected = [*selected, *({**source[0], "rider_id": rid, "rider": rid,
                                      "points": None, "position": None, "source_kind": None,
+                                     "source_url": None, "raw_points": None, "review_kind": None,
                                      "classification_status": None, "missing": True}
                                     for rid in riders if rid not in present)]
         for row in sorted(selected, key=lambda row: row["rider_id"] or ""):
@@ -1532,6 +1534,8 @@ def championship_source_records(rows, metric, riders=None, through=None):
                 "rider_id": row["rider_id"], "rider": row["rider"],
                 "position": row["position"], "points": score,
                 "status": row.get("classification_status"), "source_kind": row.get("source_kind"),
+                "source_url": row.get("source_url"),
+                "raw_points": row.get("raw_points"), "review_kind": row.get("review_kind"),
                 "contributes": available if metric == "cumulative" else True,
                 "missing_score": not available,
                 "legacy_zero": metric in {"race_points", "legacy_curve"} and score is None,

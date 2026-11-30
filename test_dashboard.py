@@ -2189,6 +2189,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(bindings[-2:], [2026, "MotoGP"])
         self.assertIn("e.date_end IS NULL AND g.date_end IS NULL", sql)
         self.assertIn("c.rider_id=g.rider_id", sql)
+        self.assertIn("FROM dbo.vw_championship_classifications c", sql)
         self.assertNotIn("c.points > 0", sql)
         self.assertNotIn("s.status='FINISHED'", sql)
 
@@ -7708,6 +7709,7 @@ class PremierScopeTests(unittest.TestCase):
         namespace["load_championship"](2026, "intermediate")
         self.assertEqual(queries[-1][1], {"family": "intermediate"})
         self.assertEqual(queries[-1][0][1], [2026])
+        self.assertIn("FROM dbo.vw_championship_classifications cl", queries[-1][0][0])
 
     def test_championship_loaders_bind_actual_class_without_changing_family_defaults(self):
         from category_scope import canonical_category, category_sql

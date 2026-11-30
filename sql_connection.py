@@ -24,7 +24,7 @@ def _odbc_value(value: str) -> str:
     return "{" + value.replace("}", "}}") + "}"
 
 
-def connect_to_sql() -> pyodbc.Connection:
+def connect_to_sql(*, driver: str = "ODBC Driver 18 for SQL Server") -> pyodbc.Connection:
     """Acquire a SQL token on every new connection, including reconnections."""
     if os.environ.get("MOTOGP_SQL_CONN_STR"):
         raise ValueError(
@@ -43,7 +43,7 @@ def connect_to_sql() -> pyodbc.Connection:
     server = os.environ.get("MOTOGP_SQL_SERVER", "motogp-sql-srv.database.windows.net")
     database = os.environ.get("MOTOGP_SQL_DATABASE", "motogpdb")
     connection_string = (
-        "DRIVER={ODBC Driver 18 for SQL Server};"
+        f"DRIVER={_odbc_value(driver)};"
         f"SERVER={_odbc_value(server)};"
         f"DATABASE={_odbc_value(database)};"
         "Encrypt=yes;TrustServerCertificate=no;Connection Timeout=120;"
