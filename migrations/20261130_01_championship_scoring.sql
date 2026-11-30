@@ -3,8 +3,8 @@ CREATE TABLE dbo.championship_score_reviews (
     session_id NVARCHAR(50) NOT NULL REFERENCES sessions(session_id),
     rider_id NVARCHAR(50) NOT NULL REFERENCES riders(rider_id),
     review_kind NVARCHAR(30) NOT NULL
-        CHECK (review_kind IN ('non-scoring-part', 'confirmed-non-start')),
-    points FLOAT NOT NULL CHECK (points = 0),
+        CHECK (review_kind IN ('non-scoring-part', 'confirmed-non-start', 'corrected-score')),
+    points FLOAT NOT NULL CHECK (points >= 0 AND (review_kind = 'corrected-score' OR points = 0)),
     evidence_url NVARCHAR(1024) NOT NULL,
     evidence_hash CHAR(64) NOT NULL,
     review_note NVARCHAR(2000) NOT NULL,
@@ -33,7 +33,7 @@ SELECT c.session_id,c.rider_id,c.position,c.team_id,c.total_laps,c.time_ms,c.tim
 FROM effective c
 LEFT JOIN dbo.championship_score_reviews review
     ON review.session_id=c.session_id AND review.rider_id=c.rider_id
-    AND review.review_kind=''non-scoring-part''
+    AND review.review_kind IN (''non-scoring-part'', ''corrected-score'')
 UNION ALL
 SELECT review.session_id,review.rider_id,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
        review.points,''DNS'',NULL,NULL,NULL,''official-reviewed'',review.evidence_url,NULL,review.review_kind

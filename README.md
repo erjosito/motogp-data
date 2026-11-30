@@ -551,6 +551,37 @@ Keep audit output outside the repository. Existing championship response shapes
 remain compatible; source evidence adds `source_url`, `raw_points` and
 `review_kind`, with `source_kind=official-reviewed` for reviewed scoring inputs.
 
+### Cross-season scoring repairs
+
+`repair_championship_scores.py` reviews the eleven season/class combinations
+identified by the complete-score audit. It uses the official standings API for
+exact rider IDs/ranks, and the final championship PDF for each GP's score,
+including fractional points. Matrix columns must match the imported calendar;
+the cancelled Qatar column in 2020 MotoGP is accepted only with zero scores.
+Earlier split-race parts also require an official classification PDF identifying
+PART 1. Corrections cover every ranked rider with a published matrix in those
+affected classes, not just the top eight.
+
+The additive `20261130_02_reviewed_race_scores.sql` migration enables
+`review_kind=corrected-score` in the existing championship-only overlay. Raw race
+positions, statuses, participation, timings, external supplements and official
+standings are not rewritten. Existing classification scores can be corrected
+to the source's numeric value; absent classifications remain absent. The repair
+reports missing records and zero-total riders omitted by the PDF separately
+rather than inventing a race-by-race matrix or DNS.
+
+```powershell
+python repair_championship_scores.py --output cross-season-audit.json
+python repair_championship_scores.py --output cross-season-audit.json --apply --odbc-driver "ODBC Driver 17 for SQL Server"
+```
+
+Run the earlier championship-scoring migration first. Applying the repair
+executes the second migration, persists reviewed original inputs and source
+fingerprints, verifies each available GP sum, and commits atomically. A
+conflicting prior review or changed input aborts the transaction. Apps already
+reading `vw_championship_classifications` use these repairs without an image
+deployment; general result views remain unchanged.
+
 ## Data sources
 
 | Source | URL | Purpose |
