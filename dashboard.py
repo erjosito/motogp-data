@@ -4661,13 +4661,16 @@ elif viz == "🏢 Teams & Constructors":
             if source_team is not None:
                 selected_parents = parent_groups[parent_groups["team_bucket_id"].eq(source_team)]
                 rider_labels = selected_parents.set_index("team_rider_group_id")["Rider"].to_dict()
-                if st.session_state.get("team_source_rider") not in rider_labels:
+                all_rider_groups = "__all_rider_name_groups__"
+                rider_options = [all_rider_groups, *rider_labels]
+                if st.session_state.get("team_source_rider") not in (None, *rider_options):
                     st.session_state["team_source_rider"] = None
-                source_rider = st.selectbox(
-                    t("source_display_group"), [None, *rider_labels], key="team_source_rider",
-                    format_func=lambda value: t("team_source_all") if value is None
+                rider_choice = st.selectbox(
+                    t("source_display_group"), rider_options, index=None, key="team_source_rider",
+                    format_func=lambda value: t("team_source_all") if value == all_rider_groups
                     else f"{rider_labels[value]} · {value}",
                 )
+                source_rider = None if rider_choice == all_rider_groups else rider_choice
                 rows = load_team_source_rows(parent_groups, selected_year, selected_category)
                 try:
                     evidence = team_contributors(rows, parent_groups, team_bucket_id=source_team)
@@ -4851,13 +4854,16 @@ elif viz == "🏢 Teams & Constructors":
             if source_constructor is not None:
                 selected_parents = parent_groups[parent_groups["constructor_group_id"].eq(source_constructor)]
                 rider_labels = selected_parents.set_index("rider_name_group_id")["Rider"].to_dict()
-                if st.session_state.get("constructor_source_rider") not in rider_labels:
+                all_rider_groups = "__all_rider_name_groups__"
+                rider_options = [all_rider_groups, *rider_labels]
+                if st.session_state.get("constructor_source_rider") not in (None, *rider_options):
                     st.session_state["constructor_source_rider"] = None
-                source_rider = st.selectbox(
-                    t("source_display_group"), [None, *rider_labels], key="constructor_source_rider",
-                    format_func=lambda value: t("constructor_source_all") if value is None
+                rider_choice = st.selectbox(
+                    t("source_display_group"), rider_options, index=None, key="constructor_source_rider",
+                    format_func=lambda value: t("constructor_source_all") if value == all_rider_groups
                     else f"{rider_labels[value]} · {value}",
                 )
+                source_rider = None if rider_choice == all_rider_groups else rider_choice
                 rows = load_constructor_source_rows(parent_groups, selected_year, selected_category)
                 try:
                     evidence = constructor_contributors(rows, parent_groups, constructor_group_id=source_constructor)

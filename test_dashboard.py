@@ -2210,6 +2210,10 @@ class DashboardTests(unittest.TestCase):
         records = next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns)
         self.assertEqual(len(records), 50)
         self.assertTrue(records["points"].gt(0).all())
+        self.assertIsNone(app.selectbox(key="team_source_rider").value)
+        app.selectbox(key="team_source_rider").set_value("__all_rider_name_groups__").run()
+        pd.testing.assert_frame_equal(
+            next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns), records)
         self.assertEqual(len(app.selectbox(key="team_source_destination").options), 50)
         app.number_input(key="team_source_destination_page").set_value(2).run()
         records2 = next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns)
@@ -2230,6 +2234,16 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.radio(key="tc_tab").value, "teams")
         self.assertEqual(app.number_input(key="team_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="team_source_group").value, "team:" + json.dumps("Factory"))
+        self.assertEqual(app.selectbox(key="team_source_destination").value, ("bob-048", "c"))
+        self.assertEqual(app.selectbox(key="team_source_rider").value, "__all_rider_name_groups__")
+        pd.testing.assert_frame_equal(
+            next(table.value for table in app.dataframe if "team_rider_group_id" in table.value.columns), records2)
+        app.button(key="team_source_destination_circuit").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="team_source_rider").value, "__all_rider_name_groups__")
+        self.assertEqual(app.number_input(key="team_source_destination_page").value, 2)
         self.assertEqual(app.selectbox(key="team_source_destination").value, ("bob-048", "c"))
         self.assertTrue(next(panel for panel in app.expander
                              if panel.label == get_translator("en")("contributing_records")).proto.expanded)
@@ -2489,6 +2503,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(records["rider_id"].unique().tolist(), ["null-name", "a", "b"])
         self.assertTrue(records["rider"].isna().any())
         self.assertEqual(records["constructor_name"].unique().tolist(), ["Maker", "maker "])
+        self.assertIsNone(app.selectbox(key="constructor_source_rider").value)
+        app.selectbox(key="constructor_source_rider").set_value("__all_rider_name_groups__").run()
+        pd.testing.assert_frame_equal(
+            next(table.value for table in app.dataframe
+                 if "session_id" in table.value and "constructor_name" in table.value), records)
         app.selectbox(key="constructor_source_destination").set_value(("por-race", "a")).run()
         app.button(key="constructor_source_destination_open").click().run()
         self.assertFalse(app.exception)
@@ -2497,6 +2516,16 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.radio(key="tc_tab").value, "constructors")
         self.assertEqual(app.selectbox(key="constructor_source_group").value, "constructor:Maker")
+        self.assertEqual(app.selectbox(key="constructor_source_destination").value, ("por-race", "a"))
+        self.assertEqual(app.selectbox(key="constructor_source_rider").value, "__all_rider_name_groups__")
+        pd.testing.assert_frame_equal(
+            next(table.value for table in app.dataframe
+                 if "session_id" in table.value and "constructor_name" in table.value), records)
+        app.button(key="constructor_source_destination_circuit").click().run()
+        self.assertFalse(app.exception)
+        app.button(key="return_to_report").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="constructor_source_rider").value, "__all_rider_name_groups__")
         self.assertEqual(app.selectbox(key="constructor_source_destination").value, ("por-race", "a"))
         self.assertTrue(next(element for element in app.get("expander")
                              if element.label == get_translator("en")("contributing_records")).proto.expanded)

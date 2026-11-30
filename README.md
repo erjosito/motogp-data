@@ -432,6 +432,9 @@ Exact returned team labels remain separate; all contributing rider identities
 are disclosed. Source tables/choosers are bounded to 50 rows and retain their
 page, team, rider-name group and exact classification on return. Team progression
 uses a different cohort and is not included in this source viewer.
+In Teams and Constructors, clearing the optional name-group filter still means
+all groups. Explicitly choosing All retains its visible label on return with
+the same full source cohort; it does not change scoring or group membership.
 
 Championship position and cumulative-points markers expose classifications
 through the selected chart GP. Position comparison includes all named riders;
