@@ -24,9 +24,20 @@ from circuit_catalog import circuit_details, circuit_key, normalized_name, proje
 DASHBOARD = Path(__file__).with_name("dashboard.py")
 
 
+def displayed_years(values):
+    return values.map(lambda value: int(parse_qs(urlsplit(value).query)["season"][0])
+                      if isinstance(value, str) and value.startswith("?")
+                      and parse_qs(urlsplit(value).query).get("view") == ["championship"] else value)
+
+
 def sample_query(sql, conn=None, params=None):
     """Supply explicit test data; never open a database connection."""
     sql = " ".join(sql.split())
+    if sql == "SELECT rider_id, full_name FROM riders":
+        return pd.DataFrame({"rider_id": ["sample-rider", "sample-rider-2"],
+                             "full_name": ["Sample Rider 1", "Sample Rider 2"]})
+    if sql.startswith("SELECT DISTINCT circuit_name, circuit_place FROM events"):
+        return pd.DataFrame({"circuit_name": ["Sample Circuit"], "circuit_place": ["Sample City"]})
     if "SELECT DISTINCT category FROM sessions WHERE event_id" in sql or "SELECT DISTINCT category FROM sessions WHERE 1=1" in sql:
         return pd.DataFrame({"category": [labels[0] for labels in CATEGORY_FAMILIES.values()]})
     if "SELECT DISTINCT category" in sql:
@@ -1081,7 +1092,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(set(titles["nationality"]), {"IT"})
         app.number_input(key="pilot_title_source_destination_page").set_value(2).run()
         titles = next(table.value for table in app.dataframe if "source_url" in table.value)
-        self.assertEqual(titles["season_year"].tolist(), [2026])
+        self.assertEqual(displayed_years(titles["season_year"]).tolist(), [2026])
         record = (2026, "MotoGP", "title-only")
         number = next(item for item in app.number_input
                       if item.key.startswith("pilot_title_source_destination_row_lookup_"))
@@ -1238,12 +1249,12 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(app.selectbox(key="career_source_mode").value, "cumulative")
             records = next(table.value for table in app.dataframe if "session_id" in table.value)
             self.assertEqual(len(records), 50)
-            self.assertEqual(set(records["season_year"]), {2025})
+            self.assertEqual(set(displayed_years(records["season_year"])), {2025})
             app.number_input(key="career_source_destination_page").set_value(2).run()
             records = next(table.value for table in app.dataframe if "session_id" in table.value)
             self.assertEqual(len(records), 4)
             self.assertEqual(records["points"].sum(), 37)
-            self.assertEqual(set(records["season_year"]), {2025, 2026})
+            self.assertEqual(set(displayed_years(records["season_year"])), {2025, 2026})
             app.selectbox(key="career_source_destination").set_value(("por-race", "a")).run()
             app.button(key="career_source_destination_open").click().run()
             self.assertFalse(app.exception)
@@ -1266,7 +1277,7 @@ class DashboardTests(unittest.TestCase):
             records = next(table.value for table in app.dataframe if "session_id" in table.value)
             self.assertEqual(len(records), 3)
             q_only = records[records["session_id"].eq("q-only")]
-            self.assertEqual(q_only["season_year"].tolist(), [2024])
+            self.assertEqual(displayed_years(q_only["season_year"]).tolist(), [2024])
             self.assertFalse(q_only["metric_input"].any())
             self.assertEqual(records["metric_input"].sum(), 2)
 
@@ -3929,7 +3940,7 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(result_queries)
         self.assertTrue(all("=N'MotoGP'" in call.args[0] for call in result_queries))
         self.assertTrue(all(call.kwargs["params"] == ["jerez-2026"] for call in result_queries))
-        self.assertEqual(app.dataframe[0].value["Year"].tolist(), [2026])
+        self.assertEqual(displayed_years(app.dataframe[0].value["Year"]).tolist(), [2026])
         evidence = next(table.value for table in app.dataframe if "event_id" in table.value.columns)
         self.assertEqual(evidence["event_id"].tolist(), ["jerez-2026"])
         missing_requested_event = True
@@ -4196,6 +4207,8 @@ class DashboardTests(unittest.TestCase):
         tree = ast.parse(DASHBOARD.read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                         and node.name == "render_bar_race_sources")
+        if "st" in namespace:
+            namespace.setdefault("render_dataframe", namespace["st"].dataframe)
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
         original_eq = pd.Series.eq
         full_scans = []
@@ -4245,6 +4258,8 @@ class DashboardTests(unittest.TestCase):
                 "page_source_records": Mock(side_effect=lambda values, *args, **kwargs: values),
                 "render_session_actions": Mock(),
             }
+            if "st" in namespace:
+                namespace.setdefault("render_dataframe", namespace["st"].dataframe)
             exec(compile(ast.Module(body=[function], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
             return streamlit, namespace
 
@@ -4522,6 +4537,30 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         return app
 
+    def test_classification_rider_links_keep_exact_id_class_year_and_visible_name(self):
+        from classic_navigation import parse_link
+        identity = "00000000-0000-0000-0000-000000000001"
+
+        def query(sql, conn=None, params=None):
+            rows = sample_query(sql, conn, params)
+            if "SELECT c.position, r.full_name AS rider" in sql:
+                rows["rider_id"] = identity
+                rows["category"] = "MotoGP"
+            return rows
+
+        self.read_sql.side_effect = query
+        app = self.start_race_analysis()
+        app.radio(key="view_nav_race").set_value("viz_classification").run()
+        self.assertFalse(app.exception)
+        table = app.dataframe[0]
+        href = table.value["rider"].iloc[0]
+        link = parse_link({key: values[0] for key, values in parse_qs(urlsplit(href).query).items()})
+        self.assertEqual(link["rider"], identity)
+        self.assertEqual((link["class"], link["season"]), ("MotoGP", 2026))
+        self.assertEqual(urlsplit(href).fragment, "Sample Rider 1")
+        self.assertEqual(table.value["points"].iloc[0], 25)
+        self.assertTrue(json.loads(table.proto.columns)["category"]["hidden"])
+
     def test_paddock_link_is_available_in_the_sidebar_in_each_language(self):
         app = self.start_app()
         for language, label in [
@@ -4569,7 +4608,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(summary["Points"].to_dict(), {"Moto2": 20, "Moto3": 25, "MotoGP": 16})
         season_table = next(table.value for table in app.dataframe
                             if "Year" in table.value and "Category" in table.value)
-        self.assertEqual(len(season_table[season_table["Year"] == 2026]), 2)
+        self.assertEqual(len(season_table[displayed_years(season_table["Year"]) == 2026]), 2)
         self.assertEqual(app.metric[5].value, "—")
         self.assertEqual(app.metric[2].value, "1")
         career_sql = next(call.args[0] for call in self.read_sql.call_args_list
@@ -6553,7 +6592,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertFalse(app.exception)
                 column = get_translator(language)("category")
                 winners = next(table.value for table in app.dataframe if "Winner" in table.value)
-                self.assertEqual(dict(zip(winners["Year"], winners[column])), expected)
+                self.assertEqual(dict(zip(displayed_years(winners["Year"]), winners[column])), expected)
                 self.assertEqual(winners["Winner"].tolist(), [f"Winner {year}" for year in expected])
                 self.assertEqual(next(metric.value for metric in app.metric
                                       if metric.label == get_translator(language)("races_in_db")), "2")
@@ -6569,7 +6608,10 @@ class DashboardTests(unittest.TestCase):
             display = Mock()
             namespace = {"st": display, "t": translator, "canonical_category": canonical_category,
                          "comparison_categories": ["premier", "intermediate"],
+                         "season_activity_status": lambda year: "unknown",
                          "final_points_need_verification": lambda rows: False}
+            if "st" in namespace:
+                namespace.setdefault("render_dataframe", namespace["st"].dataframe)
             exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
             for year, source, expected in [(2001, "500cc", "500cc"), (2002, " MotoGP™ ", "MotoGP"),
                                            (2009, "250cc", "250cc"), (2010, "Moto2", "Moto2")]:
@@ -7309,6 +7351,8 @@ class DashboardTests(unittest.TestCase):
                                  "final_points_need_verification": lambda rows: False,
                                  "season_activity_status": __import__("season_lifecycle").season_activity_status,
                                  "comparison_categories": None}
+                    if "st" in namespace:
+                        namespace.setdefault("render_dataframe", namespace["st"].dataframe)
                     exec(compile(ast.Module(body=[render], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
                     standings = pd.DataFrame([dict(
                         position=1, rider="Rider", points=90, constructor="Bike",

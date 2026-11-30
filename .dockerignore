@@ -10,6 +10,7 @@
 !archive_analytics.py
 !circuit_catalog.py
 !classic_navigation.py
+!classic_table_links.py
 !classic_grid_evidence.py
 !classic_reliability_evidence.py
 !classic_coverage_evidence.py

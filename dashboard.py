@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import warnings
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -18,6 +19,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import pyodbc
 import pandas as pd
+from pandas.io.formats.style import Styler
 import streamlit as st
 from azure.core.exceptions import ClientAuthenticationError
 
@@ -28,6 +30,7 @@ from category_scope import (
 )
 from circuit_catalog import circuit_details, circuit_key, projected_outline
 from classic_navigation import parse_link, resolve_link
+from classic_table_links import table_links, unique_labels
 from classic_grid_evidence import grid_contributors
 from classic_reliability_evidence import dnf_source_evidence, reliability_contributors
 from classic_coverage_evidence import coverage_source_sql
@@ -129,6 +132,54 @@ def q(sql, params=None):
     except Exception as e:
         st.error(f"❌ **Unexpected error**: {str(e)[:200]}")
         st.stop()
+
+
+@st.cache_data(ttl=3600)
+def table_rider_identities():
+    return unique_labels(q("SELECT rider_id, full_name FROM riders"), "full_name", "rider_id")
+
+
+@st.cache_data(ttl=3600)
+def table_circuit_identities():
+    records = q("SELECT DISTINCT circuit_name, circuit_place FROM events "
+                "WHERE circuit_name IS NOT NULL AND circuit_place IS NOT NULL")
+    records["circuit_key"] = [circuit_key(row.circuit_name, row.circuit_place)
+                              for row in records.itertuples()]
+    return unique_labels(records, "circuit_name", "circuit_key")
+
+
+def render_dataframe(data, *, source=None, **kwargs):
+    styled = isinstance(data, Styler)
+    rows = data.data if styled else data
+    if not isinstance(rows, pd.DataFrame) or rows.empty:
+        return st.dataframe(data, **kwargs)
+    labels = {key: t(key) for key in
+              ("year", "season", "category", "rider", "circuit", "grand_prix_label")}
+    rider_columns = {"rider", "Rider", "Winner", "full_name", labels["rider"]}
+    circuit_columns = {"circuit_name", "Circuit", labels["circuit"]}
+    identities = rows if source is None else source
+    riders = table_rider_identities() if rider_columns.intersection(rows.columns) and "rider_id" not in identities else {}
+    circuits = table_circuit_identities() if circuit_columns.intersection(rows.columns) and not {
+        "circuit_key", "circuit_place"
+    }.intersection(identities.columns) else {}
+    display, linked = table_links(
+        rows, language=lang, family=st.session_state.get("selected_category", "premier"),
+        labels=labels, riders=riders, circuits=circuits, source=source,
+    )
+    config = dict(kwargs.pop("column_config", {}) or {})
+    for column in linked:
+        if column in config and config[column] is None:
+            continue
+        existing = config.get(column)
+        label = existing if isinstance(existing, str) else column
+        if isinstance(existing, dict):
+            label = existing.get("label", column)
+        config[column] = st.column_config.LinkColumn(label, display_text=r"#(.*)$")
+    if styled:
+        styled_copy = deepcopy(data)
+        styled_copy.data = display
+        display = styled_copy
+    return st.dataframe(display, column_config=config, **kwargs)
 
 
 PREMIER_CATEGORY = category_sql()
@@ -740,7 +791,7 @@ def render_lap_details(records, key, chart_record=None):
             & records["rider_id"].astype(str).eq(identity[1])
             & records["lap_number"].eq(identity[2])
         ]
-        st.dataframe(selected, hide_index=True, width="stretch")
+        render_dataframe(selected, hide_index=True, width="stretch")
         record = selected.iloc[0]
         aliases = {"gp": "short_name", "session": "session_label"}
         record = record.rename({source: target for source, target in aliases.items()
@@ -759,7 +810,7 @@ def render_lap_sources(records, key, *, scope, caption, chart_record=None, expan
             records, key, chart_record, scope=scope,
             identity_columns=("session_id", "rider_id", "lap_number"),
         )
-        st.dataframe(page, hide_index=True, width="stretch")
+        render_dataframe(page, hide_index=True, width="stretch")
         render_lap_details(page, key, chart_record)
 
 
@@ -789,7 +840,7 @@ def render_session_actions(records, key, chart_record=None):
     if identity is None:
         return
     record = choices[identity]
-    st.dataframe(record.to_frame().T, hide_index=True, width="stretch")
+    render_dataframe(record.to_frame().T, hide_index=True, width="stretch")
     render_session_record(record, key)
 
 
@@ -895,14 +946,14 @@ def render_championship_source_inputs(parent_groups, cum, events_order, *, year,
             st.stop()
         if selected_parents.empty:
             st.info(t("championship_source_no_complete_groups"))
-        st.dataframe(evidence["rider_points"], hide_index=True, width="stretch")
+        render_dataframe(evidence["rider_points"], hide_index=True, width="stretch")
         st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
         st.caption(", ".join(evidence["rider_ids"]))
         records = evidence["records"].copy()
         records["category"] = records["category"].map(canonical_category)
         st.caption(t("contributing_record_count", count=len(records)))
         records = page_source_records(records, f"{key}_destination", scope=(scope, source_rider, source_gp, source_metric))
-        st.dataframe(records, hide_index=True, width="stretch")
+        render_dataframe(records, hide_index=True, width="stretch")
         if not records.empty:
             render_session_actions(records, f"{key}_destination")
 
@@ -1640,7 +1691,7 @@ def load_laps_multi(event_id=None, year=None, family="premier"):
 
 @st.cache_data(ttl=300)
 def load_class(sid, yr, family="premier"):
-    return premier_q("SELECT c.position, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, c.rider_id, "
+    return premier_q("SELECT c.position, r.full_name AS rider, COALESCE(c.rider_number, r.number) AS num, c.rider_id, s.category, "
              "t.team_name, COALESCE(c.constructor_name, t.constructor) AS constructor, "
              "c.total_laps, c.time_text, c.gap_first, "
              "c.best_lap_time, c.top_speed, c.points, c.status, c.source_kind "
@@ -1942,7 +1993,7 @@ def show_official_standings(standings, year, correction=None, *, lifecycle_statu
     if comparison_categories:
         display.insert(1, t("category"), standings["category"].map(canonical_category)
                        if "category" in standings else season_category(selected_category, int(year)))
-    st.dataframe(display, width="stretch", hide_index=True)
+    render_dataframe(display, source=standings.assign(season_year=int(year)), width="stretch", hide_index=True)
     for url in standings["source_url"].dropna().unique():
         st.caption(f"{t('standings_source')}: {url}")
 
@@ -2074,7 +2125,7 @@ def render_circuit_aggregate_sources(records, channels, scope):
             inputs["podium_input"] = inputs["position"].isin([1, 2, 3])
             st.caption(t("contributing_record_count", count=len(inputs)))
             inputs = page_source_records(inputs, "circuit_aggregate_source_destination", scope=(scope, chosen))
-            st.dataframe(inputs, hide_index=True, width="stretch")
+            render_dataframe(inputs, hide_index=True, width="stretch")
             if not inputs.empty:
                 render_session_actions(inputs, "circuit_aggregate_source_destination")
 
@@ -2144,7 +2195,7 @@ def render_coverage_sources(choices, channels, key):
             st.stop()
         records = records.drop(columns="source_total")
         records.insert(0, "source_row", range((page - 1) * 50 + 1, (page - 1) * 50 + len(records) + 1))
-        st.dataframe(records, hide_index=True, width="stretch")
+        render_dataframe(records, hide_index=True, width="stretch")
         if "lap_number" in records:
             st.session_state[f"_{key}_lap_page_scope"] = (page_scope, page)
             render_lap_details(records, f"{key}_lap")
@@ -2214,7 +2265,7 @@ def render_dominance_sources(champ, sources, family, channels):
             records = page_source_records(records, "dominance_source_standing",
                                           scope=(scope, year, mode),
                                           identity_columns=("season_year", "category", "rider_id"))
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_standing_actions(records, "dominance_source_standing")
             return
@@ -2248,7 +2299,7 @@ def render_dominance_sources(champ, sources, family, channels):
         champion_groups = parents.loc[parents["rider"].eq(sources[year]["champion"]), "rider_season_group_id"]
         records["champion_input"] = records["rider_season_group_id"].isin(champion_groups)
         records = page_source_records(records, "dominance_source_destination", scope=(scope, year, mode))
-        st.dataframe(records, hide_index=True, width="stretch")
+        render_dataframe(records, hide_index=True, width="stretch")
         if not records.empty:
             render_session_actions(records, "dominance_source_destination")
 
@@ -2341,7 +2392,7 @@ def render_bar_race_sources(cdata, sampled_gps, gp_to_idx, constructor, is_wins,
                 if is_wins else records["points"].notna()
             )
             records = page_source_records(records, "bar_race_source_destination", scope=(scope, frame, item))
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, "bar_race_source_destination")
 
@@ -2431,7 +2482,7 @@ def render_constructor_era_sources(victories, eras, top_n, family, selection):
             records["segment_input"] = True if chosen == "all" else records["constructor"].eq(segments[chosen])
             st.caption(t("contributing_record_count", count=len(records)))
             records = page_source_records(records, "constructor_era_source_destination", scope=(scope, chosen))
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, "constructor_era_source_destination")
 
@@ -2554,7 +2605,7 @@ def render_year_group_sources(parents, channels, kind, family, key):
                 records["race_entry_input"] = records["session_type"].eq("RAC")
             st.caption(t("contributing_record_count", count=len(records)))
             records = page_source_records(records, f"{key}_destination", scope=(scope, chosen))
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, f"{key}_destination")
 
@@ -2758,7 +2809,7 @@ if highlight and not class_df.empty:
         st.error(t("navigation_error", reason="Highlighted rider has no classification in this session"))
         st.stop()
     with st.expander(t("selected_record"), expanded=True):
-        st.dataframe(focused, hide_index=True, width="stretch")
+        render_dataframe(focused, hide_index=True, width="stretch")
 
 if comparison_categories and len(comparison_categories) > 1:
     comparisons = []
@@ -2795,7 +2846,7 @@ if comparison_categories and len(comparison_categories) > 1:
                    labels={"Races": t("imported_race_sessions"), "Category": t("category")}),
             width="stretch", key="comparison_coverage_chart", on_select="rerun", selection_mode="points",
         )
-        st.dataframe(counts.drop(columns="_coverage_source").rename(columns={
+        render_dataframe(counts.drop(columns="_coverage_source").rename(columns={
             "Year": t("year"), "Category": t("category"),
             "Sessions": t("home_sessions_count"), "Races": t("imported_race_sessions"),
         }), hide_index=True, width="stretch")
@@ -2866,7 +2917,7 @@ if viz == "🏠 Home":
                 if season_activity_status(int(selected_year)) == "ended":
                     st.caption(t("season_ended"))
                 st.subheader(t("current_standings"))
-                st.dataframe(
+                render_dataframe(
                     standings, width="stretch", hide_index=True,
                     height=min(550, 38 + 35 * len(standings)),
                 )
@@ -3142,7 +3193,7 @@ if viz == "🏠 Home":
             )
         countries = countries.groupby(["Country", t("category")], dropna=False)["Races"].sum().reset_index()
         countries = countries.sort_values("Races", ascending=False)
-        st.dataframe(countries, width="stretch", hide_index=True, height=300)
+        render_dataframe(countries, width="stretch", hide_index=True, height=300)
 
     with col_y:
         st.subheader(t("sessions_by_type"))
@@ -3243,7 +3294,7 @@ if viz == "🏠 Home":
                         identity_columns=("season_year", "category", "rider_id") if availability_metric == "standings"
                         else ("session_id", "rider_id"),
                     )
-                    st.dataframe(records, hide_index=True, width="stretch")
+                    render_dataframe(records, hide_index=True, width="stretch")
                     if not records.empty and availability_metric == "classifications":
                         render_session_actions(records, "archive_source_destination")
                     elif not records.empty:
@@ -3272,7 +3323,7 @@ if viz == "🏠 Home":
         ]
         if flagged:
             st.warning(t("official_points_verification_warning"))
-            st.dataframe(pd.concat(flagged)[[
+            render_dataframe(pd.concat(flagged)[[
                 "season_year", "category", "position", "rider", "points", "source_url"
             ]].rename(columns={
                 "season_year": t("season"), "category": t("category"), "position": t("position"),
@@ -3341,7 +3392,7 @@ if viz == "🏠 Home":
         display = dq[["Year", "Events", "Sessions", "Classifications", "Laps", "Sectors",
                        "Sector Coverage %", "Has PDF Data"]].copy()
         display = with_season_category(display, "Year", selected_category)
-        st.dataframe(display, width="stretch", hide_index=True)
+        render_dataframe(display, width="stretch", hide_index=True)
 
     render_coverage_sources(coverage_sources, coverage_channels, "home_coverage_source")
     st.divider()
@@ -3382,7 +3433,7 @@ elif viz == "🎯 Pilot Rhythm":
               .map(lambda v: green_red_style(v, vmin, vmax))
               .apply(lambda row: ["font-weight:bold; border-top:2px solid #333"] * len(row)
                      if row.name == "AVERAGE" else [""] * len(row), axis=1))
-    st.dataframe(styled, width="stretch", height=min(650, (maxlen + 2) * 40))
+    render_dataframe(styled, width="stretch", height=min(650, (maxlen + 2) * 40))
 
     ac = avg.sort_values().reset_index()
     ac.columns = ["Rider", "Avg"]
@@ -3556,7 +3607,7 @@ elif viz == "📍 Position Battle":
             page = st.number_input(t("position_eligibility_page"), min_value=1, max_value=pages,
                                    key="position_eligibility_page", disabled=pages == 1)
             st.caption(t("source_page_count", page=page, pages=pages, total=len(class_df)))
-            st.dataframe(class_df.iloc[(page - 1) * 50:page * 50], hide_index=True, width="stretch")
+            render_dataframe(class_df.iloc[(page - 1) * 50:page * 50], hide_index=True, width="stretch")
             render_lap_sources(
                 laps_df[laps_df["lap_number"].le(prefix.lap_number)], "position_source_destination",
                 scope=(str(sel_session.session_id), prefix.lap_number),
@@ -3655,7 +3706,7 @@ elif viz == "📊 Lap Distribution":
     for c in ["Median", "Mean", "Min", "Max"]:
         stats[c] = stats[c].apply(fmt)
     stats.columns = ["Rider", "Median", "Mean", "Std Dev", "Fastest", "Slowest", "Laps", "Range (s)"]
-    st.dataframe(stats, width="stretch", hide_index=True)
+    render_dataframe(stats, width="stretch", hide_index=True)
     render_lap_sources(
         f, "dist_lap_source_destination", scope=distribution_scope,
         caption=t("classic_distribution_evidence_method"), chart_record=distribution_record,
@@ -3714,7 +3765,7 @@ elif viz == "⏱ Sector Heatmap":
     cmp["Gap"] = (cmp["Best"] - cmp["Ideal"]).round(3)
     cmp["Best"] = cmp["Best"].apply(fmt)
     cmp["Ideal"] = cmp["Ideal"].apply(fmt)
-    st.dataframe(cmp.head(22), width="stretch", hide_index=True)
+    render_dataframe(cmp.head(22), width="stretch", hide_index=True)
     if st.session_state.get("sector_min_source_rider") not in sb["rider"].tolist():
         st.session_state["sector_min_source_rider"] = None
     source_rider = st.selectbox(
@@ -3925,7 +3976,7 @@ elif viz == "🧙 Tyre Whisperers":
     st.subheader(t("detailed_scores"))
     display_score = season_score.copy()
     display_score.columns = [t("rider"), t("tyre_advantage_col"), t("avg_degradation_col"), t("races")]
-    st.dataframe(display_score, width="stretch", hide_index=True)
+    render_dataframe(display_score, width="stretch", hide_index=True)
 
     with st.expander(t("how_calculated")):
         st.markdown(t("tyre_calculation_explanation"))
@@ -3968,7 +4019,7 @@ elif viz == "🧙 Tyre Whisperers":
             groups["selected_rider_input"] = groups["rider"].eq(source_rider)
             groups = page_source_records(
                 groups, "tyre_score_group_source", scope=scope, identity_columns=("gp", "rider"))
-            st.dataframe(groups, hide_index=True, width="stretch")
+            render_dataframe(groups, hide_index=True, width="stretch")
         inputs = source_laps[source_laps["gp"].isin(gps)].copy()
         inputs["selected_rider_input"] = inputs["rider"].eq(source_rider)
         render_lap_sources(
@@ -4116,7 +4167,11 @@ elif viz == "🏆 Classification":
         if bg:
             return [f"background-color: {bg}; color: #1a1a1a; font-weight: bold"] * len(row)
         return [""] * len(row)
-    st.dataframe(display.style.apply(hl, axis=1), width="stretch", hide_index=True, height=650)
+    render_dataframe(
+        display.style.apply(hl, axis=1),
+        source=display.assign(season_year=int(selected_year)),
+        width="stretch", hide_index=True, height=650, column_config={"category": None},
+    )
 
 
 # =====================================================================
@@ -4224,8 +4279,14 @@ elif viz == "🌍 Championship":
         return [f"background-color: {bg}; color: #1a1a1a; font-weight: bold"] * len(row) if bg else [""] * len(row)
 
     if official.empty:
-        st.dataframe(standings.style.apply(hl_champ, axis=1),
-                     width="stretch", hide_index=True, height=500)
+        render_dataframe(
+            standings.style.apply(hl_champ, axis=1),
+            source=standings.assign(
+                season_year=int(selected_year),
+                category=actual_class or season_category(selected_category, selected_year),
+            ),
+            width="stretch", hide_index=True, height=500,
+        )
     chart_choices = {
         row["_source_group"]: (row.rider, json.dumps(None if pd.isna(row.event) else row.event))
         for _, row in ranks_melt.iterrows()
@@ -4444,7 +4505,7 @@ elif viz == "🔧 Reliability":
                         records, "rel_year_source_destination",
                         scope=(source_scope, source_name, source_year, source_mode),
                     )
-                    st.dataframe(records, hide_index=True, width="stretch")
+                    render_dataframe(records, hide_index=True, width="stretch")
                     if not records.empty:
                         render_session_actions(records, "rel_year_source_destination")
 
@@ -4489,7 +4550,7 @@ elif viz == "🔧 Reliability":
             st.caption(t("contributing_record_count", count=len(records)))
             records = page_source_records(records, "rel_source_destination",
                                           scope=(source_scope, source_rider, source_outcome))
-            st.dataframe(records, width="stretch", hide_index=True)
+            render_dataframe(records, width="stretch", hide_index=True)
             if not records.empty:
                 render_session_actions(records, "rel_source_destination")
 
@@ -4651,12 +4712,12 @@ elif viz == "🏢 Teams & Constructors":
                         evidence["source_groups"], "team_progression_group_source",
                         scope=(progression_scope, chosen), identity_columns=("team_progression_group_id",),
                     )
-                    st.dataframe(group_page, hide_index=True, width="stretch")
+                    render_dataframe(group_page, hide_index=True, width="stretch")
                     records = page_source_records(
                         evidence["records"], "team_progression_source_destination",
                         scope=(progression_scope, chosen),
                     )
-                    st.dataframe(records, hide_index=True, width="stretch")
+                    render_dataframe(records, hide_index=True, width="stretch")
                     render_session_actions(records, "team_progression_source_destination")
 
         # Team results table
@@ -4664,7 +4725,7 @@ elif viz == "🏢 Teams & Constructors":
         team_table = team_totals.reset_index()
         team_table.columns = ["Team", "Points"]
         team_table.insert(0, "Pos", range(1, len(team_table) + 1))
-        st.dataframe(team_table, width="stretch", hide_index=True)
+        render_dataframe(team_table, width="stretch", hide_index=True)
         chart_groups = set(parent_groups.loc[parent_groups["Team"].notna(), "team_rider_group_id"])
         try:
             selected_group = selected_chart_group(
@@ -4715,7 +4776,7 @@ elif viz == "🏢 Teams & Constructors":
                 if evidence["team_total_points"] != team_totals.loc[labels[source_team]]:
                     st.error(t("team_evidence_mismatch"))
                     st.stop()
-                st.dataframe(evidence["rider_groups"][["Team", "Rider", "Points", "source_count", "rider_ids"]],
+                render_dataframe(evidence["rider_groups"][["Team", "Rider", "Points", "source_count", "rider_ids"]],
                              hide_index=True, width="stretch")
                 st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
                 st.caption(", ".join(evidence["rider_ids"]))
@@ -4729,7 +4790,7 @@ elif viz == "🏢 Teams & Constructors":
                     records, "team_source_destination",
                     scope=(source_scope, source_team, source_rider),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "team_source_destination")
 
@@ -4856,7 +4917,7 @@ elif viz == "🏢 Teams & Constructors":
         st.subheader(t("constructor_summary"))
         const_avg_display = const_avg[["Constructor", "Riders", "Avg_Per_Rider", "Total_Points"]].copy()
         const_avg_display.columns = ["Constructor", "Riders", "Avg Pts/Rider", "Total Points"]
-        st.dataframe(const_avg_display, width="stretch", hide_index=True)
+        render_dataframe(const_avg_display, width="stretch", hide_index=True)
         chart_state = st.session_state.setdefault("_constructor_source_chart", {})
         for channel, selection, groups in constructor_selections:
             try:
@@ -4916,7 +4977,7 @@ elif viz == "🏢 Teams & Constructors":
                 ):
                     st.error(t("constructor_evidence_mismatch"))
                     st.stop()
-                st.dataframe(evidence["rider_groups"][["Constructor", "Rider", "Points", "source_count", "rider_ids"]],
+                render_dataframe(evidence["rider_groups"][["Constructor", "Rider", "Points", "source_count", "rider_ids"]],
                              hide_index=True, width="stretch")
                 st.caption(t("source_group_identity_count", count=len(evidence["rider_ids"])))
                 st.caption(", ".join(evidence["rider_ids"]))
@@ -4930,7 +4991,7 @@ elif viz == "🏢 Teams & Constructors":
                     records, "constructor_source_destination",
                     scope=(source_scope, source_constructor, source_rider),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "constructor_source_destination")
 
@@ -5041,7 +5102,7 @@ elif viz == "🏁 Grid Advantage":
         st.caption(t("contributing_record_count", count=len(records)))
         records = page_source_records(records, "grid_source_destination",
                                       scope=(source_scope, source_top, metric))
-        st.dataframe(records, width="stretch", hide_index=True)
+        render_dataframe(records, width="stretch", hide_index=True)
         if not records.empty:
             render_session_actions(records, "grid_source_destination")
 
@@ -5218,7 +5279,7 @@ elif viz == "🏁 Grid Advantage":
             st.caption(t("classic_grid_evidence_method"))
             st.caption(t("contributing_record_count", count=len(records)))
             records = page_source_records(records, "grid_extra_source_destination", scope=record_scope)
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, "grid_extra_source_destination")
 
@@ -5378,7 +5439,7 @@ elif viz == "🏟 Circuits":
     winners = winners.sort_values("Year")
     winners_display = winners[["Year", "category", "rider", "team_name", "constructor"]].copy()
     winners_display.columns = ["Year", t("category"), "Winner", "Team", "Constructor"]
-    st.dataframe(winners_display, width="stretch", hide_index=True)
+    render_dataframe(winners_display, source=cd.loc[winners_display.index], width="stretch", hide_index=True)
 
     with st.expander(t("contributing_records"), expanded=st.session_state.get("circuit_evidence_destination") is not None or selected_winner_group is not None):
         source_scope = (sel_circuit, selected_category, st.session_state.get("_circuit_year"),
@@ -5406,7 +5467,7 @@ elif viz == "🏟 Circuits":
             "source_row", "season_year", "category", "rider", "session_label", "position", "points", "event_id",
             "session_id", "rider_id", "circuit_key", "session_status", "source_kind",
         ]
-        st.dataframe(evidence[columns], hide_index=True, width="stretch", column_config={
+        render_dataframe(evidence[columns], hide_index=True, width="stretch", column_config={
             "season_year": t("year"), "category": t("category"), "rider": t("rider"),
             "position": t("position"), "points": t("points"), "source_kind": t("classification_source"),
             "event_id": t("source_event_id"), "session_id": t("source_session_id"),
@@ -5794,7 +5855,7 @@ elif viz == "🏅 Pilot Rankings":
         with st.expander(t("contributing_records"), expanded=True):
             st.caption(t("classic_pilot_ranking_evidence_method"))
             st.caption(f"{t('source_rider_id')}: {', '.join(evidence['rider_ids'])}")
-            st.dataframe(parent.drop(columns=["rider_group_id"]), hide_index=True, width="stretch")
+            render_dataframe(parent.drop(columns=["rider_group_id"]), hide_index=True, width="stretch")
             mode = st.selectbox(
                 t("career_source_records"), ["metric", "membership"], key="pilot_source_records",
                 format_func=lambda value: t(f"career_records_{value}"),
@@ -5813,7 +5874,7 @@ elif viz == "🏅 Pilot Rankings":
                     scope=(source_scope, chosen), identity_columns=("season_year", "category", "rider_id"),
                 )
                 st.caption(t("pilot_title_source_method"))
-                st.dataframe(title_page, hide_index=True, width="stretch", column_config={
+                render_dataframe(title_page, hide_index=True, width="stretch", column_config={
                     "source_url": st.column_config.LinkColumn(t("standings_source")),
                 })
                 choices = {
@@ -5828,14 +5889,14 @@ elif viz == "🏅 Pilot Rankings":
                     format_func=lambda value: f"{value[0]} · {value[1]} · {value[2]}",
                 )
                 if title is not None:
-                    st.dataframe(choices[title].to_frame().T, hide_index=True, width="stretch")
+                    render_dataframe(choices[title].to_frame().T, hide_index=True, width="stretch")
                     st.button(t("explore_season_report"), key="pilot_title_source_open",
                               on_click=open_season_report, args=title[:2])
             st.caption(t("contributing_record_count", count=len(records)))
             records = page_source_records(
                 records, "pilot_source_destination", scope=(source_scope, chosen, sort_col, mode),
             )
-            st.dataframe(records, hide_index=True, width="stretch")
+            render_dataframe(records, hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, "pilot_source_destination")
 
@@ -5850,21 +5911,21 @@ elif viz == "🏅 Pilot Rankings":
         st.caption(t("lb_championships_caption"))
         ch = pstats[pstats["championships"] > 0].nlargest(10, "championships")[["rider", "championships"]].copy()
         ch.columns = ["Rider", "Titles"]
-        st.dataframe(ch, hide_index=True, width="stretch")
+        render_dataframe(ch, hide_index=True, width="stretch")
 
     with lb0b:
         st.markdown(t("lb_race_wins"))
         st.caption(t("lb_race_wins_caption"))
         w = pstats.nlargest(10, "race_wins")[["rider", "race_wins"]].copy()
         w.columns = ["Rider", "Wins"]
-        st.dataframe(w, hide_index=True, width="stretch")
+        render_dataframe(w, hide_index=True, width="stretch")
 
     with lb0c:
         st.markdown(t("lb_sprint_wins"))
         st.caption(t("lb_sprint_wins_caption"))
         sw = pstats.nlargest(10, "sprint_wins")[["rider", "sprint_wins"]].copy()
         sw.columns = ["Rider", "Wins"]
-        st.dataframe(sw, hide_index=True, width="stretch")
+        render_dataframe(sw, hide_index=True, width="stretch")
 
     lb1, lb2, lb3 = st.columns(3)
     with lb1:
@@ -5872,7 +5933,7 @@ elif viz == "🏅 Pilot Rankings":
         st.caption(t("lb_poles_caption"))
         pp = pstats.dropna(subset=["poles"]).nlargest(10, "poles")[["rider", "poles"]].copy()
         pp.columns = ["Rider", "Poles"]
-        st.dataframe(pp, hide_index=True, width="stretch")
+        render_dataframe(pp, hide_index=True, width="stretch")
 
     lb4, lb5, lb6 = st.columns(3)
     with lb4:
@@ -5880,21 +5941,21 @@ elif viz == "🏅 Pilot Rankings":
         st.caption(t("lb_podiums_caption"))
         pd_lb = pstats.nlargest(10, "race_podiums")[["rider", "race_podiums"]].copy()
         pd_lb.columns = ["Rider", "Podiums"]
-        st.dataframe(pd_lb, hide_index=True, width="stretch")
+        render_dataframe(pd_lb, hide_index=True, width="stretch")
 
     with lb5:
         st.markdown(t("lb_efficiency"))
         st.caption(t("lb_efficiency_caption"))
         eff = pstats[pstats["race_starts"] >= 10].dropna(subset=["pts_pct"]).nlargest(10, "pts_pct")[["rider", "pts_pct"]].copy()
         eff.columns = ["Rider", "Pts %"]
-        st.dataframe(eff, hide_index=True, width="stretch")
+        render_dataframe(eff, hide_index=True, width="stretch")
 
     with lb6:
         st.markdown(t("lb_finish_rate"))
         st.caption(t("lb_finish_rate_caption"))
         fr = pstats[pstats["race_starts"] >= 10].nlargest(10, "finish_pct")[["rider", "finish_pct"]].copy()
         fr.columns = ["Rider", "Finish %"]
-        st.dataframe(fr, hide_index=True, width="stretch")
+        render_dataframe(fr, hide_index=True, width="stretch")
 
     st.divider()
 
@@ -5909,7 +5970,7 @@ elif viz == "🏅 Pilot Rankings":
                      "Points", "Pts %", "Win %", "Podium %", "Finish %"]
     full_display = full[display_cols].copy()
     full_display.columns = display_names
-    st.dataframe(full_display, width="stretch", hide_index=True, height=600)
+    render_dataframe(full_display, width="stretch", hide_index=True, height=600)
 
 
 # =====================================================================
@@ -6046,7 +6107,7 @@ elif viz == "👤 Pilot Profile":
     class_stats["Points"] = class_stats["category"].map(
         race_sprint.groupby("category")["points"].agg(complete_points)
     )
-    st.dataframe(class_stats.rename(columns={
+    render_dataframe(class_stats.rename(columns={
         "category": t("category"), "Races": t("race_starts"), "Wins": t("race_wins_label"),
         "Podiums": t("podiums"), "Points": t("points"),
     }), hide_index=True, width="stretch")
@@ -6083,7 +6144,7 @@ elif viz == "👤 Pilot Profile":
             "source_row", "season_year", "category", "short_name", "session_label", "position", "points", "status",
             "event_id", "session_id", "rider_id", "circuit_key", "source_kind",
         ]
-        st.dataframe(evidence[evidence_columns], hide_index=True, width="stretch", column_config={
+        render_dataframe(evidence[evidence_columns], hide_index=True, width="stretch", column_config={
             "season_year": t("year"), "category": t("category"), "position": t("position"),
             "points": t("points"), "source_kind": t("classification_source"),
             "event_id": t("source_event_id"), "session_id": t("source_session_id"),
@@ -6192,7 +6253,7 @@ elif viz == "👤 Pilot Profile":
         apply_profile_season_selection(selection, timeline_choices, "career", identity_index=5)
         if not career_finals.empty:
             with st.expander(t("career_official_rank")):
-                st.dataframe(career_finals[["season_year", "category", "position", "source_url"]].rename(columns={
+                render_dataframe(career_finals[["season_year", "category", "position", "source_url"]].rename(columns={
                     "season_year": t("year"), "category": t("category"), "position": t("career_official_rank"),
                     "source_url": t("standings_source"),
                 }), hide_index=True, width="stretch", column_config={
@@ -6314,7 +6375,7 @@ elif viz == "👤 Pilot Profile":
         })
         season_stats.append(row)
     if season_stats:
-        st.dataframe(pd.DataFrame(season_stats), width="stretch", hide_index=True)
+        render_dataframe(pd.DataFrame(season_stats), width="stretch", hide_index=True)
     if season_choices:
         with st.expander(t("explore_season_report"),
                          expanded=bool(st.session_state.get("_profile_season_actions_expanded"))
@@ -6344,7 +6405,7 @@ elif viz == "👤 Pilot Profile":
                 career_finals["season_year"].eq(source_year) & career_finals["category"].eq(source_class)
             ]
             if not standings.empty:
-                st.dataframe(standings[["season_year", "category", "position", "source_url"]],
+                render_dataframe(standings[["season_year", "category", "position", "source_url"]],
                              hide_index=True, width="stretch", column_config={
                                  "source_url": st.column_config.LinkColumn(t("standings_source")),
                              })
@@ -6352,7 +6413,7 @@ elif viz == "👤 Pilot Profile":
                 records, "profile_season_source_destination",
                 scope=(season_source_scope, selected_season, source_metric),
             )
-            st.dataframe(records[evidence_columns], hide_index=True, width="stretch")
+            render_dataframe(records[evidence_columns], hide_index=True, width="stretch")
             if not records.empty:
                 render_session_actions(records, "profile_season_source_destination")
 
@@ -6516,7 +6577,7 @@ elif viz == "📈 Cross-Year":
         )
         st.plotly_chart(fig, width="stretch")
         with st.expander(t("official_final_standings")):
-            st.dataframe(champions[["season_year", "category", "rider", "source_url"]].rename(columns={
+            render_dataframe(champions[["season_year", "category", "rider", "source_url"]].rename(columns={
                 "season_year": t("year"), "category": t("category"), "rider": t("rider"),
                 "source_url": t("standings_source"),
             }), hide_index=True, width="stretch", column_config={
@@ -6546,7 +6607,7 @@ elif viz == "📈 Cross-Year":
                     scope=(tuple(comparison_categories or [selected_category]), first, last, source_class, source_year),
                     identity_columns=("season_year", "category", "rider_id"),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_standing_actions(records, "champion_source")
 
@@ -6596,7 +6657,7 @@ elif viz == "📈 Cross-Year":
             fig, width="stretch", key=f"constructor_eras_{comparison_categories}_{top_n}",
             on_select="rerun", selection_mode="points",
         )
-        st.dataframe(eras.drop(columns="_source_group").rename(columns={
+        render_dataframe(eras.drop(columns="_source_group").rename(columns={
             "category": t("category"), "decade": t("decade"), "constructor": t("constructor"),
             "wins": t("wins"), "share": t("constructor_win_share"),
         }), width="stretch", hide_index=True)
@@ -6894,7 +6955,7 @@ elif viz == "📈 Cross-Year":
             show_official_standings(official, bump_yr)
         else:
             st.caption(t("home_championship_method"))
-            st.dataframe(with_season_category(final.head(n_show).assign(Year=bump_yr), "Year", selected_category),
+            render_dataframe(with_season_category(final.head(n_show).assign(Year=bump_yr), "Year", selected_category),
                          width="stretch", hide_index=True)
         chart_choices = {
             row["_source_group"]: (row.Rider, json.dumps(None if pd.isna(row.GP) else row.GP))
@@ -7012,7 +7073,7 @@ elif viz == "📈 Cross-Year":
             st.session_state["eff_source_metric"], st.session_state["eff_source_year"] = source_groups[selected_group]
             st.session_state["_eff_source_chart"] = (source_scope, selected_group)
 
-        st.dataframe(with_season_category(df, "Year", selected_category), width="stretch", hide_index=True)
+        render_dataframe(with_season_category(df, "Year", selected_category), width="stretch", hide_index=True)
         with st.expander(t("contributing_records"), expanded=st.session_state.get("eff_source_year") is not None):
             st.caption(t("classic_efficiency_evidence_method"))
             years = [int(year) for year in df["Year"]]
@@ -7054,7 +7115,7 @@ elif viz == "📈 Cross-Year":
                     scope=(source_scope, source_year, source_metric),
                     identity_columns=("season_year", "category", "rider_id"),
                 )
-                st.dataframe(standings, hide_index=True, width="stretch")
+                render_dataframe(standings, hide_index=True, width="stretch")
                 if not standings.empty:
                     render_standing_actions(standings, "eff_source_standing")
                 calculations = evidence["rider_efficiencies"]
@@ -7067,12 +7128,12 @@ elif viz == "📈 Cross-Year":
                         sorted(set(raw.loc[raw["rider_season_group_id"].eq(group), "rider_id"]))
                         for group in calculations["rider_season_group_id"]
                     ]
-                    st.dataframe(calculations[[
+                    render_dataframe(calculations[[
                         "rider", "pts", "races", "sprints", "max_pts", "efficiency_pct", "name_group_rider_ids",
                     ]], hide_index=True, width="stretch")
                     records = raw.copy()
                 else:
-                    st.dataframe(calculations[[
+                    render_dataframe(calculations[[
                         "rider_id", "rider", "official_pts", "pts", "races", "sprints", "max_pts",
                         "efficiency_pct", "efficiency_available", "name_group_rider_ids",
                     ]], hide_index=True, width="stretch")
@@ -7086,7 +7147,7 @@ elif viz == "📈 Cross-Year":
                 records = page_source_records(
                     records, "eff_source_destination", scope=(source_scope, source_year, source_metric),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "eff_source_destination")
 
@@ -7210,7 +7271,7 @@ elif viz == "📈 Cross-Year":
                 st.caption(t("contributing_record_count", count=len(records)))
                 records = page_source_records(
                     records, "top_source_destination", scope=(source_scope, chosen, metric))
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "top_source_destination")
 
@@ -7226,7 +7287,7 @@ elif viz == "📈 Cross-Year":
         career = career.sort_values("Wins", ascending=False)
         career = career.drop("Max_Pts", axis=1)
         career.columns = ["Rider", t("category"), "Seasons", "Races", "Wins", "Podiums", "Points", "Pts %"]
-        st.dataframe(career, width="stretch", hide_index=True)
+        render_dataframe(career, width="stretch", hide_index=True)
 
     # --- Team Evolution ---
     elif cross == t("cross_team_evolution"):
@@ -7299,7 +7360,7 @@ elif viz == "📈 Cross-Year":
             Seasons=("season_year", "nunique"), Points=("total_pts", "sum"),
             Wins=("wins", "sum"), Podiums=("podiums", "sum"),
         ).reset_index().sort_values("Points", ascending=False)
-        st.dataframe(team_career.head(15), width="stretch", hide_index=True)
+        render_dataframe(team_career.head(15), width="stretch", hide_index=True)
         render_year_group_sources(teams, channels, "team", selected_category, "team_evolution_source")
 
     # --- Constructor Evolution ---
@@ -7565,7 +7626,7 @@ elif viz == "📈 Cross-Year":
                     records, "career_source_destination",
                     scope=(source_scope, chosen, mode, record_mode, source_column,
                            tuple(parents["rider_season_group_id"])))
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "career_source_destination")
 
@@ -7682,7 +7743,7 @@ elif viz == "📈 Cross-Year":
                 records = page_source_records(
                     records, "gain_source_destination", scope=(source_scope, chosen),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "gain_source_destination")
 
@@ -7823,7 +7884,7 @@ elif viz == "📈 Cross-Year":
                 records = page_source_records(
                     records, "dnf_source_destination", scope=(source_scope, source_year, source_outcome),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "dnf_source_destination")
             with st.expander(t("cross_dnf_session_inputs"), expanded=True):
@@ -7831,7 +7892,7 @@ elif viz == "📈 Cross-Year":
                     evidence["sessions"], "dnf_source_session", scope=(source_scope, source_year),
                     identity_columns=("session_id",),
                 )
-                st.dataframe(sessions, hide_index=True, width="stretch")
+                render_dataframe(sessions, hide_index=True, width="stretch")
                 choices = {row.session_id: row for row in sessions.itertuples()}
                 if st.session_state.get("dnf_source_session") not in choices:
                     st.session_state["dnf_source_session"] = None
@@ -7905,7 +7966,7 @@ elif viz == "📈 Cross-Year":
         poles = with_season_category(poles, "season_year", selected_category)
         all_poles = poles.groupby(["rider", t("category")])["poles"].sum().sort_values(ascending=False).reset_index()
         all_poles.columns = ["Rider", t("category"), "Poles"]
-        st.dataframe(all_poles.head(15), width="stretch", hide_index=True)
+        render_dataframe(all_poles.head(15), width="stretch", hide_index=True)
         groups = {"all": poles}
         labels = {"all": t("pole_source_all")}
         for row in poles.itertuples():
@@ -7942,7 +8003,7 @@ elif viz == "📈 Cross-Year":
                     st.stop()
                 st.caption(t("contributing_record_count", count=len(records)))
                 records = page_source_records(records, "pole_source_destination", scope=(source_scope, chosen))
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "pole_source_destination")
 
@@ -8023,7 +8084,7 @@ elif viz == "📈 Cross-Year":
             on_select="rerun", selection_mode="points",
         )
 
-        st.dataframe(with_season_category(cdf.drop(columns="_source_group"), "Year", selected_category),
+        render_dataframe(with_season_category(cdf.drop(columns="_source_group"), "Year", selected_category),
                      width="stretch", hide_index=True)
         chart_choices = {
             json.dumps([year, metric]): (int(year), metric)
@@ -8067,7 +8128,7 @@ elif viz == "📈 Cross-Year":
                 records = page_source_records(
                     records, "competitiveness_source_destination", scope=(source_scope, source_year, source_metric),
                 )
-                st.dataframe(records, hide_index=True, width="stretch")
+                render_dataframe(records, hide_index=True, width="stretch")
                 if not records.empty:
                     render_session_actions(records, "competitiveness_source_destination")
 
@@ -8162,7 +8223,7 @@ elif viz == "📈 Cross-Year":
             on_select="rerun", selection_mode="points",
         )
 
-        st.dataframe(with_season_category(dom.drop(columns=["_standing_source", "_rate_source"]),
+        render_dataframe(with_season_category(dom.drop(columns=["_standing_source", "_rate_source"]),
                                         "Year", selected_category), width="stretch", hide_index=True)
         render_dominance_sources(champ, dominance_sources, selected_category,
                                  [("margin", margin_selection), ("rates", rate_selection)])
@@ -8343,7 +8404,7 @@ elif viz == "📈 Cross-Year":
                     classifications = page_source_records(
                         classifications, "cross_pace_source_destination", scope=(source_scope, chosen),
                     )
-                    st.dataframe(classifications, hide_index=True, width="stretch")
+                    render_dataframe(classifications, hide_index=True, width="stretch")
                     if not classifications.empty:
                         render_session_actions(classifications, "cross_pace_source_destination")
                     lap_inputs = records[records["lap_number"].notna()].copy()
