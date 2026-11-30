@@ -1,6 +1,8 @@
 import ast
 from copy import deepcopy
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -10,7 +12,7 @@ from pandas.io.formats.style import Styler
 from streamlit.testing.v1 import AppTest
 
 from classic_navigation import parse_link
-from classic_table_links import table_links, unique_labels
+from classic_table_links import SAME_TAB_LINKS_HTML, table_links, unique_labels
 from circuit_catalog import circuit_key
 from translations import get_translator
 
@@ -48,7 +50,7 @@ class ClassicTableLinksTests(unittest.TestCase):
         self.assertEqual(route(display.iloc[0].season_year)["view"], "championship")
         pd.testing.assert_frame_equal(rows, original)
         pd.testing.assert_series_equal(display.points, rows.points)
-        self.assertEqual(urlsplit(display.iloc[0].rider).fragment, "Shared & Name")
+        self.assertEqual(urlsplit(display.iloc[0].rider).fragment, "classic-report:Shared & Name")
 
     def test_unscoped_rankings_and_ambiguous_labels(self):
         directory = pd.DataFrame({"full_name": ["Unique", "Shared", "Shared"],
@@ -156,7 +158,65 @@ render_dataframe(rows, hide_index=True)
         import json
         config = json.loads(table.proto.columns)
         self.assertEqual(config["rider"]["type_config"]["type"], "link")
-        self.assertEqual(config["rider"]["type_config"]["display_text"], "#(.*)$")
+        self.assertEqual(config["rider"]["type_config"]["display_text"], "#classic-report:(.*)$")
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript navigation checks require Node.js")
+    def test_same_tab_adapter_only_redirects_internal_report_links_and_installs_once(self):
+        script = SAME_TAB_LINKS_HTML.removeprefix("<script>").removesuffix("</script>")
+        harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const code = fs.readFileSync(0, "utf8");
+const assigned = [], opened = [], pending = [], listeners = {};
+const location = new URL("https://example.test/classic/?view=championship");
+location.assign = value => assigned.push(value);
+const window = { location, open: function(...args) {
+    assert.equal(this, window);
+    opened.push(args);
+    return "native-result";
+} };
+const context = { window, document: { addEventListener(type, listener, capture) {
+    assert.equal(capture, true);
+    assert.equal(listeners[type], undefined);
+    listeners[type] = listener;
+} }, Symbol, URL, setTimeout: callback => pending.push(callback) };
+vm.runInNewContext(code, context);
+const adapter = window.open;
+vm.runInNewContext(code, context);
+assert.equal(window.open, adapter);
+const link = "?view=riders&rider=one#classic-report:Rider";
+assert.equal(window.open(link, "_blank", "noopener,noreferrer"), null);
+assert.equal(assigned.length, 1);
+assert.equal(new URL(assigned[0]).pathname, "/classic/");
+assert.equal(opened.length, 0);
+for (const view of ["championship", "circuits", "results"]) {
+    window.open(`?view=${view}#classic-report:Label`, "_blank");
+}
+assert.equal(assigned.length, 4);
+for (const url of ["https://outside.test/?view=riders#classic-report:Rider",
+    "/other/?view=riders#classic-report:Rider", "?view=riders#Unmarked",
+    "?view=unknown#classic-report:Rider", "https://example.test/source.pdf"]) {
+    assert.equal(window.open(url, "_blank", "noopener"), "native-result");
+    assert.equal(opened.at(-1)[0], url);
+}
+assert.equal(assigned.length, 4);
+assert.equal(window.open(link, "_self"), "native-result");
+for (const modifier of [{ctrlKey:true}, {metaKey:true}, {shiftKey:true},
+    {altKey:true}, {button:1}]) {
+    listeners.pointerup(modifier);
+    assert.equal(window.open(link, "_blank"), "native-result");
+    pending.splice(0).forEach(callback => callback());
+}
+listeners.keydown({ctrlKey:true});
+assert.equal(window.open(link, "_blank"), "native-result");
+pending.splice(0).forEach(callback => callback());
+assert.equal(window.open(link, "_blank"), null);
+assert.equal(assigned.length, 5);
+"""
+        result = subprocess.run(["node", "-e", harness], input=script, text=True,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

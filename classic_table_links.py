@@ -9,6 +9,40 @@ from category_scope import CATEGORY_FAMILIES, canonical_category, normalize_cate
 from circuit_catalog import circuit_key
 
 
+# LinkColumn has no target option. Only marked same-app report URLs are redirected.
+SAME_TAB_LINKS_HTML = """<script>
+(() => {
+    const installed = Symbol.for("motogp.classic.sameTabLinks");
+    if (window[installed]) return;
+    window[installed] = true;
+    const nativeOpen = window.open;
+    let modified = false;
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "keydown"]) {
+        document.addEventListener(type, event => {
+            modified = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+                || event.button === 1;
+            setTimeout(() => { modified = false; }, 0);
+        }, true);
+    }
+    window.open = function(url, target, features) {
+        if (!modified && target === "_blank" && typeof url === "string"
+                && url.startsWith("?") && url.includes("#classic-report:")) {
+            const destination = new URL(url, window.location.href);
+            if (destination.origin === window.location.origin
+                    && destination.pathname === window.location.pathname
+                    && destination.hash.startsWith("#classic-report:")
+                    && ["riders", "championship", "circuits", "results"]
+                        .includes(destination.searchParams.get("view"))) {
+                window.location.assign(destination.href);
+                return null;
+            }
+        }
+        return nativeOpen.apply(this, arguments);
+    };
+})();
+</script>"""
+
+
 def unique_labels(records, label, identity):
     groups = records.dropna(subset=[label, identity]).groupby(label)[identity]
     return {name: values.iloc[0] for name, values in groups if values.nunique() == 1}
@@ -99,7 +133,7 @@ def table_links(rows, *, language, family, labels, riders, circuits, source=None
         params["lang"] = language
         # The fragment is display text only, never part of route validation.
         text = str(value).replace("\r", " ").replace("\n", " ")
-        return f"?{urlencode(params)}#{text}"
+        return f"?{urlencode(params)}#classic-report:{text}"
 
     candidates = year_columns | rider_columns | circuit_columns | session_columns
     for column in rows.columns:
