@@ -28,6 +28,73 @@ _STATUS_MAP = {
 }
 
 
+class DNFSourceEvidence(TypedDict):
+    classifications: pd.DataFrame
+    sessions: pd.DataFrame
+    classification_count: int
+    non_finished_count: int
+    retirement_count: int
+    session_count: int
+    non_finished_pct: float
+    retirements_per_session: float
+
+
+def dnf_source_evidence(
+    rows: pd.DataFrame,
+    sessions: pd.DataFrame,
+    counts: pd.DataFrame,
+    session_count: int,
+    *,
+    year: int,
+) -> DNFSourceEvidence:
+    """Keep the two different denominators in the existing Cross-Year report."""
+    requirements = (
+        (rows, {"season_year", "session_id", "session_type", "rider_id", "status"}),
+        (sessions, {"season_year", "session_id", "session_type"}),
+        (counts, {"season_year", "status", "cnt"}),
+    )
+    for frame, columns in requirements:
+        if not isinstance(frame, pd.DataFrame):
+            raise TypeError("DNF source inputs must be DataFrames")
+        if not frame.columns.is_unique or not columns.issubset(frame.columns):
+            raise ValueError("DNF source inputs must have unique required columns")
+    if not isinstance(year, Integral) or isinstance(year, bool):
+        raise ValueError("year must be an integer")
+    if not isinstance(session_count, Integral) or isinstance(session_count, bool) or session_count < 0:
+        raise ValueError("session_count must be a non-negative integer")
+    raw = rows[rows["season_year"].eq(year) & rows["session_type"].eq("RAC")].copy()
+    race_sessions = sessions[sessions["season_year"].eq(year) & sessions["session_type"].eq("RAC")].copy()
+    for frame, columns in ((raw, ["session_id", "rider_id"]), (race_sessions, ["session_id"])):
+        if any(not isinstance(value, str) or not value for column in columns for value in frame[column]):
+            raise ValueError("DNF source identities must be non-empty strings")
+        if frame.duplicated(columns).any():
+            raise ValueError("DNF source identities must be unique")
+    if len(race_sessions) != session_count or not set(raw["session_id"]).issubset(race_sessions["session_id"]):
+        raise ValueError("DNF race-session denominator does not match its source inputs")
+    parent = counts[counts["season_year"].eq(year)].copy()
+    if any(not isinstance(value, Integral) or isinstance(value, bool) or value < 0 for value in parent["cnt"]):
+        raise ValueError("DNF parent counts must be non-negative integers")
+    expected = parent.groupby("status", dropna=False)["cnt"].sum()
+    actual = raw.groupby("status", dropna=False).size()
+    index = expected.index.union(actual.index)
+    if not expected.reindex(index, fill_value=0).eq(actual.reindex(index, fill_value=0)).all():
+        raise ValueError("DNF classification counts do not match their source inputs")
+    raw["outcome"] = raw["status"].map(_STATUS_MAP).fillna("Other")
+    raw["non_finished_input"] = raw["outcome"].ne("Finished")
+    raw["retirement_input"] = raw["outcome"].isin(["DNF", "DNF Lap 1"])
+    race_sessions["has_classification_input"] = race_sessions["session_id"].isin(raw["session_id"])
+    total = len(raw)
+    non_finished = int(raw["non_finished_input"].sum())
+    retirements = int(raw["retirement_input"].sum())
+    return {
+        "classifications": raw, "sessions": race_sessions,
+        "classification_count": total, "non_finished_count": non_finished,
+        "retirement_count": retirements, "session_count": int(session_count),
+        "non_finished_pct": float(pd.Series([non_finished / total * 100]).round(1).iloc[0]) if total else np.nan,
+        "retirements_per_session": float(pd.Series([retirements / session_count]).round(2).iloc[0]) if session_count else np.nan,
+    }
+
+
 def reliability_contributors(
     rows: pd.DataFrame,
     *,

@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from classic_reliability_evidence import reliability_contributors
+from classic_reliability_evidence import dnf_source_evidence, reliability_contributors
 
 
 class ClassicReliabilityEvidenceTests(unittest.TestCase):
@@ -97,6 +97,34 @@ class ClassicReliabilityEvidenceTests(unittest.TestCase):
         missing_id.loc[0, "rider_id"] = None
         with self.assertRaises(ValueError):
             reliability_contributors(missing_id, **args)
+
+    def test_dnf_sources_preserve_both_denominators_and_unknown_outcomes(self):
+        rows = self.rows[self.rows["session_type"].eq("RAC")].copy()
+        sessions = rows.drop_duplicates("session_id")[["season_year", "session_id", "session_type"]]
+        sessions = pd.concat([sessions, pd.DataFrame([
+            dict(season_year=2025, session_id="no-classification", session_type="RAC"),
+        ])], ignore_index=True)
+        counts = rows.groupby(["season_year", "status"], dropna=False).size().reset_index(name="cnt")
+        result = dnf_source_evidence(rows, sessions, counts, 8, year=2025)
+        self.assertEqual(result["classification_count"], 7)
+        self.assertEqual(result["non_finished_count"], 6)
+        self.assertEqual(result["retirement_count"], 1)
+        self.assertEqual(result["non_finished_pct"], 85.7)
+        self.assertEqual(result["retirements_per_session"], 0.12)
+        self.assertTrue(result["classifications"]["points"].isna().iloc[:6].all())
+        self.assertFalse(result["sessions"].set_index("session_id").loc["no-classification", "has_classification_input"])
+
+    def test_dnf_sources_reject_changed_counts_or_duplicate_session_denominators(self):
+        rows = self.rows[self.rows["session_type"].eq("RAC")].copy()
+        sessions = rows.drop_duplicates("session_id")[["season_year", "session_id", "session_type"]]
+        counts = rows.groupby(["season_year", "status"], dropna=False).size().reset_index(name="cnt")
+        changed = rows.copy()
+        changed.loc[changed["session_id"].eq("r3"), "status"] = "NOTSTARTED"
+        with self.assertRaisesRegex(ValueError, "classification counts"):
+            dnf_source_evidence(changed, sessions, counts, 7, year=2025)
+        duplicated = pd.concat([sessions, sessions[sessions["session_id"].eq("r3")]], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            dnf_source_evidence(rows, duplicated, counts, 8, year=2025)
 
 
 if __name__ == "__main__":

@@ -1423,6 +1423,50 @@ For a different server/database, set `MOTOGP_SQL_SERVER` and
 app never falls back to password authentication. Azure CLI credentials expire,
 so run `az login` again if Entra requests a fresh sign-in.
 
+## Classic contributing records and exact navigation
+
+Classic's contributing-record panels retain the original report's SQL groups,
+filters, scoring rules and missing-value behavior. They expose the complete
+inputs needed to explain a selected aggregate, not just its winning or displayed
+rows. Source counts and totals are checked against the original parent groups;
+incomplete or changed membership is reported rather than silently substituted.
+
+Source tables and exact-record selectors are paged in groups of at most 50.
+The **Go to source row** control selects an ordinal within the active cohort;
+navigation uses the stored event/session/rider identity, or the full lap identity,
+not that ordinal. Changing a source scope resets its page and selection.
+Classification and Circuit links preserve the selected source record, page and
+report filters on return. Unfinished sessions cannot open classification actions.
+Standing-only sources expose season/rider actions, not invented race or lap links.
+
+The source panels cover Home/archive cells, profile and career views,
+championship GP prefixes, Teams/Constructors, Rankings, Grid/Reliability, timing,
+Circuit aggregates and the Cross-Year reports. In particular:
+
+- Timing panels retain the exact samples, ties, comparison cohorts and LOWESS
+  inputs used by the existing plots; a raw lap can open its exact classification.
+- Championship and Bump ranking sources include every contributing display-name
+  group in the selected GP prefix, not only the displayed top riders.
+- Bar Chart Race sources include intervening unsampled GPs and undisplayed
+  ranking groups. The Start frame has no recorded inputs.
+- Concentration and Dominance keep stored standings scores separate from the
+  race/sprint or race-only inputs used by their existing denominators and rates.
+- Constructor Eras retains each actual class's denominator and the complete
+  inputs to its leader/Other mapping.
+
+Tyre Whisperers' explicit **All contributing Grands Prix** selection survives
+classification/Circuit returns. Teams/Constructors retain both their valid empty
+optional name-group selection and their visibly selected explicit All option;
+both use the original unfiltered membership. Legacy saved selections remain
+supported without changing calculations.
+
+Stored `is_final` source eligibility does not establish reviewed official
+finality. The existing lifecycle readers, operator-ended/event-completion
+captions and standings verification rules remain separate from archive coverage
+and source membership. Exact-record keyboard controls provide a fallback where
+native chart-pointer selection is unavailable; they are not evidence that every
+touch chart interaction has been accepted.
+
 ## License
 
 MIT

@@ -25,6 +25,12 @@ COPY circuit_catalog.py circuit_catalog.json ./
 COPY classic_navigation.py .
 COPY classic_grid_evidence.py .
 COPY classic_reliability_evidence.py .
+COPY classic_coverage_evidence.py .
+COPY classic_constructor_evidence.py .
+COPY classic_team_evidence.py .
+COPY classic_championship_evidence.py .
+COPY classic_cross_efficiency_evidence.py .
+COPY classic_cross_rider_evidence.py .
 COPY rider_profiles.py rider_profiles.reviewed.json rider_media.py rider_numbers.py media_catalog.json ./
 COPY assets/ ./assets/
 

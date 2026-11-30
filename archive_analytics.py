@@ -58,7 +58,7 @@ def career_seasons(races, finals):
     return result.sort_values(["season_year", "category"])
 
 
-def constructor_eras(rows, top_n, unknown, others):
+def constructor_era_inputs(rows, top_n, unknown, others):
     rows = rows.copy()
     rows["category"] = rows["category"].map(canonical_category)
     rows["constructor"] = rows["constructor"].replace(r"^\s*$", np.nan, regex=True).fillna(unknown)
@@ -72,8 +72,13 @@ def constructor_eras(rows, top_n, unknown, others):
         )
         kept.append(group)
     if not kept:
-        return pd.DataFrame(columns=["category", "decade", "constructor", "wins", "share"])
-    result = pd.concat(kept).groupby(["category", "decade", "constructor"])["wins"].sum().reset_index()
+        return rows
+    return pd.concat(kept)
+
+
+def constructor_eras(rows, top_n, unknown, others):
+    inputs = constructor_era_inputs(rows, top_n, unknown, others)
+    result = inputs.groupby(["category", "decade", "constructor"])["wins"].sum().reset_index()
     result["share"] = result["wins"] / result.groupby(["category", "decade"])["wins"].transform("sum") * 100
     return result
 
